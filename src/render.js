@@ -261,7 +261,7 @@ export class Renderer {
       const sp = w.species.get(c.species);
       const dim = hoverSpecies !== null && hoverSpecies !== c.species && c !== selected;
       if (lod) {
-        ctx.fillStyle = `hsla(${sp ? sp.hue : 0},70%,60%,${dim ? 0.2 : 1})`;
+        ctx.fillStyle = c.sick > 0 ? `rgba(180,200,90,${dim ? 0.2 : 1})` : `hsla(${sp ? sp.hue : 0},70%,60%,${dim ? 0.2 : 1})`;
         const s = Math.max(1.6, r * 1.5);
         ctx.beginPath();
         ctx.arc(sx, sy, s, 0, TAU);
@@ -394,7 +394,7 @@ export class Renderer {
 
     // body: elongated for carnivores, round for grazers
     const elong = 1 + diet * 0.6;
-    ctx.fillStyle = `hsl(${hue},${55 + diet * 25}%,${light + c.glow * 12}%)`;
+    ctx.fillStyle = c.sick > 0 ? `hsl(${hue},18%,${light - 8}%)` : `hsl(${hue},${55 + diet * 25}%,${light + c.glow * 12}%)`;
     ctx.beginPath();
     ctx.ellipse(sx, sy, r * elong, r / Math.sqrt(elong), a, 0, TAU);
     ctx.fill();
@@ -413,6 +413,19 @@ export class Renderer {
       ctx.moveTo(fx, fy);
       ctx.lineTo(fx + Math.cos(a - open) * jaw, fy + Math.sin(a - open) * jaw);
       ctx.stroke();
+    }
+
+    // disease: a sickly, slowly turning ring of spores
+    if (c.sick > 0) {
+      ctx.strokeStyle = 'rgba(190,215,90,0.85)';
+      ctx.lineWidth = Math.max(1, r * 0.18);
+      ctx.setLineDash([Math.max(1.5, r * 0.4), Math.max(2, r * 0.5)]);
+      ctx.lineDashOffset = -c.phase * 2;
+      ctx.beginPath();
+      ctx.arc(sx, sy, r * elong + Math.max(2, r * 0.6), 0, TAU);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.lineDashOffset = 0;
     }
 
     // eye

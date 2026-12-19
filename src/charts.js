@@ -14,6 +14,40 @@ function fit(canvas) {
   return { ctx, w: r.width, h: r.height };
 }
 
+const MARK_STYLE = {
+  meteor: { glyph: '☄', color: '#ffb86b' },
+  plague: { glyph: '✷', color: '#c4dc5a' },
+  crash: { glyph: '▼', color: '#ff7a6b' },
+  milestone: { glyph: '★', color: '#ffe17a' },
+};
+
+// Notable moments drawn along the top edge of a time axis.
+export function drawMarks(ctx, world, t0, t1, xOf, h) {
+  if (!world.marks || t1 <= t0) return [];
+  const placed = [];
+  ctx.font = '10px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  for (const m of world.marks) {
+    if (m.tick < t0 || m.tick > t1) continue;
+    const st = MARK_STYLE[m.kind] || MARK_STYLE.milestone;
+    const x = xOf(m.tick);
+    ctx.strokeStyle = st.color;
+    ctx.globalAlpha = 0.35;
+    ctx.beginPath();
+    ctx.moveTo(x, 11);
+    ctx.lineTo(x, h);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = st.color;
+    ctx.fillText(st.glyph, x, 0);
+    placed.push({ x, m });
+  }
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  return placed;
+}
+
 // Stream graph ("river of life"): each band is one species; its thickness is population.
 export class SpeciesRiver {
   constructor(canvas) {
@@ -102,7 +136,8 @@ export class SpeciesRiver {
       bands.push({ id, lower: new Float32Array(lower), top });
       lower.set(top);
     }
-    this.layout = { bands, N, w, h };
+    const marks = drawMarks(ctx, world, hist[0].tick, hist[N - 1].tick, (t) => ((t - hist[0].tick) / Math.max(1, hist[N - 1].tick - hist[0].tick)) * w, h);
+    this.layout = { bands, N, w, h, marks };
 
     // time axis
     ctx.fillStyle = 'rgba(200,230,240,0.45)';
@@ -124,6 +159,20 @@ export class SpeciesRiver {
 }
 
 // Live view of a creature's neural network.
+export function markAt(layout, x, y) {
+  if (!layout || !layout.marks || y > 16) return null;
+  let best = null;
+  let bd = 7;
+  for (const p of layout.marks) {
+    const d = Math.abs(p.x - x);
+    if (d < bd) {
+      bd = d;
+      best = p.m;
+    }
+  }
+  return best;
+}
+
 export function drawBrain(canvas, c, hue) {
   const { ctx, w, h } = fit(canvas);
   ctx.clearRect(0, 0, w, h);
@@ -343,7 +392,8 @@ export class TreeOfLife {
       ctx.fillStyle = `hsla(${s.hue},75%,72%,${hoverSpecies !== null && hoverSpecies !== s.id ? 0.3 : 0.95})`;
       ctx.fillText(s.name, x(world.tick) + 8, y);
     }
-    this.layout = { rows, rowH };
+    const marks = drawMarks(ctx, world, 0, t1, x, h);
+    this.layout = { rows, rowH, marks };
   }
 
   speciesAt(px, py) {
@@ -400,6 +450,9 @@ export class TraitChart {
       const b = Math.min(t1, y0 + L);
       if (b > a) ctx.fillRect(xT(a), 0, xT(b) - xT(a), h);
     }
+
+    const marks = drawMarks(ctx, world, t0, t1, xT, h);
+    this.layout = { marks };
 
     // population as a soft area
     let maxPop = 1;

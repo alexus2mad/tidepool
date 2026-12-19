@@ -344,6 +344,12 @@ button.wide { width: 100%; margin-top: 8px; }
 }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 .events li.meteor { border-left-color: #ffb86b; }
+.events li.plague { border-left-color: #c4dc5a; }
+.events li.milestone { border-left-color: #ffe17a; background: rgba(40, 34, 8, 0.6); }
+.species li .ill { color: #c4dc5a; font-weight: 500; }
+.world-controls .row #snapshot { flex: none; }
+label.toggle { display: flex !important; align-items: center; gap: 8px; cursor: pointer; grid-template-columns: none !important; }
+label.toggle input { accent-color: var(--accent); margin: 0; }
 
 @media (max-width: 760px) {
   :root { --river-h: 96px; }

@@ -101,6 +101,14 @@ export class Soundscape {
       const f = this.hueToFreq(hue, -2);
       this.tone(f, { type: 'triangle', vol: 0.08, dur: 2.6 });
       this.tone(f * 0.75, { type: 'sine', vol: 0.05, dur: 3, delay: 0.25 });
+    } else if (ev.kind === 'plague') {
+      // a dissonant, wavering cluster
+      const f = this.hueToFreq(hue, -1);
+      this.tone(f, { type: 'triangle', vol: 0.06, dur: 2.4 });
+      this.tone(f * 1.06, { type: 'triangle', vol: 0.05, dur: 2.6, delay: 0.05 });
+    } else if (ev.kind === 'milestone') {
+      const f = this.hueToFreq(hue);
+      [1, 1.25, 1.5, 2].forEach((m, i) => this.tone(f * m, { vol: 0.06, delay: i * 0.12, dur: 2.4 }));
     } else if (ev.kind === 'meteor') {
       this.tone(55, { type: 'sawtooth', vol: 0.12, dur: 1.4 });
       this.tone(41, { type: 'sine', vol: 0.2, dur: 2.2 });

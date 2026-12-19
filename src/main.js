@@ -1,6 +1,6 @@
 import { World, genomeToDNA, dnaToGenome, dietWord } from './sim.js';
 import { Renderer } from './render.js';
-import { SpeciesRiver, TreeOfLife, TraitChart, drawBrain } from './charts.js';
+import { SpeciesRiver, TreeOfLife, TraitChart, drawBrain, markAt } from './charts.js';
 import { Soundscape } from './sound.js';
 import { hashString } from './rng.js';
 
@@ -95,6 +95,7 @@ function syncSliders() {
   $('seasonsOut').textContent = `${Math.round(o.seasons * 100)}%`;
   $('mutation').value = o.mutation;
   $('mutationOut').textContent = Number(o.mutation).toFixed(1) + '×';
+  $('plagues').checked = o.plagues !== false;
 }
 
 function resetWorld(name) {
@@ -103,9 +104,10 @@ function resetWorld(name) {
     foodRate: Number($('foodRate').value),
     seasons: Number($('seasons').value),
     mutation: Number($('mutation').value),
+    plagues: $('plagues').checked,
   });
   renderer.setWorld(world);
-  renderer.cam.zoom = renderer.clamp(renderer.coverZoom());
+  renderer.cam.zoom = defaultZoom();
   select(null);
   lastEventSeq = world.eventSeq;
   chartDirty = true;
@@ -115,10 +117,15 @@ function resetWorld(name) {
   saveNow();
 }
 
+// Start close enough that creatures read as creatures, even on huge screens.
+function defaultZoom() {
+  return renderer.clamp(Math.max(renderer.coverZoom(), Math.min(1.6, renderer.vw / 1500)));
+}
+
 $('seed').value = seedName;
 syncUrl();
 syncSliders();
-renderer.cam.zoom = renderer.clamp(renderer.coverZoom());
+renderer.cam.zoom = defaultZoom();
 
 // ---------------------------------------------------------------- persistence
 function saveNow() {
@@ -146,7 +153,7 @@ function select(c, note = '') {
 function handleSelectedDeath() {
   if (!selected || selected.alive) return;
   const dead = selected;
-  const cause = { eaten: 'was eaten', 'old age': 'died of old age', meteor: 'was killed by the meteor' }[dead.cause] || 'starved';
+  const cause = { eaten: 'was eaten', 'old age': 'died of old age', meteor: 'was killed by the meteor', plague: 'died of the plague' }[dead.cause] || 'starved';
   let heir = world.creatures.find((c) => c.parentId === dead.id);
   let note = '';
   if (heir) note = `parent ${cause}; following its child`;
@@ -329,6 +336,26 @@ slider('foodRate', 'foodRate', (v) => v.toFixed(1));
 slider('seasons', 'seasons', (v) => `${Math.round(v * 100)}%`);
 slider('mutation', 'mutation', (v) => v.toFixed(1) + '×');
 
+$('plagues').addEventListener('change', (e) => {
+  world.opts.plagues = e.target.checked;
+  toast(e.target.checked ? 'Plagues on: crowded, dominant species risk outbreaks.' : 'Plagues off.');
+});
+
+// snapshot: download the current view as a PNG
+$('snapshot').addEventListener('click', () => {
+  canvas.toBlob((blob) => {
+    if (!blob) return toast('Could not capture the view.');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `tidepool-${seedName}-t${world.tick}.png`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    toast('Snapshot saved.');
+  }, 'image/png');
+});
+
 $('newWorld').addEventListener('click', () => resetWorld(randomSeedName()));
 $('seed').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && e.target.value.trim()) {
@@ -404,6 +431,16 @@ chartCanvas.addEventListener('mousemove', (e) => {
   const chart = charts[view];
   if (!chart.speciesAt) return;
   const r = chartCanvas.getBoundingClientRect();
+  const fr0 = chartCanvas.parentElement.getBoundingClientRect();
+  const mk = markAt(chart.layout, e.clientX - r.left, e.clientY - r.top);
+  if (mk) {
+    hoverSpecies = null;
+    tip.innerHTML = `t=${mk.tick.toLocaleString()} · ${mk.text}`;
+    tip.style.left = `${Math.min(fr0.width - 120, Math.max(120, e.clientX - fr0.left))}px`;
+    tip.style.top = `${e.clientY - fr0.top + 34}px`;
+    tip.classList.add('show');
+    return;
+  }
   const id = chart.speciesAt(e.clientX - r.left, e.clientY - r.top);
   hoverSpecies = id;
   const sp = id !== null ? world.species.get(id) : null;
@@ -462,7 +499,7 @@ function updateStats() {
       .map(
         (s) =>
           `<li data-id="${s.id}"><span class="dot" style="background:hsl(${s.hue},70%,58%);box-shadow:0 0 8px hsl(${s.hue},70%,50%)"></span>` +
-          `<span class="nm">${s.name}<small>${s.invader ? '🧬 ' : ''}${dietWord(s.diet)}</small></span><span class="ct">${s.count}</span></li>`,
+          `<span class="nm">${s.name}<small>${s.invader ? '🧬 ' : ''}${s.plagueActive ? '<b class="ill" title="plague outbreak">✷ plague</b> ' : ''}${dietWord(s.diet)}</small></span><span class="ct">${s.count}</span></li>`,
       )
       .join('');
   }
@@ -512,7 +549,7 @@ function updateInspector() {
   $('iName').textContent = sp ? sp.name : '—';
   $('iSub').textContent = `#${c.id} · generation ${c.gen} · ${dietWord(c.genome.diet)}` + (followNote ? ` · ${followNote}` : '');
   $('iEnergy').style.width = `${Math.max(0, Math.min(100, (c.energy / c.cap) * 100))}%`;
-  const mood = c.seeThreat ? '😨 threatened' : c.glow > 0.3 ? '✨ signalling' : c.seeFood ? 'foraging' : 'wandering';
+  const mood = c.sick > 0 ? '✷ sick' : c.seeThreat ? '😨 threatened' : c.glow > 0.3 ? '✨ signalling' : c.seeFood ? 'foraging' : 'wandering';
   const traits = [
     ['size', c.size.toFixed(1)],
     ['sense', c.genome.sense.toFixed(0)],
@@ -522,6 +559,7 @@ function updateInspector() {
     ['meals', c.eaten + c.kills],
     ['kills', c.kills],
     ['glow', `${Math.round(c.glow * 100)}%`],
+    ['health', c.sick > 0 ? `sick ${c.sick}` : c.immune > 0 ? 'immune' : 'healthy'],
     ['state', mood],
   ];
   $('iTraits').innerHTML = traits.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
@@ -559,12 +597,27 @@ function toast(text) {
 // ---------------------------------------------------------------- main loop
 let lastUi = 0;
 let lastChart = 0;
+let lastFrame = performance.now();
+let tickDebt = 0;
+const TICKS_PER_SEC = 60; // 1× is the same speed on every display, 60 Hz or 165 Hz
 function frame(now) {
+  const dt = Math.min(100, now - lastFrame);
+  lastFrame = now;
   if (speed > 0 && !document.hidden) {
-    const budget = performance.now() + 14;
-    for (let i = 0; i < speed; i++) {
-      world.step();
-      if (performance.now() > budget) break;
+    const t0 = performance.now();
+    if (speed === 64) {
+      // max: spend most of the frame simulating
+      while (performance.now() - t0 < 26) world.step();
+    } else {
+      tickDebt += (dt / 1000) * TICKS_PER_SEC * speed;
+      while (tickDebt >= 1) {
+        world.step();
+        tickDebt -= 1;
+        if (performance.now() - t0 > 14) {
+          tickDebt = 0; // can't keep up: run as fast as possible instead of spiralling
+          break;
+        }
+      }
     }
   }
   handleSelectedDeath();
@@ -593,6 +646,15 @@ function frame(now) {
   }
   requestAnimationFrame(frame);
 }
+
+// A small console API for the curious: try tidepool.world.creatures in DevTools.
+window.tidepool = {
+  get world() {
+    return world;
+  },
+  renderer,
+  select: (c) => select(c),
+};
 
 updateStats();
 requestAnimationFrame(frame);

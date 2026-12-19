@@ -9,6 +9,11 @@ export const DEFAULTS = {
   foodRate: 3.0, // pellets per tick (before seasons)
   maxFood: 2200,
   mutation: 1.0,
+  plagues: true, // dominant, crowded species suffer outbreaks of disease
+  plagueTransmit: 0.18,
+  plagueDrain: 0.0013,
+  plagueShare: 0.35,
+  plagueWindow: 3000,
   seasons: 0.5, // amplitude of the seasonal plankton cycle, 0..1
   seasonLength: 9000, // ticks per year
   initialPop: 160,
@@ -22,6 +27,8 @@ const PELLET_ENERGY = 9;
 const CELL = 64;
 const TAU = Math.PI * 2;
 const SAVE_VERSION = 2;
+const PLAGUE_DURATION = 700;
+const IMMUNITY = 3000;
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 
@@ -160,6 +167,8 @@ export class World {
     this.historyEvery = 25;
     this.archive = [];
     this.stats = { births: 0, deaths: 0, spawns: 0, kills: 0, maxGen: 0 };
+    this.marks = []; // notable moments, drawn on the history charts
+    this.flags = {}; // one-off milestones already announced
     this.records = {
       oldest: null, // {value, name, hue, id}
       prolific: null,
@@ -306,6 +315,8 @@ export class World {
       seeFood: null,
       seePeer: null,
       seeThreat: null,
+      sick: opts.sick ?? 0,
+      immune: opts.immune ?? 0,
       cause: null,
     };
     this.creatures.push(c);
@@ -336,6 +347,11 @@ export class World {
   }
 
   die(c, cause) {
+    if (c.sick > 0 && cause === 'starved') cause = 'plague';
+    if (cause === 'plague') {
+      const sp = this.species.get(c.species);
+      if (sp) sp.plagueDeaths = (sp.plagueDeaths || 0) + 1;
+    }
     c.alive = false;
     c.cause = cause;
     this.stats.deaths++;
@@ -414,7 +430,7 @@ export class World {
       c.age++;
       if (c.energy <= 0) this.die(c, 'starved');
       else if (c.age > c.lifespan) this.die(c, 'old age');
-      else if (c.energy > c.cap * 0.8 && c.age > 150) this.reproduce(c);
+      else if (c.energy > c.cap * 0.8 && c.age > 150 && c.sick === 0) this.reproduce(c);
     }
 
     this.compact();
@@ -433,7 +449,11 @@ export class World {
     }
 
     this.updateSpecies();
-    if (this.tick % this.historyEvery === 0) this.recordHistory();
+    if (this.opts.plagues && this.tick % 250 === 0) this.maybeOutbreak();
+    if (this.tick % this.historyEvery === 0) {
+      this.recordHistory();
+      this.detectCrash();
+    }
   }
 
   compact() {
@@ -509,6 +529,11 @@ export class World {
         bdx = dx;
         bdy = dy;
       }
+      // disease spreads between touching members of the same species
+      if (c.sick > 0 && o.species === mySp && o.sick === 0 && o.immune <= 0 && this.tick < (this.species.get(mySp).plagueUntil || 0)) {
+        const r = c.radius + o.radius + 8;
+        if (d2 < r * r && this.rng() < this.opts.plagueTransmit) o.sick = PLAGUE_DURATION;
+      }
       if (d2 < tbest && o.species !== mySp && o.genome.diet > 0.3 && o.size > mySize * 1.05) {
         tbest = d2;
         threat = o;
@@ -563,6 +588,10 @@ export class World {
     c.phase += 0.15 + c.thrust * 0.5;
 
     c.energy -= c.basal + c.thrust * c.thrust * c.size * 0.012 + Math.abs(c.turn) * 0.02 + c.glow * 0.006;
+    if (c.sick > 0) {
+      c.energy -= c.cap * this.opts.plagueDrain;
+      if (--c.sick === 0) c.immune = IMMUNITY;
+    } else if (c.immune > 0) c.immune--;
 
     const diet = c.genome.diet;
     const reach = c.radius + 2;
@@ -604,17 +633,94 @@ export class World {
     }
   }
 
+  mark(kind, hue, text) {
+    this.marks.push({ tick: this.tick, kind, hue, text });
+    if (this.marks.length > 300) this.marks.shift();
+  }
+
+  // Kill-the-winner: a species that crowds the pool becomes a target for disease.
+  maybeOutbreak() {
+    const total = this.creatures.length;
+    // give a young pool time to find its feet, and never kick a small one
+    if (this.tick < 6000 || total < 100) return;
+    let top = null;
+    for (const sp of this.species.values()) if (sp.extinct === null && (!top || sp.count > top.count)) top = sp;
+    if (!top || top.plagueActive) return;
+    const share = top.count / total;
+    if (share < this.opts.plagueShare || top.count < 40 || this.rng() > (share - this.opts.plagueShare + 0.1) * 1.5) return;
+    const members = this.creatures.filter((c) => c.species === top.id && c.sick === 0 && c.immune <= 0);
+    if (members.length < 10) return;
+    const seeds = Math.max(3, Math.round(members.length * 0.06));
+    for (let i = 0; i < seeds; i++) members[Math.floor(this.rng() * members.length)].sick = PLAGUE_DURATION;
+    top.plagueActive = true;
+    top.plagueUntil = this.tick + this.opts.plagueWindow; // an outbreak runs its course, then stops spreading
+    top.plagueDeaths = 0;
+    top.plagues = (top.plagues || 0) + 1;
+    this.mark('plague', top.hue, `plague: ${top.name}`);
+    this.log(`🦠 A plague breaks out among <b style="color:hsl(${top.hue},75%,68%)">${top.name}</b>, which makes up ${Math.round(share * 100)}% of the pool.`, 'plague', { hue: top.hue });
+  }
+
+  detectCrash() {
+    const h = this.history;
+    if (h.length < 8) return;
+    const now = h[h.length - 1];
+    let peak = 0;
+    for (let i = Math.max(0, h.length - 60); i < h.length; i++) {
+      if (now.tick - h[i].tick <= 2500 && h[i].pop > peak) peak = h[i].pop;
+    }
+    if (peak >= 120 && now.pop < peak * 0.5 && now.tick - (this.flags.lastCrash || -1e9) > 5000) {
+      this.flags.lastCrash = now.tick;
+      this.mark('crash', 0, `crash ${peak}→${now.pop}`);
+      this.log(`📉 Population crash: the pool fell from ${peak} to ${now.pop} organisms.`, 'death');
+    }
+  }
+
   updateSpecies() {
-    for (const sp of this.species.values()) if (sp.extinct === null) sp._n = 0;
-    for (const c of this.creatures) this.species.get(c.species)._n++;
+    for (const sp of this.species.values()) {
+      if (sp.extinct !== null) continue;
+      sp._n = 0;
+      sp._diet = 0;
+      sp._size = 0;
+      sp._sick = 0;
+    }
+    for (const c of this.creatures) {
+      const sp = this.species.get(c.species);
+      sp._n++;
+      sp._diet += c.genome.diet;
+      sp._size += c.size;
+      if (c.sick > 0) sp._sick++;
+    }
     for (const sp of this.species.values()) {
       if (sp.extinct !== null) continue;
       sp.count = sp._n;
+      if (sp._n > 0) {
+        // species stats follow the living population, not the founder
+        sp.diet = sp._diet / sp._n;
+        sp.size = sp._size / sp._n;
+      }
+      sp.sick = sp._sick;
       if (sp.count > sp.peak) sp.peak = sp.count;
+      if (sp.plagueActive && sp.sick === 0) {
+        sp.plagueActive = false;
+        const dead = sp.plagueDeaths || 0;
+        if (sp.count > 0) {
+          this.log(`The plague among <i style="color:hsl(${sp.hue},60%,65%)">${sp.name}</i> has burned out. ${dead} died, ${sp.count} survive with immunity.`, 'info', { hue: sp.hue });
+        }
+      }
+      if (!sp.century && sp.count >= 100) {
+        sp.century = true;
+        this.mark('milestone', sp.hue, `${sp.name} reaches 100`);
+        this.log(`👑 <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> dominates the pool with 100 individuals.`, 'birth', { hue: sp.hue });
+      }
       if (!sp.announced && sp.count >= 10) {
         sp.announced = true;
         const parent = sp.parent !== null ? this.species.get(sp.parent) : null;
         const kind = dietWord(sp.diet);
+        if (kind === 'predator' && !this.flags.firstPredator) {
+          this.flags.firstPredator = true;
+          this.mark('milestone', sp.hue, 'first predators');
+          this.log(`🦈 <b>A milestone:</b> the pool's first true predators have evolved.`, 'milestone', { hue: sp.hue });
+        }
         this.log(
           `<b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b>, ${kind === 'omnivore' ? 'an' : 'a'} ${kind}, is thriving` +
             (parent ? ` — descended from <i>${parent.name}</i>.` : '.'),
@@ -737,6 +843,7 @@ export class World {
     }
     this.compact();
     this.updateSpecies();
+    this.mark('meteor', 30, `meteor: ${n} killed`);
     if (n > 0) this.log(`☄ A meteor strikes. ${n} organism${n === 1 ? '' : 's'} perish${n === 1 ? 'es' : ''}.`, 'meteor');
     return n;
   }
@@ -776,6 +883,8 @@ export class World {
       historyEvery: this.historyEvery,
       stats: this.stats,
       records: this.records,
+      marks: this.marks,
+      flags: this.flags,
       events: this.events.slice(-30),
       eventSeq: this.eventSeq,
       history: this.history,
@@ -785,7 +894,7 @@ export class World {
       archive: this.archive.slice(0, 40).map((a) => ({ g: encodeGenome(a.genome), species: a.species, score: a.score })),
       creatures: this.creatures.map((c) => ({
         g: encodeGenome(c.genome),
-        id: c.id, x: r1(c.x), y: r1(c.y), angle: c.angle, energy: c.energy, age: c.age, lifespan: c.lifespan,
+        id: c.id, x: r1(c.x), y: r1(c.y), angle: c.angle, energy: c.energy, age: c.age, lifespan: c.lifespan, sick: c.sick, immune: c.immune,
         gen: c.gen, species: c.species, parentId: c.parentId, children: c.children, kills: c.kills, eaten: c.eaten,
       })),
     };
@@ -802,6 +911,8 @@ export class World {
       historyEvery: o.historyEvery,
       stats: o.stats,
       records: o.records,
+      marks: o.marks || [],
+      flags: o.flags || {},
       events: o.events,
       eventSeq: o.eventSeq,
       history: o.history,
