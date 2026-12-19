@@ -1,10 +1,10 @@
-import { genomeToDNA, dnaToGenome, dietWord, SCENARIOS } from './sim.js?v=202612191834';
-import { Engine } from './view.js?v=202612191834';
-import { Renderer } from './render.js?v=202612191834';
-import { SpeciesRiver, TreeOfLife, TraitChart, InstinctChart, drawBrain, markAt } from './charts.js?v=202612191834';
-import { probe, INSTINCTS, INSTINCT_THRESHOLD } from './probe.js?v=202612191834';
-import { Soundscape } from './sound.js?v=202612191834';
-import { hashString } from './rng.js?v=202612191834';
+import { genomeToDNA, dnaToGenome, dietWord, SCENARIOS } from './sim.js?v=202612192006';
+import { Engine } from './view.js?v=202612192006';
+import { Renderer } from './render.js?v=202612192006';
+import { SpeciesRiver, TreeOfLife, TraitChart, InstinctChart, drawBrain, markAt } from './charts.js?v=202612192006';
+import { probe, INSTINCTS, INSTINCT_THRESHOLD } from './probe.js?v=202612192006';
+import { Soundscape } from './sound.js?v=202612192006';
+import { hashString } from './rng.js?v=202612192006';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('world');
@@ -62,7 +62,7 @@ const charts = {
 const VIEW_HINTS = {
   river: 'every band is a species, thickness is population',
   tree: 'who descended from whom: lines run from birth to extinction',
-  traits: 'population averages over time · shaded = winter',
+  traits: 'population averages over time · shaded = winter · click the legend to toggle lines',
   instincts: 'share of the population with each instinct, found by probing brains · click the legend to toggle lines',
   chronicle: 'the written history of this pool · click an entry to follow that species',
 };
@@ -214,14 +214,47 @@ function select(c, note = '') {
   if (c) updateInspector();
 }
 
-function followSpecies(id) {
+function followSpecies(id, note = 'eldest of its species') {
   let best = null;
   for (const c of world.creatures) if (c.species === id && (!best || c.age > best.age)) best = c;
   if (best) {
-    select(best, 'eldest of its species');
+    select(best, note);
     if (renderer.cam.zoom < 1) renderer.zoomTo(1.4);
-  } else toast('That species is extinct.');
+  } else if (!director) toast('That species is extinct.');
 }
+
+// "Follow the action": the camera goes wherever the Chronicle's latest news is
+// (a milestone, a plague, a species on the rise), staying at least 12 s on each,
+// and checks in on the leading species when nothing happens for a while.
+let director = false;
+let directorAt = 0;
+let directorSeq = 0;
+function setDirector(on) {
+  director = on;
+  $('director').checked = on;
+  directorSeq = world.eventSeq;
+  directorAt = 0;
+  if (on) toast('Following the action: the camera goes wherever the news is.');
+}
+function directorTick(now) {
+  if (!director) return;
+  let pick = null;
+  for (const e of world.events) {
+    if (e.seq > directorSeq && e.sp !== undefined && world.species.has(e.sp) && e.kind !== 'death') pick = e;
+  }
+  if (world.events.length) directorSeq = Math.max(directorSeq, world.events[world.events.length - 1].seq);
+  if (pick && now - directorAt > 12000) {
+    directorAt = now;
+    followSpecies(pick.sp, 'following the news');
+  } else if (now - directorAt > 30000) {
+    const top = world.livingSpecies()[0];
+    if (top) {
+      directorAt = now;
+      followSpecies(top.id, 'checking in on the leading species');
+    }
+  }
+}
+$('director').addEventListener('change', (e) => setDirector(e.target.checked));
 
 // ---------------------------------------------------------------- input: canvas
 const pointers = new Map();
@@ -395,6 +428,7 @@ window.addEventListener('keydown', (e) => {
     renderer.showTemp = $('tempMap').checked;
   }
   else if (k === 'r' || k === 'R') setTool(tool === 'reef' ? 'inspect' : 'reef');
+  else if (k === 'a' || k === 'A') setDirector(!director);
   else if (k === '+' || k === '=') renderer.zoomSmooth(renderer.cx, renderer.cy, 1.6);
   else if (k === '-' || k === '_') renderer.zoomSmooth(renderer.cx, renderer.cy, 1 / 1.6);
   else if (k === '0') {
@@ -691,27 +725,32 @@ function updateInspector() {
   }
   const mood = c.sick > 0 ? '✷ sick' : c.seeThreat ? '😨 threatened' : c.toxStress > 0.25 ? '☣ poisoned by the water' : c.heatStress > 0.12 ? (c.temp > c.genome.tOpt ? '🔥 overheating' : '❄ chilled') : c.seeking > 0 ? '💞 looking for a mate' : c.glow > 0.3 ? '✨ signalling' : c.seeFood ? 'foraging' : 'wandering';
   const sexual = c.genome.sexual;
-  const traits = [
+  // the essentials stay in view; the rest folds away, so the live brain fits on screen
+  const vitals = [
+    ['state', mood],
     ['size', c.size.toFixed(1)],
-    ['sense', c.genome.sense.toFixed(0)],
     ['diet', `${Math.round(c.genome.diet * 100)}% meat`],
     ['age', `${fmt(c.age)}/${fmt(Math.round(c.lifespan))}`],
     ['children', c.children],
+    ['health', c.sick > 0 ? `sick ${c.sick}` : c.immune > 0 ? 'immune' : 'healthy'],
+  ];
+  const more = [
+    ['sense', c.genome.sense.toFixed(0)],
     ['meals', c.eaten + c.kills],
     ['kills', c.kills],
     ['glow', `${Math.round(c.glow * 100)}%`],
     ['breeds', sexual < 0.05 ? 'alone (clones)' : sexual > 0.95 ? 'with a mate' : `with a mate ${Math.round(sexual * 100)}% of the time`],
     ['born of', c.mateId !== null ? 'two parents' : c.parentId !== null ? 'one parent' : 'the founding stock'],
-    ['health', c.sick > 0 ? `sick ${c.sick}` : c.immune > 0 ? 'immune' : 'healthy'],
     ['parasites', c.parasites > 0.02 ? `${Math.round(c.parasites * 100)}% load` : 'none'],
     ['water', `${celsius(c.temp)}°C` + (c.heatStress > 0.01 ? (c.temp > c.genome.tOpt ? ' · too hot' : ' · too cold') : ' · comfortable')],
     ['likes', `${celsius(c.genome.tOpt - c.genome.tWidth)}–${celsius(c.genome.tOpt + c.genome.tWidth)}°C`],
     ['toxins', `${Math.round(c.toxHere * 100)}% here · resists ${Math.round(c.genome.tox * 100)}%`],
-    ['learns', c.genome.learn < 0.02 ? 'no: pure instinct' : `${Math.round(c.genome.learn * 100)}% · rewired ${Math.round(world.learnedShift(c) * 100)}%`],
     ['in its body', c.burden > 0.03 ? `${Math.round(c.burden * 100)}% toxic` : 'clean'],
-    ['state', mood],
+    ['learns', c.genome.learn < 0.02 ? 'no: pure instinct' : `${Math.round(c.genome.learn * 100)}% · rewired ${Math.round(world.learnedShift(c) * 100)}%`],
   ];
-  $('iTraits').innerHTML = traits.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
+  const dl = (rows) => rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
+  $('iTraits').innerHTML = dl(vitals);
+  $('iMore').innerHTML = dl(more);
   renderInstincts(c);
 }
 
@@ -840,6 +879,7 @@ function frameInner(now) {
     updateStats();
     updateInspector();
     updateEvents();
+    directorTick(now);
   }
   if (view === 'chronicle') {
     renderChronicle();
@@ -859,7 +899,7 @@ function frameInner(now) {
 }
 
 // remember which panel sections the viewer folded
-for (const id of ['recordsFold', 'worldFold']) {
+for (const id of ['recordsFold', 'worldFold', 'moreFold']) {
   const el = $(id);
   try {
     const v = localStorage.getItem('tidepool.fold.' + id);

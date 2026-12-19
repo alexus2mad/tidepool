@@ -1,8 +1,8 @@
 // tidepool — simulation core. Pure logic, no DOM: runs in the browser and in Node.
-import { mulberry32, gauss, f32ToB64, b64ToF32, quantToB64, b64ToQuant } from './rng.js?v=202612191834';
-import { think, migrateWeights, N_IN, N_HID, N_OUT, N_WEIGHTS, IN, OUT, DEFAULT_BIAS, V2_INPUTS, V2_OUTPUTS, outputBiasIndex, N_BLOCKS, BLOCK_OF } from './brain.js?v=202612191834';
-import { makeSpeciesName } from './names.js?v=202612191834';
-import { probe, INSTINCT_THRESHOLD } from './probe.js?v=202612191834';
+import { mulberry32, gauss, f32ToB64, b64ToF32, quantToB64, b64ToQuant } from './rng.js?v=202612192006';
+import { think, migrateWeights, N_IN, N_HID, N_OUT, N_WEIGHTS, IN, OUT, DEFAULT_BIAS, V2_INPUTS, V2_OUTPUTS, outputBiasIndex, N_BLOCKS, BLOCK_OF } from './brain.js?v=202612192006';
+import { makeSpeciesName } from './names.js?v=202612192006';
+import { probe, INSTINCT_THRESHOLD } from './probe.js?v=202612192006';
 
 export const DEFAULTS = {
   width: 2400,
@@ -15,7 +15,6 @@ export const DEFAULTS = {
   ventBirth: false,
   satiety: 0.7, // predators only kill below this fraction of their capacity
   meatGain: 0.8,
-  grazeExp: 2, // grazing efficiency = 1 - diet^grazeExp
   plagues: true, // dominant, crowded species suffer outbreaks of disease
   plagueTransmit: 0.18,
   plagueDrain: 0.0013,
@@ -37,6 +36,16 @@ export const DEFAULTS = {
   plumes: 4, // toxic seeps drifting through the pool
   climate: 0, // shifts the whole pool warmer (+) or colder (-), in 0..1 temperature units
   learning: true, // creatures whose 'learn' gene allows it adapt their brains during life (false = control)
+  blooms: 3, // drifting plankton blooms in the open ocean, away from the vents
+  bloomShare: 0.3, // share of new plankton that grows in blooms (vents get 0.5, the rest anywhere)
+  redTides: false, // blooms sometimes spoil into toxic red tides (the Red tides scenario; tested: learning did not evolve faster with them, and they made some worlds die out)
+  meatExp: 1.6, // meat pays as diet^1.6: specialists gain far more from a kill than part-time hunters
+  grazeExp: 1.6, // grazing efficiency = 1 - diet^1.6
+  compat: 1.0, // partners closer than this (genetic distance) can breed
+  mateEnergy: 0.4, // a partner must have this share of its capacity to be fertile
+  mateMood: 0.55, // energy at which a sexual creature starts looking for a partner
+  plagueCooldown: true, // a species just struck by plague is spared for a while, and newborns of immune parents are protected
+  speciesThreshold: 1.35, // how far a clone line drifts before it counts as a new species (tested: 1.6 did not make species live longer, only fewer)
 };
 
 const SPECIES_THRESHOLD = 1.35;
@@ -106,6 +115,26 @@ const round3 = (o) => {
   for (const k in o) if (typeof o[k] === 'number') o[k] = Math.round(o[k] * 1000) / 1000;
   return o;
 };
+
+// Why a species died out, from how its last members died.
+function extinctionReason(lastCauses) {
+  if (!lastCauses || !lastCauses.length) return 'its last members vanished';
+  const tally = {};
+  for (const c of lastCauses) tally[c] = (tally[c] || 0) + 1;
+  const top = Object.keys(tally).sort((a, b) => tally[b] - tally[a])[0];
+  return (
+    {
+      eaten: 'hunted to the last',
+      plague: 'wiped out by plague',
+      poisoned: 'poisoned by the water',
+      heat: 'killed off by the heat',
+      cold: 'killed off by the cold',
+      meteor: 'destroyed by a meteor',
+      'old age': 'it stopped having young',
+      starved: 'starved, outcompeted for food',
+    }[top] || 'its last members vanished'
+  );
+}
 
 // History is saved column by column: the same keys in every entry made it
 // the second-largest part of a save.
@@ -344,7 +373,12 @@ export const SCENARIOS = {
   ice: {
     name: 'Ice age',
     blurb: 'Cold water everywhere but around the vents. Life crowds the warmth, or learns to bear the cold.',
-    opts: { climate: -0.25 },
+    opts: { climate: -0.2 },
+  },
+  redtides: {
+    name: 'Red tides',
+    blurb: 'Plankton blooms sometimes spoil into toxic red tides. Bloom food looks the same either way: can learners tell good from bad?',
+    opts: { redTides: true },
   },
   lean: {
     name: 'Lean times',
@@ -462,6 +496,7 @@ export class World {
     this.envXgx = new Float32Array(nEnv);
     this.envXgy = new Float32Array(nEnv);
     this.plumes = [];
+    this.blooms = [];
     this.envPhase = [0, 0, 0];
     if (empty) return;
     for (let i = 0; i < this.opts.vents; i++) {
@@ -473,11 +508,16 @@ export class World {
       });
     }
     this.seedEnvironment(this.rng);
+    this.blooms = [];
+    for (let i = 0; i < (this.opts.blooms | 0); i++) this.blooms.push(this.newBloom(this.rng, true));
     for (let i = 0; i < 900; i++) this.spawnPellet();
     if (this.opts.origin === 'cell') {
       // Life begins once: a single cell by a vent. Everything descends from it.
       this.firstCell = firstCellGenome(this.rng);
       const v = this.vents[0];
+      // it is born comfortable at its own vent (tested: a warm-loving first cell nearly froze in the ice age)
+      this.envSample(v.x, v.y);
+      this.firstCell.tOpt = clamp(this.eT, 0.15, 0.85);
       const n = Math.max(1, this.opts.originCells | 0);
       for (let i = 0; i < n; i++) {
         const g = i === 0 ? cloneGenome(this.firstCell) : mutate(this.firstCell, this.rng, 1);
@@ -564,13 +604,27 @@ export class World {
   }
 
   spawnPellet(x, y, e = PELLET_ENERGY) {
+    let t = 0, bad = 0, bl = null;
     if (x === undefined) {
-      if (this.rng() < 0.78 && this.vents.length) {
+      // most plankton grows at the vents, a share in the drifting blooms
+      // (tested: with vents alone, ~90% of life crowded around them), the rest anywhere
+      const r = this.rng();
+      const ventShare = this.blooms.length ? 0.5 : 0.78;
+      if (r < ventShare && this.vents.length) {
         const v = this.vents[Math.floor(this.rng() * this.vents.length)];
         const rr = v.r * Math.abs(gauss(this.rng)) * 0.8;
         const aa = this.rng() * TAU;
         x = v.x + Math.cos(aa) * rr;
         y = v.y + Math.sin(aa) * rr;
+      } else if (r < ventShare + this.opts.bloomShare && this.blooms.length && (bl = this.pickBloom())) {
+        // blooms are picked in proportion to their strength (tested: discarding
+        // a weak bloom's share starved worlds: ~11% of all food was lost)
+        const rr = bl.r * Math.abs(gauss(this.rng)) * 0.7;
+        const aa = this.rng() * TAU;
+        x = bl.x + Math.cos(aa) * rr;
+        y = bl.y + Math.sin(aa) * rr;
+        t = 1;
+        bad = bl.spoiled ? 1 : 0;
       } else {
         x = this.rng() * this.W;
         y = this.rng() * this.H;
@@ -579,7 +633,7 @@ export class World {
     x = this.wrapX(x);
     y = this.wrapY(y);
     if (this.rocks.length && this.insideRock(x, y, 1)) return; // nothing grows inside rock
-    this.food.push({ x, y, e, alive: true });
+    this.food.push({ x, y, e, alive: true, t, bad });
   }
 
   newSpecies(genome, parentId, hue, name) {
@@ -689,7 +743,7 @@ export class World {
     let sp = parentSp;
     // a clone line that drifts far from its species founds a new one; sexual
     // populations stay one species until they can no longer interbreed (splitSpecies)
-    if (!mate && geneticDistance(g, parentSp.rep) > SPECIES_THRESHOLD) {
+    if (!mate && geneticDistance(g, parentSp.rep) > (this.opts.speciesThreshold ?? SPECIES_THRESHOLD)) {
       sp = this.newSpecies(g, parentSp.id, parentSp.hue + (this.rng() < 0.5 ? -1 : 1) * (40 + this.rng() * 80));
     }
     // Parents share the cost of the young equally, as with equal-sized gametes:
@@ -719,6 +773,8 @@ export class World {
       y: this.wrapY(p.y + Math.sin(back) * p.radius * 2),
       energy: invest * 0.8,
       gen: Math.max(p.gen, mate ? mate.gen : 0) + 1,
+      // antibodies pass to the young for a while (tested: without it, a second outbreak right after the first could wipe out a species)
+      immune: this.opts.plagueCooldown && p.immune > 0 ? Math.min(1500, p.immune) : 0,
       parentId: p.id,
       mateId: mate ? mate.id : null,
     });
@@ -763,6 +819,14 @@ export class World {
     }
     c.alive = false;
     c.cause = cause;
+    const causes = this.stats.causes || (this.stats.causes = {});
+    causes[cause] = (causes[cause] || 0) + 1;
+    const csp = this.species.get(c.species);
+    if (csp) {
+      const lc = csp.lastCauses || (csp.lastCauses = []);
+      lc.push(cause);
+      if (lc.length > 16) lc.shift();
+    }
     this.stats.deaths++;
     this.checkRecords(c);
     if (c.children >= 2) {
@@ -810,6 +874,7 @@ export class World {
       this.advancePlumes();
       this.rebuildEnvMaps();
     }
+    if (this.blooms.length && this.tick % ENV_EVERY === 0) this.advanceBlooms();
 
     // food growth follows the seasons
     this.foodAcc += this.effectiveFoodRate();
@@ -844,7 +909,7 @@ export class World {
       c.age++;
       if (c.energy <= 0) this.die(c, 'starved');
       else if (c.age > c.lifespan) this.die(c, 'old age');
-      else if (c.age > 150 && c.sick === 0 && c.energy > c.cap * MATE_MOOD) {
+      else if (c.age > 150 && c.sick === 0 && c.energy > c.cap * (this.opts.mateMood ?? MATE_MOOD)) {
         // Once per breeding cycle, on the way to full, a creature decides
         // whether to look for a partner. A willing, fertile relative within
         // reach fertilises the young; without one it simply splits alone when
@@ -885,6 +950,7 @@ export class World {
 
     this.updateSpecies();
     if (this.tick % 1000 === 0) this.splitSpecies();
+    if (this.tick % this.opts.seasonLength === 0) this.yearSummary();
     if (this.opts.plagues && this.tick % 250 === 0) this.maybeOutbreak();
     if (this.tick % this.historyEvery === 0) {
       this.recordHistory();
@@ -896,14 +962,20 @@ export class World {
   seedEnvironment(rng) {
     this.envPhase = [rng() * TAU, rng() * TAU, rng() * TAU];
     this.plumes = [];
-    for (let i = 0; i < this.opts.plumes; i++) this.plumes.push(this.newPlume(rng, true));
+    // the first seep is always a brine pool
+    for (let i = 0; i < this.opts.plumes; i++) this.plumes.push(this.newPlume(rng, true, i === 0));
     this.rebuildEnvMaps();
   }
 
   // A toxic seep: it swells, fades over tens of thousands of ticks, and drifts.
   // The first seeps keep their distance from the first vent, where life begins.
-  newPlume(rng, initial) {
-    const life = 40000 + rng() * 80000;
+  newPlume(rng, initial, forceBrine = false) {
+    // a third are brine pools: still, small, intensely toxic and lasting for ages,
+    // so specialists can settle there (tested: drifting, short-lived seeps let
+    // resistance spread pool-wide instead of forming seep fauna)
+    const roll = rng();
+    const brine = forceBrine || roll < 0.34;
+    const life = brine ? 300000 + rng() * 200000 : 80000 + rng() * 120000;
     const v = this.vents[0];
     let x = 0, y = 0;
     for (let tries = 0; tries < 30; tries++) {
@@ -911,7 +983,58 @@ export class World {
       y = rng() * this.H;
       if (!initial || !v || Math.hypot(this.wrapDx(x - v.x), this.wrapDy(y - v.y)) > 450) break;
     }
-    return { x, y, a: rng() * TAU, r: 90 + rng() * 130, peak: 0.55 + rng() * 0.45, life, age: initial ? rng() * life * 0.8 : 0 };
+    const r = brine ? 70 + rng() * 60 : 90 + rng() * 130;
+    const peak = brine ? 0.75 + rng() * 0.25 : 0.55 + rng() * 0.45;
+    return { x, y, a: rng() * TAU, r, peak, life, brine, age: initial ? (brine ? (0.3 + rng() * 0.4) * life : rng() * life * 0.8) : 0 };
+  }
+
+  // A plankton bloom out in open water: it drifts with the current, swells and
+  // fades. Now and then it spoils into a red tide: its plankton turns toxic
+  // for a while. Creatures can tell bloom plankton from ordinary plankton,
+  // but not whether it has spoiled, and that changes within a lifetime, so
+  // only learning from experience can track it.
+  newBloom(rng, initial) {
+    let x = 0, y = 0;
+    for (let tries = 0; tries < 30; tries++) {
+      x = rng() * this.W;
+      y = rng() * this.H;
+      if (this.vents.every((v) => Math.hypot(this.wrapDx(x - v.x), this.wrapDy(y - v.y)) > 320)) break;
+    }
+    const life = 8000 + rng() * 12000;
+    return { x, y, r: 110 + rng() * 90, life, age: initial ? rng() * life * 0.5 : 0, spoiled: false };
+  }
+
+  pickBloom() {
+    let total = 0;
+    for (const b of this.blooms) total += this.bloomStrength(b);
+    if (total < 0.05) return null;
+    let r = this.rng() * total;
+    for (const b of this.blooms) if ((r -= this.bloomStrength(b)) <= 0) return b;
+    return this.blooms[this.blooms.length - 1];
+  }
+
+  bloomStrength(b) {
+    return Math.sin(Math.PI * Math.min(1, b.age / b.life));
+  }
+
+  advanceBlooms() {
+    for (let i = 0; i < this.blooms.length; i++) {
+      const b = this.blooms[i];
+      this.currentAt(b.x, b.y);
+      b.x = this.wrapX(b.x + this.cx * 1.2 * ENV_EVERY);
+      b.y = this.wrapY(b.y + this.cy * 1.2 * ENV_EVERY);
+      b.age += ENV_EVERY;
+      // spoiled about a fifth of the time: fresh for ~12k ticks, a red tide for ~3k
+      if (this.opts.redTides && this.rng() < ENV_EVERY / (b.spoiled ? 3000 : 12000)) {
+        b.spoiled = !b.spoiled;
+        if (b.spoiled && !this.flags.firstRedTide && this.tick > 2000) {
+          this.flags.firstRedTide = true;
+          this.mark('milestone', 0, 'first red tide');
+          this.log('🟥 A plankton bloom spoils into a red tide: its plankton turns toxic. Creatures that learn can tell good blooms from bad.', 'milestone');
+        }
+      }
+      if (b.age > b.life) this.blooms[i] = this.newBloom(this.rng, false);
+    }
   }
 
   plumeStrength(p) {
@@ -922,8 +1045,9 @@ export class World {
     for (let i = 0; i < this.plumes.length; i++) {
       const p = this.plumes[i];
       p.a += gauss(this.rng) * 0.15;
-      p.x = this.wrapX(p.x + Math.cos(p.a) * 0.05 * ENV_EVERY);
-      p.y = this.wrapY(p.y + Math.sin(p.a) * 0.05 * ENV_EVERY);
+      const v = p.brine ? 0 : 0.02;
+      p.x = this.wrapX(p.x + Math.cos(p.a) * v * ENV_EVERY);
+      p.y = this.wrapY(p.y + Math.sin(p.a) * v * ENV_EVERY);
       p.age += ENV_EVERY;
       if (p.age > p.life) this.plumes[i] = this.newPlume(this.rng, false);
     }
@@ -1097,6 +1221,7 @@ export class World {
       inp[2] = 1 - d / sense;
     } else inp[0] = inp[1] = inp[2] = 0;
     inp[3] = Math.min(1, dense / 15);
+    inp[41] = bi >= 0 && food[bi].t ? 1 : 0;
 
     // nearest peer, nearest threat (could eat me), nearest prey (I could eat)
     best = s2;
@@ -1114,6 +1239,8 @@ export class World {
     // while I'm ready to breed: the nearest fertile, willing kin of a compatible sex
     let mbest = s2, mate = null, mdx = 0, mdy = 0;
     const seeking = c.seeking > 0;
+    const compat = this.opts.compat ?? COMPAT;
+    const mateEnergy = this.opts.mateEnergy ?? 0.5;
     const mySex = c.sexSign;
     const mySp = c.species;
     const mySize = c.size;
@@ -1173,8 +1300,8 @@ export class World {
                 if (along > 0 && along * along > d2 * 0.7 && o.hx * ch + o.hy * sh > 0.7) draft = 1;
               }
               if (
-                seeking && d2 < mbest && o.mateOk && o.age > 150 && o.sick === 0 && o.energy > o.cap * 0.5 &&
-                (mySex === 0 || o.sexSign !== mySex) && quickDistance(c.genome, o.genome) < COMPAT
+                seeking && d2 < mbest && o.mateOk && o.age > 150 && o.sick === 0 && o.energy > o.cap * mateEnergy &&
+                (mySex === 0 || o.sexSign !== mySex) && quickDistance(c.genome, o.genome) < compat
               ) {
                 mbest = d2;
                 mate = o;
@@ -1445,10 +1572,18 @@ export class World {
         const dy = this.wrapDy(f.y - c.y);
         if (dx * dx + dy * dy < reach2) {
           f.alive = false;
-          const got = f.e * (1 - Math.pow(diet, this.opts.grazeExp)) * 1.1;
-          c.energy = Math.min(c.cap, c.energy + got);
-          c.gain += got;
           c.eaten++;
+          if (f.bad) {
+            // red-tide plankton: toxic, not food
+            const hurt = f.e * 0.4;
+            c.energy -= hurt;
+            c.pain += hurt;
+            c.burden = Math.min(1, c.burden + 0.03);
+          } else {
+            const got = f.e * (1 - Math.pow(diet, this.opts.grazeExp)) * 1.1;
+            c.energy = Math.min(c.cap, c.energy + got);
+            c.gain += got;
+          }
         }
           }
         }
@@ -1481,7 +1616,7 @@ export class World {
           this.stats.misses = (this.stats.misses || 0) + 1;
           return;
         }
-        const gain = (o.energy * 0.7 + o.size * o.size * 4) * diet * this.opts.meatGain;
+        const gain = (o.energy * 0.7 + o.size * o.size * 4) * Math.pow(diet, this.opts.meatExp ?? 1) * this.opts.meatGain;
         if (pack) {
           for (const m of pack) {
             m.energy = Math.min(m.cap, m.energy + gain / pack.length);
@@ -1578,7 +1713,7 @@ export class World {
     if (this.tick < 6000 || total < 100) return;
     let top = null;
     for (const sp of this.species.values()) if (sp.extinct === null && (!top || sp.count > top.count)) top = sp;
-    if (!top || top.plagueActive) return;
+    if (!top || top.plagueActive || (this.opts.plagueCooldown && this.tick < (top.plagueCooldown || 0))) return;
     const share = top.count / total;
     if (share < this.opts.plagueShare || top.count < 40 || this.rng() > (share - this.opts.plagueShare + 0.1) * 1.5) return;
     const members = this.creatures.filter((c) => c.species === top.id && c.sick === 0 && c.immune <= 0);
@@ -1662,6 +1797,7 @@ export class World {
       if (sp.count > sp.peak) sp.peak = sp.count;
       if (sp.plagueActive && sp.sick === 0) {
         sp.plagueActive = false;
+        sp.plagueCooldown = this.tick + this.opts.plagueWindow * 2; // survivors and their young get a respite
         const dead = sp.plagueDeaths || 0;
         if (sp.count > 0) {
           this.log(`The plague among <i style="color:hsl(${sp.hue},60%,65%)">${sp.name}</i> has burned out. ${dead} died, ${sp.count} survive with immunity.`, 'info', { hue: sp.hue, sp: sp.id });
@@ -1677,7 +1813,7 @@ export class World {
         this.mark('milestone', sp.hue, `${sp.name} reaches 100`);
         this.log(`👑 <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> dominates the pool with 100 individuals.`, 'birth', { hue: sp.hue, sp: sp.id });
       }
-      if (!sp.announced && sp.count >= 10) {
+      if (!sp.announced && sp.count >= 15) {
         sp.announced = true;
         const parent = sp.parent !== null ? this.species.get(sp.parent) : null;
         const kind = (sp.tox > 0.45 ? 'toxin-proof ' : '') + (sp.tOpt > 0.75 ? 'heat-loving ' : sp.tOpt < 0.3 ? 'cold-water ' : '') + dietWord(sp.diet);
@@ -1698,14 +1834,47 @@ export class World {
         sp.rep = null; // only living species need a reference genome
         const span = this.tick - sp.born;
         if (sp.announced) {
-          this.log(`<i style="color:hsl(${sp.hue},40%,60%)">${sp.name}</i> went extinct after ${span.toLocaleString()} ticks (peak ${sp.peak}).`, 'death', { hue: sp.hue, sp: sp.id });
+          this.log(`<i style="color:hsl(${sp.hue},40%,60%)">${sp.name}</i> went extinct after ${span.toLocaleString()} ticks (peak ${sp.peak}): ${extinctionReason(sp.lastCauses)}.`, 'death', { hue: sp.hue, sp: sp.id });
         }
+        if (sp.peak >= TREE_WORTHY) this.stats.extinctions = (this.stats.extinctions || 0) + 1;
+        sp.lastCauses = undefined; // not needed once it is gone
         if (sp.peak >= TREE_WORTHY && (!this.records.dynasty || span > this.records.dynasty.value)) {
           this.records.dynasty = { value: span, name: sp.name, hue: sp.hue, label: `${span.toLocaleString()} ticks` };
         }
       }
     }
     if (this.tick % 500 === 0) this.pruneSpecies();
+  }
+
+  // The Chronicle's yearly summary: what changed since the last one.
+  yearSummary() {
+    const st = this.stats;
+    const prev = this.yearMark || { births: 0, sexBirths: 0, nextSpeciesId: 1, extinctions: 0, causes: {} };
+    const causes = st.causes || {};
+    const dc = {};
+    for (const k in causes) dc[k] = causes[k] - (prev.causes[k] || 0);
+    this.yearMark = { births: st.births, sexBirths: st.sexBirths || 0, nextSpeciesId: this.nextSpeciesId, extinctions: st.extinctions || 0, causes: { ...causes } };
+    const n = this.creatures.length;
+    if (this.tick < this.opts.seasonLength || !n) return;
+    const live = this.livingSpecies().filter((sp) => sp.count >= 3);
+    const top = live[0];
+    const born = [...this.species.values()].filter((sp) => sp.born >= this.tick - this.opts.seasonLength && sp.peak >= TREE_WORTHY).length;
+    const lost = (st.extinctions || 0) - prev.extinctions;
+    const births = st.births - prev.births;
+    const sex = births > 0 ? ((st.sexBirths || 0) - prev.sexBirths) / births : 0;
+    const preds = this.creatures.filter((c) => c.genome.diet > 0.5).length / n;
+    let worst = null;
+    for (const k in dc) if (dc[k] > 0 && (!worst || dc[k] > dc[worst])) worst = k;
+    const DEATH = { eaten: 'being eaten', starved: 'starvation', 'old age': 'old age', plague: 'plague', poisoned: 'poison', heat: 'heat', cold: 'cold', meteor: 'a meteor' };
+    const bits = [
+      `${live.length} species (${born} new, ${lost} lost)`,
+      `${n} organisms`,
+      top ? `<b style="color:hsl(${top.hue},75%,68%)">${top.name}</b> leads with ${Math.round((top.count / n) * 100)}%` : null,
+      `${Math.round(preds * 100)}% predators`,
+      sex >= 0.05 ? `${Math.round(sex * 100)}% of the young had two parents` : null,
+      worst ? `most deaths: ${DEATH[worst] || worst}` : null,
+    ].filter(Boolean);
+    this.log(`📜 <b>Year ${this.year() - 1} in brief:</b> ${bits.join(' · ')}.`, 'era', top ? { hue: top.hue, sp: top.id } : {});
   }
 
   // Sexual species split only when part of the population can no longer
@@ -1736,7 +1905,7 @@ export class World {
         while (stack.length) {
           const gu = members[stack.pop()].genome;
           for (let v = 0; v < n; v++) {
-            if (comp[v] < 0 && quickDistance(gu, members[v].genome) < COMPAT) {
+            if (comp[v] < 0 && quickDistance(gu, members[v].genome) < (this.opts.compat ?? COMPAT)) {
               comp[v] = k;
               size++;
               stack.push(v);
@@ -2071,7 +2240,7 @@ export class World {
     const r1 = (v) => Math.round(v * 10) / 10;
     const r4 = (v) => Math.round(v * 10000) / 10000;
     const food = [];
-    for (const f of this.food) if (f.alive) food.push(r1(f.x), r1(f.y), f.e);
+    for (const f of this.food) if (f.alive) food.push(r1(f.x), r1(f.y), f.e, (f.t ? 1 : 0) | (f.bad ? 2 : 0));
     return {
       v: SAVE_VERSION,
       seed: this.seed,
@@ -2092,6 +2261,8 @@ export class World {
       vents: this.vents,
       firstCell: this.firstCell ? encodeGenome(this.firstCell) : null,
       plumes: this.plumes,
+      blooms: this.blooms,
+      foodStride: 4,
       envPhase: this.envPhase,
       rocks: this.rocks.flatMap((k) => [Math.round(k.x), Math.round(k.y), k.r]),
       food,
@@ -2143,7 +2314,12 @@ export class World {
     const rk = o.rocks || [];
     for (let i = 0; i < rk.length; i += 3) w.rocks.push({ x: rk[i], y: rk[i + 1], r: rk[i + 2] });
     w.rebuildRocks();
-    for (let i = 0; i < o.food.length; i += 3) w.food.push({ x: o.food[i], y: o.food[i + 1], e: o.food[i + 2], alive: true });
+    const fs = o.foodStride || 3;
+    for (let i = 0; i < o.food.length; i += fs) {
+      const fl = fs === 4 ? o.food[i + 3] : 0;
+      w.food.push({ x: o.food[i], y: o.food[i + 1], e: o.food[i + 2], alive: true, t: fl & 1, bad: (fl >> 1) & 1 });
+    }
+    w.blooms = (o.blooms || []).map((bl) => ({ ...bl }));
     for (const s of o.species) w.species.set(s.id, { ...s, rep: s.rep ? decodeGenome(s.rep) : null });
     w.archive = o.archive.map((a) => ({ genome: decodeGenome(a.g), species: a.species, score: a.score }));
     for (const c of o.creatures) {

@@ -93,6 +93,7 @@ for (const [L_IN, L_OUT, map, label] of [
   [20, 5, (i) => (i < 14 ? i : i + 3), 'v1'],
   [23, 5, (i) => i, 'v2'],
   [35, 9, (i) => i, 'v3'],
+  [41, 9, (i) => i, 'v3 env'],
 ]) {
   const legacy = new Float32Array(L_IN * N_HID + (N_HID + 1) * L_OUT).map(() => Math.random() * 2 - 1);
   const legacyThink = (w, input, out) => {

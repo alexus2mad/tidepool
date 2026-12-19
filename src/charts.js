@@ -1,5 +1,5 @@
-import { INPUT_LABELS, INPUT_GROUPS, OUTPUT_LABELS, N_IN, N_HID, N_OUT, inputWeight, outputWeight } from './brain.js?v=202612191834';
-import { INSTINCTS } from './probe.js?v=202612191834';
+import { INPUT_LABELS, INPUT_GROUPS, INPUT_GROUP_NAMES, OUTPUT_LABELS, N_IN, N_HID, N_OUT, inputWeight, outputWeight } from './brain.js?v=202612192006';
+import { INSTINCTS } from './probe.js?v=202612192006';
 
 function fit(canvas) {
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -195,8 +195,8 @@ export function drawBrain(canvas, c, hue) {
   // inputs are drawn in groups (food, peer, threat, prey, self, kin, mate & body)
   const gap = 7;
   const inY = new Float32Array(N_IN);
+  const step = (h - 16 - gap * (INPUT_GROUPS.length - 1)) / N_IN;
   {
-    const step = (h - 16 - gap * (INPUT_GROUPS.length - 1)) / N_IN;
     let i = 0;
     let y = 8 + step / 2;
     for (const n of INPUT_GROUPS) {
@@ -252,12 +252,30 @@ export function drawBrain(canvas, c, hue) {
 
   ctx.font = '9px ui-monospace, monospace';
   ctx.textBaseline = 'middle';
+  // label each input when there is room, otherwise each group of senses
+  const roomy = step >= 9;
   for (let i = 0; i < N_IN; i++) {
     const y = inY[i];
-    node(colX[0], y, c.input[i], 3.2);
+    node(colX[0], y, c.input[i], roomy ? 3.2 : 2.6);
+    if (!roomy) continue;
     ctx.fillStyle = 'rgba(200,230,240,0.6)';
     ctx.textAlign = 'right';
     ctx.fillText(INPUT_LABELS[i], colX[0] - 7, y);
+  }
+  if (!roomy) {
+    ctx.textAlign = 'right';
+    ctx.strokeStyle = 'rgba(200,230,240,0.25)';
+    let i = 0;
+    INPUT_GROUPS.forEach((n, g) => {
+      const y0 = inY[i], y1 = inY[i + n - 1];
+      ctx.beginPath();
+      ctx.moveTo(colX[0] - 6, y0 - 1);
+      ctx.lineTo(colX[0] - 6, y1 + 1);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(200,230,240,0.65)';
+      ctx.fillText(INPUT_GROUP_NAMES[g], colX[0] - 10, (y0 + y1) / 2);
+      i += n;
+    });
   }
   for (let i = 0; i < N_HID; i++) node(colX[1], ys(N_HID, i), c.hid[i], 4.5);
   for (let o = 0; o < N_OUT; o++) {
@@ -451,6 +469,25 @@ export const TRAITS = [
 export class TraitChart {
   constructor(canvas) {
     this.canvas = canvas;
+    this.hidden = new Set(['speed', 'glow', 'sense', 'tOpt']); // click the legend to show them
+  }
+  // clicking a legend entry toggles that line
+  click(x, y) {
+    const L = this.layout;
+    if (!L || !L.legend || x < L.legendX) return false;
+    let best = null;
+    let bd = 9;
+    for (const e of L.legend) {
+      const d = Math.abs(e.y - y);
+      if (d < bd) {
+        bd = d;
+        best = e.key;
+      }
+    }
+    if (!best) return false;
+    if (this.hidden.has(best)) this.hidden.delete(best);
+    else this.hidden.add(best);
+    return true;
   }
   draw(world) {
     const { ctx, w, h } = fit(this.canvas);
@@ -479,7 +516,8 @@ export class TraitChart {
     }
 
     const marks = drawMarks(ctx, world, t0, t1, xT, h);
-    this.layout = { marks };
+    const legend = [];
+    this.layout = { marks, legend, legendX: plotW + 8 };
 
     // population as a soft area
     let maxPop = 1;
@@ -514,6 +552,9 @@ export class TraitChart {
       return out;
     };
     TRAITS.forEach((tr, k) => {
+      const ly = 8 + k * ((h - 12) / TRAITS.length);
+      legend.push({ key: tr.key, y: ly });
+      const off = this.hidden.has(tr.key);
       const vals = smooth(tr.key);
       let lo = Infinity;
       let hi = -Infinity;
@@ -524,14 +565,15 @@ export class TraitChart {
       const span = Math.max(hi - lo, Math.abs(hi) * 0.15, 1e-3);
       const mid = (hi + lo) / 2;
       const y = (v) => h / 2 - ((v - mid) / span) * (h - 14);
-      ctx.strokeStyle = tr.color;
-      ctx.globalAlpha = 0.9;
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      hist.forEach((s, i) => (i ? ctx.lineTo(xT(s.tick), y(vals[i])) : ctx.moveTo(xT(s.tick), y(vals[i]))));
-      ctx.stroke();
-      ctx.globalAlpha = 1;
-      const ly = 8 + k * ((h - 12) / TRAITS.length);
+      if (!off) {
+        ctx.strokeStyle = tr.color;
+        ctx.globalAlpha = 0.9;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        hist.forEach((s, i) => (i ? ctx.lineTo(xT(s.tick), y(vals[i])) : ctx.moveTo(xT(s.tick), y(vals[i]))));
+        ctx.stroke();
+      }
+      ctx.globalAlpha = off ? 0.35 : 1;
       ctx.fillStyle = tr.color;
       ctx.fillRect(plotW + 12, ly - 1, 10, 2.5);
       ctx.fillStyle = 'rgba(200,230,240,0.7)';
@@ -540,6 +582,7 @@ export class TraitChart {
       ctx.textAlign = 'right';
       ctx.fillText(tr.fmt(hist[N - 1].tr[tr.key] ?? 0), w - 4, ly);
       ctx.textAlign = 'left';
+      ctx.globalAlpha = 1;
     });
     ctx.lineWidth = 1;
   }
@@ -565,7 +608,8 @@ const INSTINCT_COLORS = {
 export class InstinctChart {
   constructor(canvas) {
     this.canvas = canvas;
-    this.hidden = new Set(['bolt', 'beacon']);
+    // 12 lines at once were unreadable; start with the main stories, the rest a click away
+    this.hidden = new Set(['bolt', 'beacon', 'alarm', 'school', 'thermo']);
   }
   draw(world) {
     const { ctx, w, h } = fit(this.canvas);

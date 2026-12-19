@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,500;1,9..144,400&family=JetBrains+Mono:wght@400;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=202612191834" />
+  <link rel="stylesheet" href="style.css?v=202612192006" />
 </head>
 <body>
   <canvas id="world"></canvas>
@@ -83,6 +83,7 @@
         <div class="instincts" id="iInstincts"></div>
         <canvas id="brain" class="brain"></canvas>
         <div class="legend"><span class="pos">excitatory</span> · <span class="neg">inhibitory</span> signals, live</div>
+        <details class="more" id="moreFold"><summary>More about it</summary><dl class="traits" id="iMore"></dl></details>
         <button id="copyDna" class="wide" title="Copy this creature's genome as a shareable code">🧬 Copy DNA</button>
       </div>
     </section>
@@ -111,6 +112,9 @@
       </label>
       <label class="toggle" title="Show water temperature: blue is cold, red is hot. Vents are hot; toxic seeps show as murky clouds. (T)">
         <input type="checkbox" id="tempMap" /> <span>Temperature map</span>
+      </label>
+      <label class="toggle" title="The camera follows whatever the Chronicle is talking about: new milestones, plagues, species on the rise. (A)">
+        <input type="checkbox" id="director" /> <span>Follow the action</span>
       </label>
       <div class="row">
         <button id="releaseDna" title="Release creatures from a DNA code">🧬 Release DNA</button>
@@ -185,12 +189,12 @@
         <li><b>Copy DNA</b> from any creature, then <b>Release DNA</b> in another world to introduce an invasive species.</li>
         <li>Below the pool: the <b>river</b> (populations), the <b>tree</b> (who descended from whom), <b>trait drift</b> (how genes change) and <b>instincts</b> (how behaviour evolves).</li>
         <li>Instincts are found by <b>probing</b> each brain with test situations, such as food on the left or a predator on the right, and watching how it reacts. Nobody tells creatures to chase food or flee. Watch those instincts appear and fade.</li>
-        <li><b>Space</b> pause · <b>1–4</b> speed · <b>I / F / M / R</b> tools · <b>T</b> temperature map · <b>+ − 0</b> zoom · <b>Esc</b> stop following</li>
+        <li><b>Space</b> pause · <b>1–4</b> speed · <b>I / F / M / R</b> tools · <b>T</b> temperature map · <b>A</b> follow the action · <b>+ − 0</b> zoom · <b>Esc</b> stop following</li>
         <li>Your pool saves itself in this browser. The <b>seed</b> makes a fresh world reproducible.</li>
       </ul>
       <button class="close">Dive in</button>
     </form>
   </dialog>
-  <script type="module" src="src/main.js?v=202612191834"></script>
+  <script type="module" src="src/main.js?v=202612192006"></script>
 </body>
 </html>

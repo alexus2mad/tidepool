@@ -244,18 +244,42 @@ export class Renderer {
       ctx.fillRect(sx, sy, s, s);
     }
 
-    // plankton (packed x, y pairs from the simulation's snapshot)
+    // plankton blooms drifting in open water: golden, or red when spoiled
+    for (const b of w.blooms || []) {
+      if (b.s < 0.05) continue;
+      const sx = this.toScreenX(b.x);
+      const sy = this.toScreenY(b.y);
+      const r = b.r * 1.5 * z;
+      if (!visible(sx, sy, r)) continue;
+      const bg = ctx.createRadialGradient(sx, sy, 0, sx, sy, r);
+      bg.addColorStop(0, b.spoiled ? `rgba(200,60,50,${0.14 * b.s})` : `rgba(190,170,70,${0.12 * b.s})`);
+      bg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = bg;
+      ctx.beginPath();
+      ctx.arc(sx, sy, r, 0, TAU);
+      ctx.fill();
+    }
+
+    // plankton ((x, y, kind) triples from the simulation's snapshot: kind 1 bloom, 3 red tide)
     const fs = Math.max(1.1, 2.2 * z);
     const fxy = w.foodXY;
-    const nFood = fxy ? fxy.length >> 1 : w.food.length;
-    const fX = (i) => (fxy ? fxy[2 * i] : w.food[i].x);
-    const fY = (i) => (fxy ? fxy[2 * i + 1] : w.food[i].y);
-    ctx.fillStyle = 'rgba(120,255,170,0.85)';
-    for (let i = 0; i < nFood; i++) {
-      const sx = this.toScreenX(fX(i));
-      const sy = this.toScreenY(fY(i));
-      if (!visible(sx, sy, 4)) continue;
-      ctx.fillRect(sx - fs / 2, sy - fs / 2, fs, fs);
+    const nFood = fxy ? (fxy.length / 3) | 0 : w.food.length;
+    const fX = (i) => (fxy ? fxy[3 * i] : w.food[i].x);
+    const fY = (i) => (fxy ? fxy[3 * i + 1] : w.food[i].y);
+    const fK = (i) => (fxy ? fxy[3 * i + 2] : (w.food[i].t ? 1 : 0) | (w.food[i].bad ? 2 : 0));
+    for (const [kind, color] of [
+      [0, 'rgba(120,255,170,0.85)'],
+      [1, 'rgba(255,214,110,0.9)'],
+      [3, 'rgba(255,95,80,0.9)'],
+    ]) {
+      ctx.fillStyle = color;
+      for (let i = 0; i < nFood; i++) {
+        if (fK(i) !== kind) continue;
+        const sx = this.toScreenX(fX(i));
+        const sy = this.toScreenY(fY(i));
+        if (!visible(sx, sy, 4)) continue;
+        ctx.fillRect(sx - fs / 2, sy - fs / 2, fs, fs);
+      }
     }
     if (z > 1.2) {
       ctx.fillStyle = 'rgba(120,255,170,0.10)';
