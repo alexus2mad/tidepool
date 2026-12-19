@@ -2,6 +2,7 @@
 import { mulberry32, gauss, f32ToB64, b64ToF32 } from './rng.js';
 import { think, N_IN, N_HID, N_OUT, N_WEIGHTS } from './brain.js';
 import { makeSpeciesName } from './names.js';
+import { probe, INSTINCT_THRESHOLD } from './probe.js';
 
 export const DEFAULTS = {
   width: 2400,
@@ -777,7 +778,24 @@ export class World {
   recordHistory() {
     let herb = 0, omni = 0, carn = 0;
     let size = 0, sense = 0, diet = 0, speed = 0, glow = 0;
+    // instinct prevalence, from probing every brain (cached per genome)
+    const ins = { forage: 0, flee: 0, bolt: 0, hunt: 0, school: 0, alarm: 0, beacon: 0 };
+    let grazers = 0, hunters = 0;
+    const T = INSTINCT_THRESHOLD;
     for (const c of this.creatures) {
+      const p = probe(c.genome);
+      if (p.forage > T) ins.forage++;
+      if (p.bolt > T) ins.bolt++;
+      if (p.school > T) ins.school++;
+      if (p.alarm > T) ins.alarm++;
+      if (p.beacon > T) ins.beacon++;
+      if (c.genome.diet < 0.3) {
+        grazers++;
+        if (p.flee > T) ins.flee++;
+      } else if (c.genome.diet > 0.4) {
+        hunters++;
+        if (p.hunt > T) ins.hunt++;
+      }
       const d = c.genome.diet;
       if (d < 0.3) herb++;
       else if (d < 0.6) omni++;
@@ -789,6 +807,9 @@ export class World {
       glow += c.glow;
     }
     const n = Math.max(1, this.creatures.length);
+    for (const k of ['forage', 'bolt', 'school', 'alarm', 'beacon']) ins[k] /= n;
+    ins.flee = grazers >= 5 ? ins.flee / grazers : null;
+    ins.hunt = hunters >= 5 ? ins.hunt / hunters : null;
     const sp = [];
     for (const s of this.species.values()) if (s.extinct === null && s.count > 0) sp.push(s.id, s.count);
     this.history.push({
@@ -797,6 +818,7 @@ export class World {
       food: this.food.length,
       herb, omni, carn,
       tr: { size: size / n, sense: sense / n, diet: diet / n, speed: speed / n, glow: glow / n },
+      ins,
       sp,
     });
     // Adaptive resolution: keep the whole history, halving resolution when it gets long.

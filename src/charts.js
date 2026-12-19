@@ -1,4 +1,5 @@
 import { INPUT_LABELS, OUTPUT_LABELS, N_IN, N_HID, N_OUT, inputWeight, outputWeight } from './brain.js';
+import { INSTINCTS } from './probe.js';
 
 function fit(canvas) {
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -515,5 +516,126 @@ export class TraitChart {
       ctx.textAlign = 'left';
     });
     ctx.lineWidth = 1;
+  }
+}
+
+
+// Instinct prevalence: what share of the population shows each probed behaviour.
+const INSTINCT_COLORS = {
+  forage: '#7be38f',
+  flee: '#78e6ff',
+  bolt: '#5fb4ff',
+  hunt: '#ff7a6b',
+  school: '#c3a6ff',
+  alarm: '#ffe17a',
+  beacon: '#ffb86b',
+};
+
+export class InstinctChart {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.hidden = new Set(['bolt', 'beacon']);
+  }
+  draw(world) {
+    const { ctx, w, h } = fit(this.canvas);
+    ctx.clearRect(0, 0, w, h);
+    const hist = world.history.filter((s) => s.ins);
+    if (hist.length < 2) {
+      ctx.fillStyle = 'rgba(200,230,240,0.35)';
+      ctx.font = '12px system-ui, sans-serif';
+      ctx.fillText('Instincts appear as brains are probed over time…', 12, h / 2 + 4);
+      this.layout = null;
+      return;
+    }
+    const N = hist.length;
+    const t0 = hist[0].tick;
+    const t1 = hist[N - 1].tick;
+    const legendW = 160;
+    const plotW = w - legendW - 8;
+    const xT = (t) => ((t - t0) / Math.max(1, t1 - t0)) * plotW;
+    const y = (v) => h - 4 - v * (h - 18);
+
+    // gridlines at 25/50/75%
+    ctx.strokeStyle = 'rgba(200,230,240,0.07)';
+    ctx.fillStyle = 'rgba(200,230,240,0.3)';
+    ctx.font = '9px ui-monospace, monospace';
+    for (const g of [0.25, 0.5, 0.75]) {
+      ctx.beginPath();
+      ctx.moveTo(0, y(g));
+      ctx.lineTo(plotW, y(g));
+      ctx.stroke();
+      ctx.fillText(`${g * 100}%`, 2, y(g) - 2);
+    }
+    const marks = drawMarks(ctx, world, t0, t1, xT, h);
+    const legend = [];
+    const win = Math.max(1, Math.round(N / 80));
+    INSTINCTS.forEach((ins, k) => {
+      const key = ins.key;
+      const color = INSTINCT_COLORS[key];
+      const ly = 8 + k * ((h - 10) / INSTINCTS.length);
+      legend.push({ key, y: ly });
+      const off = this.hidden.has(key);
+      // smoothed series, with gaps where the instinct is undefined
+      if (!off) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        let pen = false;
+        for (let i = 0; i < N; i++) {
+          let acc = 0, cnt = 0;
+          for (let j = Math.max(0, i - win); j <= Math.min(N - 1, i + win); j++) {
+            const v = hist[j].ins[key];
+            if (v !== null && v !== undefined) {
+              acc += v;
+              cnt++;
+            }
+          }
+          if (!cnt || hist[i].ins[key] === null) {
+            pen = false;
+            continue;
+          }
+          const px = xT(hist[i].tick);
+          const py = y(acc / cnt);
+          if (pen) ctx.lineTo(px, py);
+          else ctx.moveTo(px, py);
+          pen = true;
+        }
+        ctx.stroke();
+        ctx.lineWidth = 1;
+      }
+      ctx.globalAlpha = off ? 0.35 : 1;
+      ctx.fillStyle = color;
+      ctx.fillRect(plotW + 12, ly - 1, 10, 2.5);
+      ctx.fillStyle = 'rgba(200,230,240,0.75)';
+      ctx.font = '10.5px Inter, system-ui, sans-serif';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(ins.short, plotW + 28, ly);
+      const last = hist[N - 1].ins[key];
+      ctx.fillStyle = '#e8f6f8';
+      ctx.textAlign = 'right';
+      ctx.fillText(last === null ? '—' : `${Math.round(last * 100)}%`, w - 4, ly);
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+      ctx.globalAlpha = 1;
+    });
+    this.layout = { marks, legend, legendX: plotW + 8 };
+  }
+  // clicking a legend entry toggles that line
+  click(x, y) {
+    const L = this.layout;
+    if (!L || x < L.legendX) return false;
+    let best = null;
+    let bd = 9;
+    for (const e of L.legend) {
+      const d = Math.abs(e.y - y);
+      if (d < bd) {
+        bd = d;
+        best = e.key;
+      }
+    }
+    if (!best) return false;
+    if (this.hidden.has(best)) this.hidden.delete(best);
+    else this.hidden.add(best);
+    return true;
   }
 }

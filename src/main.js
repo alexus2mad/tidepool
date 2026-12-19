@@ -1,6 +1,7 @@
 import { World, genomeToDNA, dnaToGenome, dietWord } from './sim.js';
 import { Renderer } from './render.js';
-import { SpeciesRiver, TreeOfLife, TraitChart, drawBrain, markAt } from './charts.js';
+import { SpeciesRiver, TreeOfLife, TraitChart, InstinctChart, drawBrain, markAt } from './charts.js';
+import { probe, INSTINCTS, INSTINCT_THRESHOLD } from './probe.js';
 import { Soundscape } from './sound.js';
 import { hashString } from './rng.js';
 
@@ -62,11 +63,13 @@ const charts = {
   river: new SpeciesRiver($('river')),
   tree: new TreeOfLife($('river')),
   traits: new TraitChart($('river')),
+  instincts: new InstinctChart($('river')),
 };
 const VIEW_HINTS = {
   river: 'every band is a species, thickness is population',
   tree: 'who descended from whom: lines run from birth to extinction',
   traits: 'population averages over time · shaded = winter',
+  instincts: 'share of the population with each instinct, found by probing brains · click the legend to toggle lines',
 };
 const sound = new Soundscape();
 
@@ -461,7 +464,15 @@ chartCanvas.addEventListener('mouseleave', () => {
   hoverSpecies = null;
   tip.classList.remove('show');
 });
-chartCanvas.addEventListener('click', () => {
+chartCanvas.addEventListener('click', (e) => {
+  const chart = charts[view];
+  if (chart.click) {
+    const r = chartCanvas.getBoundingClientRect();
+    if (chart.click(e.clientX - r.left, e.clientY - r.top)) {
+      chartDirty = true;
+      return;
+    }
+  }
   if (hoverSpecies !== null) followSpecies(hoverSpecies);
 });
 
@@ -549,6 +560,18 @@ function updateInspector() {
   $('iName').textContent = sp ? sp.name : '—';
   $('iSub').textContent = `#${c.id} · generation ${c.gen} · ${dietWord(c.genome.diet)}` + (followNote ? ` · ${followNote}` : '');
   $('iEnergy').style.width = `${Math.max(0, Math.min(100, (c.energy / c.cap) * 100))}%`;
+  if (sp) {
+    let depth = 0;
+    for (let p = sp.parent; p !== null && depth < 500; depth++) p = world.species.get(p)?.parent ?? null;
+    const parent = sp.parent !== null ? world.species.get(sp.parent) : null;
+    const bits = [
+      `species ${fmt(world.tick - sp.born)} ticks old`,
+      depth ? `${depth} ancestral species deep` : 'a founding lineage',
+      `peak ${sp.peak}`,
+    ];
+    if (sp.plagues) bits.push(`survived ${sp.plagues} plague${sp.plagues > 1 ? 's' : ''}`);
+    $('iSpecies').innerHTML = bits.join(' · ') + (parent ? ` · from <i style="color:hsl(${parent.hue},60%,70%)">${parent.name}</i>` : '');
+  }
   const mood = c.sick > 0 ? '✷ sick' : c.seeThreat ? '😨 threatened' : c.glow > 0.3 ? '✨ signalling' : c.seeFood ? 'foraging' : 'wandering';
   const traits = [
     ['size', c.size.toFixed(1)],
@@ -563,6 +586,27 @@ function updateInspector() {
     ['state', mood],
   ];
   $('iTraits').innerHTML = traits.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
+  renderInstincts(c);
+}
+
+const INSTINCT_HUES = { forage: 135, flee: 190, bolt: 210, hunt: 5, school: 265, alarm: 52, beacon: 30 };
+let instinctsFor = null;
+function renderInstincts(c) {
+  if (instinctsFor === c.genome) return; // instincts are fixed for a genome
+  instinctsFor = c.genome;
+  const p = probe(c.genome);
+  const strong = INSTINCTS.map((ins) => ({ ins, v: p[ins.key] }))
+    .filter(({ ins, v }) => Math.abs(v) > INSTINCT_THRESHOLD && !(ins.key === 'hunt' && c.genome.diet < 0.3))
+    .sort((a, b) => Math.abs(b.v) - Math.abs(a.v));
+  $('iInstincts').innerHTML = strong.length
+    ? strong
+        .map(
+          ({ ins, v }) =>
+            `<span class="chip ${v < 0 ? 'neg' : ''}" style="color:hsl(${INSTINCT_HUES[ins.key]},75%,72%)" title="strength ${Math.round(v * 100)}">` +
+            `${v < 0 ? ins.anti : ins.label}<i style="width:${Math.round(Math.abs(v) * 100)}%"></i></span>`,
+        )
+        .join('')
+    : '<span class="none">No clear instincts: this brain mostly acts on noise.</span>';
 }
 
 function updateEvents() {

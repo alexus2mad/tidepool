@@ -76,7 +76,10 @@
           <button class="x" id="iClose" title="Stop following (Esc)">×</button>
         </div>
         <div class="energy"><i id="iEnergy"></i></div>
+        <div class="sp-line" id="iSpecies"></div>
         <dl class="traits" id="iTraits"></dl>
+        <div class="instincts-head" title="Found by putting this brain in synthetic test situations (food to one side, a threat approaching…) and reading its response">Instincts <span>probed from its brain</span></div>
+        <div class="instincts" id="iInstincts"></div>
         <canvas id="brain" class="brain"></canvas>
         <div class="legend"><span class="pos">excitatory</span> · <span class="neg">inhibitory</span> signals, live</div>
         <button id="copyDna" class="wide" title="Copy this creature's genome as a shareable code">🧬 Copy DNA</button>
@@ -120,6 +123,7 @@
         <button data-view="river" class="on" role="tab">River of life</button>
         <button data-view="tree" role="tab">Tree of life</button>
         <button data-view="traits" role="tab">Trait drift</button>
+        <button data-view="instincts" role="tab">Instincts</button>
       </div>
       <span class="river-hint" id="viewHint">every band is a species, thickness is population</span>
     </div>
@@ -156,7 +160,8 @@
         <li>When one species crowds the pool, a <b>plague</b> (✷) may break out. Sick creatures can't breed and slowly weaken. Survivors gain immunity.</li>
         <li>Marks along the top of the charts record history: ☄ meteors, ✷ plagues, ▼ crashes, ★ milestones.</li>
         <li><b>Copy DNA</b> from any creature, then <b>Release DNA</b> in another world to introduce an invasive species.</li>
-        <li>Below the pool: the <b>river</b> (populations), the <b>tree</b> (who descended from whom) and <b>trait drift</b> (how genes change).</li>
+        <li>Below the pool: the <b>river</b> (populations), the <b>tree</b> (who descended from whom), <b>trait drift</b> (how genes change) and <b>instincts</b> (how behaviour evolves).</li>
+        <li>Instincts are found by <b>probing</b> each brain with test situations, such as food on the left or a predator on the right, and watching how it reacts. Nobody tells creatures to chase food or flee. Watch those instincts appear and fade.</li>
         <li><b>Space</b> pause · <b>1–4</b> speed · <b>I / F / M</b> tools · <b>+ − 0</b> zoom · <b>Esc</b> stop following</li>
         <li>Your pool saves itself in this browser. The <b>seed</b> makes a fresh world reproducible.</li>
       </ul>
