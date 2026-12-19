@@ -36,6 +36,7 @@ export const DEFAULTS = {
   environment: true, // temperature and toxic plumes
   plumes: 4, // toxic seeps drifting through the pool
   climate: 0, // shifts the whole pool warmer (+) or colder (-), in 0..1 temperature units
+  learning: true, // creatures whose 'learn' gene allows it adapt their brains during life (false = control)
 };
 
 const SPECIES_THRESHOLD = 1.35;
@@ -79,6 +80,25 @@ const TOLERANCE_COST = 0.03; // basal cost per unit of comfort-band width (gener
 const RESIST_COST = 0.014; // basal cost of full toxin resistance
 const STRESS_MUTAGEN = 1.2; // offspring mutation rate x (1 + 1.2 x the parent's exposure)
 const POISON = 0.5; // eating a fully toxic body costs this share of the prey's capacity
+// Learning by trial and error: a creature that learns adds a small random
+// wobble to its turning and swimming. When things go better than usual
+// (food) or worse (pain: toxins, heat or cold, poisonous meals, parasites,
+// a predator's strike), the connections behind the recent wobble are nudged
+// toward or away from it (node perturbation, a gradient-following rule).
+// How much is a gene that starts at zero; exploring costs efficiency and the
+// plastic brain costs upkeep; nothing learned is inherited.
+// (Tested: plain reward-modulated Hebbian learning, with no exploration, could
+// only amplify what a creature already did; the learning gene stayed neutral
+// on the decision layer and was selected against on the whole brain.)
+const LEARN_RATE = 0.06; // weight change per unit of surprise and trace, at learn = 1
+const EXPLORE = 0.3; // wobble (sd, in output units) at learn = 1
+const TRACE_DECAY = 0.9; // eligibility traces remember the last ~10 ticks of activity
+const PAIN_WEIGHT = 10; // energy lost to the world hurts more than food pleases
+const FORGET = 0.0005; // learned changes fade back toward instinct (half-life ~1400 ticks)
+const LEARN_COST = 0.005; // basal cost of a fully plastic brain
+// Plastic weights: the bias and hidden connections of the turn and thrust outputs.
+const LEARN_OUTS = [OUT.turn, OUT.thrust];
+const PLASTIC = Int32Array.from(LEARN_OUTS.flatMap((o) => Array.from({ length: N_HID + 1 }, (_, k) => outputBiasIndex(o) + k)));
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 
@@ -89,6 +109,7 @@ const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 //  imm    — an immune type: 4 loci with 4 alleles each, packed into 8 bits
 //  tOpt   — preferred temperature (0..1); tWidth — half-width of the comfort band
 //  tox    — toxin resistance (0..1, starts at 0)
+//  learn  — how much the brain adapts during life (0..1, starts at 0)
 export function randomGenome(rng) {
   const w = new Float32Array(N_WEIGHTS);
   const scale = randomGenome.scale ?? 0.35;
@@ -110,6 +131,7 @@ export function randomGenome(rng) {
     tOpt: 0.35 + rng() * 0.3,
     tWidth: 0.18,
     tox: 0,
+    learn: 0,
   };
 }
 
@@ -133,11 +155,11 @@ export function firstCellGenome(rng) {
   w[2 * N_IN + IN.toxinDir] = 2.0;
   w[outputBiasIndex(OUT.turn) + 1 + 2] = -1.0;
   // born by a hot vent, it is comfortable in warm water
-  return { w, size: 3.4, sense: 95, diet: 0.08, osc: 0.03 + rng() * 0.03, sexual: 0, imm: (rng() * 256) | 0, tOpt: 0.65, tWidth: 0.2, tox: 0 };
+  return { w, size: 3.4, sense: 95, diet: 0.08, osc: 0.03 + rng() * 0.03, sexual: 0, imm: (rng() * 256) | 0, tOpt: 0.65, tWidth: 0.2, tox: 0, learn: 0 };
 }
 
 export function cloneGenome(g) {
-  return { w: new Float32Array(g.w), size: g.size, sense: g.sense, diet: g.diet, osc: g.osc, sexual: g.sexual, imm: g.imm, tOpt: g.tOpt, tWidth: g.tWidth, tox: g.tox };
+  return { w: new Float32Array(g.w), size: g.size, sense: g.sense, diet: g.diet, osc: g.osc, sexual: g.sexual, imm: g.imm, tOpt: g.tOpt, tWidth: g.tWidth, tox: g.tox, learn: g.learn };
 }
 
 export function mutate(g, rng, rate) {
@@ -156,6 +178,7 @@ export function mutate(g, rng, rate) {
   c.tOpt = clamp(c.tOpt + gauss(rng) * 0.02 * rate, 0, 1);
   c.tWidth = clamp(c.tWidth + gauss(rng) * 0.01 * rate, 0.05, 0.5);
   if (rng() < 0.3 * rate) c.tox = clamp(c.tox + gauss(rng) * 0.04, 0, 1);
+  if (rng() < 0.15 * rate) c.learn = clamp(c.learn + gauss(rng) * 0.06, 0, 1);
   if (rng() < 0.02 * rate) {
     const k = ((rng() * 4) | 0) * 2;
     c.imm = (c.imm & ~(3 << k)) | (((rng() * 4) | 0) << k);
@@ -195,6 +218,7 @@ export function crossover(a, b, rng, mode = 'blocks') {
     tOpt: either(a.tOpt, b.tOpt),
     tWidth: either(a.tWidth, b.tWidth),
     tox: either(a.tox, b.tox),
+    learn: either(a.learn, b.learn),
   };
 }
 
@@ -220,11 +244,11 @@ export function geneticDistance(a, b) {
 }
 
 export function encodeGenome(g) {
-  return { w: f32ToB64(g.w), size: g.size, sense: g.sense, diet: g.diet, osc: g.osc, s: g.sexual, m: g.imm, tO: g.tOpt, tW: g.tWidth, tx: g.tox };
+  return { w: f32ToB64(g.w), size: g.size, sense: g.sense, diet: g.diet, osc: g.osc, s: g.sexual, m: g.imm, tO: g.tOpt, tW: g.tWidth, tx: g.tox, l: g.learn };
 }
 export function decodeGenome(o) {
   const w = migrateWeights(b64ToF32(o.w));
-  return { w, size: +o.size, sense: +o.sense, diet: +o.diet, osc: +o.osc, sexual: clamp(+(o.s ?? 0), 0, 1), imm: (o.m ?? 0) & 255, tOpt: clamp(+(o.tO ?? 0.5), 0, 1), tWidth: clamp(+(o.tW ?? 0.18), 0.05, 0.5), tox: clamp(+(o.tx ?? 0), 0, 1) };
+  return { w, size: +o.size, sense: +o.sense, diet: +o.diet, osc: +o.osc, sexual: clamp(+(o.s ?? 0), 0, 1), imm: (o.m ?? 0) & 255, tOpt: clamp(+(o.tO ?? 0.5), 0, 1), tWidth: clamp(+(o.tW ?? 0.18), 0.05, 0.5), tox: clamp(+(o.tx ?? 0), 0, 1), learn: clamp(+(o.l ?? 0), 0, 1) };
 }
 
 // Shareable DNA codes: a creature's genome plus its species' name and colour.
@@ -253,7 +277,7 @@ export function physiology(g) {
     cap: 30 + s * s * 5,
     maxSpeed: 2.7 * Math.pow(4 / s, 0.45),
     // tolerance is not free: a wide comfort band and toxin resistance cost upkeep
-    basal: 0.014 + 0.0024 * s * s + g.sense * 0.00022 + (g.tWidth ?? 0.18) * TOLERANCE_COST + (g.tox ?? 0) * RESIST_COST,
+    basal: 0.014 + 0.0024 * s * s + g.sense * 0.00022 + (g.tWidth ?? 0.18) * TOLERANCE_COST + (g.tox ?? 0) * RESIST_COST + (g.learn ?? 0) * LEARN_COST,
     lifespan: 2600 + s * 320,
   };
 }
@@ -608,6 +632,11 @@ export class World {
       heatStress: 0, // how far outside its comfort band
       toxStress: 0, // toxicity it actually suffers (after resistance)
       burden: opts.burden ?? 0, // toxins accumulated in its body
+      w: genome.w, // the working brain: shared with the genome until it starts to learn
+      trace: null, // eligibility traces of the plastic weights
+      rAvg: 0, // the reward it usually gets
+      gain: 0, // energy from food since its last thought
+      pain: 0, // energy lost to the world since its last thought
     };
     c.hx = Math.cos(c.angle);
     c.hy = Math.sin(c.angle);
@@ -1184,7 +1213,24 @@ export class World {
       inp[40] = clamp((this.eXgx * ch + this.eXgy * sh) * 10, -1, 1);
     } else inp[35] = inp[36] = inp[37] = inp[38] = inp[39] = inp[40] = 0;
 
-    think(c.genome.w, inp, c.hid, c.out);
+    if (this.opts.learning && c.genome.learn > 0.005) this.learn(c);
+    c.gain = 0;
+    c.pain = 0;
+    think(c.w, inp, c.hid, c.out);
+    if (c.trace) {
+      // remember which decision connections were just active
+      // explore: wobble the turn and thrust, and remember which connections carried the wobble
+      const tr = c.trace, hid = c.hid, out = c.out;
+      const sd = EXPLORE * c.genome.learn;
+      let k = 0;
+      for (const o of LEARN_OUTS) {
+        const xi = gauss(this.rng) * sd;
+        out[o] = clamp(out[o] + xi, -1, 1);
+        tr[k] = tr[k] * TRACE_DECAY + xi; // the bias
+        k++;
+        for (let h = 0; h < N_HID; h++, k++) tr[k] = tr[k] * TRACE_DECAY + xi * hid[h];
+      }
+    }
     const out = c.out;
     c.turn = out[OUT.turn] * 0.16;
     c.thrust = (out[OUT.thrust] + 1) * 0.5;
@@ -1195,6 +1241,40 @@ export class World {
     c.mateOk = out[OUT.mate] > 0;
     c.give = out[OUT.give] > 0 ? out[OUT.give] : 0;
     c.clean = out[OUT.clean] > 0 ? out[OUT.clean] : 0;
+  }
+
+  // Reward-modulated Hebbian learning on the decision layer: what just
+  // happened (food minus pain) strengthens or weakens the connections that
+  // were recently active, and learned changes slowly fade back to instinct.
+  learn(c) {
+    if (c.w === c.genome.w) {
+      c.w = new Float32Array(c.genome.w);
+      c.trace = new Float32Array(PLASTIC.length);
+      return;
+    }
+    const reward = clamp((c.gain - PAIN_WEIGHT * c.pain) / (0.03 * c.cap), -1, 1);
+    // learn from surprises: outcomes better or worse than this creature usually gets
+    const surprise = reward - c.rAvg;
+    c.rAvg += (reward - c.rAvg) * 0.01;
+    const w = c.w, innate = c.genome.w, tr = c.trace;
+    const eta = LEARN_RATE * c.genome.learn * surprise;
+    for (let k = 0; k < PLASTIC.length; k++) {
+      const i = PLASTIC[k];
+      let v = w[i] + eta * tr[k];
+      v += (innate[i] - v) * FORGET;
+      w[i] = v > 4 ? 4 : v < -4 ? -4 : v;
+    }
+  }
+
+  // How far learning has moved a creature's decisions from its instincts (0..1).
+  learnedShift(c) {
+    if (c.w === c.genome.w) return 0;
+    let d = 0, n = 0;
+    for (const i of PLASTIC) {
+      d += Math.abs(c.w[i] - c.genome.w[i]);
+      n += Math.abs(c.genome.w[i]);
+    }
+    return n > 0 ? Math.min(1, d / n) : 0;
   }
 
   // A new parasite infection. The strain often adapts to its new host (one
@@ -1256,6 +1336,7 @@ export class World {
       c.heatStress = heat;
       c.toxStress = tox;
       c.energy -= heat * HEAT_COST + tox * TOX_COST;
+      c.pain += heat * HEAT_COST + tox * TOX_COST;
       c.burden += (c.toxHere - c.burden) * 0.003; // toxins build up in the body, and slowly clear
     }
 
@@ -1263,6 +1344,7 @@ export class World {
     if (c.parasites > 0) {
       const p = c.parasites;
       c.energy -= p * this.opts.parasiteDrain;
+      c.pain += p * this.opts.parasiteDrain;
       c.parasites = p + this.opts.parasiteGrowth * p * (1 - p);
       if (this.rng() < PARASITE_CLEAR) c.parasites = 0;
     } else if (this.opts.parasites && this.rng() < this.opts.parasiteSpawn) {
@@ -1286,7 +1368,9 @@ export class World {
         const dy = this.wrapDy(f.y - c.y);
         if (dx * dx + dy * dy < reach * reach) {
           f.alive = false;
-          c.energy = Math.min(c.cap, c.energy + f.e * (1 - Math.pow(diet, this.opts.grazeExp)) * 1.1);
+          const got = f.e * (1 - Math.pow(diet, this.opts.grazeExp)) * 1.1;
+          c.energy = Math.min(c.cap, c.energy + got);
+          c.gain += got;
           c.eaten++;
         }
       });
@@ -1314,12 +1398,16 @@ export class World {
         // a tight school confuses the attacker
         if (coop && this.opts.confusion !== false && o.kinClose > 0 && this.rng() * (1 + CONFUSION * o.kinClose) > 1) {
           c.strikeCool = MISS_COOLDOWN;
+          o.pain += o.cap * 0.05; // a narrow escape hurts, so the prey can learn from it
           this.stats.misses = (this.stats.misses || 0) + 1;
           return;
         }
         const gain = (o.energy * 0.7 + o.size * o.size * 4) * diet * this.opts.meatGain;
         if (pack) {
-          for (const m of pack) m.energy = Math.min(m.cap, m.energy + gain / pack.length);
+          for (const m of pack) {
+            m.energy = Math.min(m.cap, m.energy + gain / pack.length);
+            m.gain += gain / pack.length;
+          }
           this.stats.packKills = (this.stats.packKills || 0) + 1;
           if (!this.flags.firstPack) {
             this.flags.firstPack = true;
@@ -1327,7 +1415,10 @@ export class World {
             this.mark('milestone', sp.hue, 'first pack hunt');
             this.log(`🐺 <b>A milestone:</b> ${pack.length} <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> bring down prey bigger than any one of them, the first pack hunt.`, 'milestone', { hue: sp.hue, sp: sp.id });
           }
-        } else c.energy = Math.min(c.cap, c.energy + gain);
+        } else {
+          c.energy = Math.min(c.cap, c.energy + gain);
+          c.gain += gain;
+        }
         // toxins built up in the prey's body poison whoever eats it
         if (o.burden > 0.02) {
           const dose = o.burden * o.cap * POISON;
@@ -1336,6 +1427,7 @@ export class World {
           for (const m of eaters) {
             const hurt = (dose / eaters.length) * (1 - m.genome.tox);
             m.energy -= hurt;
+            m.pain += hurt;
             if (hurt > worst) worst = hurt;
           }
           if (worst > 8 && !this.flags.firstPoison) {
@@ -1362,6 +1454,7 @@ export class World {
           const amt = Math.min(c.cap * 0.015, c.energy - c.cap * 0.5);
           c.energy -= amt;
           o.energy = Math.min(o.cap, o.energy + amt * 0.8);
+          o.gain += amt * 0.8;
           this.stats.shared = (this.stats.shared || 0) + amt;
           if (!this.flags.firstShare && this.stats.shared > 200) {
             this.flags.firstShare = true;
@@ -1452,6 +1545,7 @@ export class World {
       sp._tOpt = 0;
       sp._tox = 0;
       sp._toxic = 0;
+      sp._learn = 0;
     }
     for (const c of this.creatures) {
       const sp = this.species.get(c.species);
@@ -1460,6 +1554,7 @@ export class World {
       sp._size += c.size;
       sp._tOpt += c.genome.tOpt;
       sp._tox += c.genome.tox;
+      sp._learn += c.genome.learn;
       if (c.toxHere > 0.35) sp._toxic++;
       if (c.sick > 0) sp._sick++;
     }
@@ -1472,6 +1567,12 @@ export class World {
         sp.size = sp._size / sp._n;
         sp.tOpt = sp._tOpt / sp._n;
         sp.tox = sp._tox / sp._n;
+        sp.learn = sp._learn / sp._n;
+      }
+      if (!sp.learnAnnounced && sp._n >= 15 && sp.learn > 0.35) {
+        sp.learnAnnounced = true;
+        this.mark('milestone', sp.hue, `${sp.name} learns`);
+        this.log(`🧠 <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> has evolved to learn from experience: their brains rewire as they find food and feel pain.`, 'milestone', { hue: sp.hue, sp: sp.id });
       }
       if (!sp.toxAnnounced && sp._n >= 12 && sp._toxic > sp._n * 0.6) {
         sp.toxAnnounced = true;
@@ -1619,7 +1720,7 @@ export class World {
 
   recordHistory() {
     let herb = 0, omni = 0, carn = 0;
-    let size = 0, sense = 0, diet = 0, speed = 0, glow = 0, toxR = 0, tOpt = 0;
+    let size = 0, sense = 0, diet = 0, speed = 0, glow = 0, toxR = 0, tOpt = 0, learnG = 0;
     // instinct prevalence, from probing every brain (cached per genome)
     const ins = { forage: 0, flee: 0, bolt: 0, hunt: 0, school: 0, align: 0, court: 0, share: 0, detox: 0, thermo: 0, alarm: 0, beacon: 0 };
     let grazers = 0, hunters = 0, sexuals = 0;
@@ -1655,6 +1756,7 @@ export class World {
       glow += c.glow;
       toxR += c.genome.tox;
       tOpt += c.genome.tOpt;
+      learnG += c.genome.learn;
       if (p.detox > T) ins.detox++;
       if (p.thermo > T) ins.thermo++;
     }
@@ -1677,7 +1779,7 @@ export class World {
       pop: this.creatures.length,
       food: this.food.length,
       herb, omni, carn,
-      tr: { size: size / n, sense: sense / n, diet: diet / n, speed: speed / n, glow: glow / n, sex: dB > 0 ? dS / dB : 0, tox: toxR / n, tOpt: tOpt / n },
+      tr: { size: size / n, sense: sense / n, diet: diet / n, speed: speed / n, glow: glow / n, sex: dB > 0 ? dS / dB : 0, tox: toxR / n, tOpt: tOpt / n, learn: learnG / n },
       ins,
       sp,
     });
@@ -1916,7 +2018,7 @@ export class World {
         g: encodeGenome(c.genome),
         id: c.id, x: r1(c.x), y: r1(c.y), angle: c.angle, energy: c.energy, age: c.age, lifespan: c.lifespan, sick: c.sick, immune: c.immune,
         gen: c.gen, species: c.species, parentId: c.parentId, children: c.children, kills: c.kills, eaten: c.eaten,
-        seeking: c.seeking, moodFor: c.moodFor, burden: c.burden, parasites: c.parasites, pStrain: c.pStrain, sexSign: c.sexSign, mateId: c.mateId,
+        seeking: c.seeking, moodFor: c.moodFor, burden: c.burden, learned: c.w !== c.genome.w ? f32ToB64(Float32Array.from(PLASTIC, (i) => c.w[i])) : null, trace: c.trace ? f32ToB64(c.trace) : null, parasites: c.parasites, pStrain: c.pStrain, sexSign: c.sexSign, mateId: c.mateId,
       })),
     };
   }
@@ -1959,6 +2061,12 @@ export class World {
       const sp = w.species.get(c.species);
       const cr = w.spawnCreature(decodeGenome(c.g), { ...c, species: sp });
       cr.id = c.id;
+      if (c.learned) {
+        cr.w = new Float32Array(cr.genome.w);
+        const lw = b64ToF32(c.learned);
+        PLASTIC.forEach((i, k) => (cr.w[i] = lw[k]));
+        cr.trace = c.trace ? b64ToF32(c.trace) : new Float32Array(PLASTIC.length);
+      }
     }
     w.nextId = o.nextId;
     w.updateSpecies();

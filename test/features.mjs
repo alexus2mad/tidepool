@@ -137,6 +137,26 @@ for (const [L_IN, L_OUT, map, label] of [
   check('immune types vary between soup founders', imms.size > 50, `${imms.size} types`);
 }
 
+// 11. learning brains rewire during life, and resume exactly after save/load
+{
+  const L = new World(21);
+  for (let i = 0; i < 3000; i++) L.step();
+  for (const c of L.creatures) c.genome.learn = 0.8;
+  for (let i = 0; i < 2000; i++) L.step();
+  const learners = L.creatures.filter((c) => c.w !== c.genome.w);
+  const shift = learners.reduce((a, c) => a + L.learnedShift(c), 0) / Math.max(1, learners.length);
+  check('learners rewire their brains during life', learners.length > 0 && shift > 0.005, `${learners.length} learners, ${(shift * 100).toFixed(1)}% rewired`);
+  const js = JSON.stringify(L.serialize());
+  const A = World.deserialize(JSON.parse(js));
+  const B = World.deserialize(JSON.parse(js));
+  for (let i = 0; i < 1500; i++) {
+    A.step();
+    B.step();
+  }
+  const sig2 = (x) => x.creatures.map((c) => `${c.id}:${c.x.toFixed(3)}:${c.energy.toFixed(3)}`).join('|');
+  check('learning worlds resume deterministically', sig2(A) === sig2(B) && A.creatures.length > 0, `${A.creatures.length} alive`);
+}
+
 // 10. single origin: one cell, and every species descends from it
 {
   const o = new World(9);

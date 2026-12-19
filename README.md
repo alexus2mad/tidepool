@@ -1,64 +1,67 @@
 # tidepool
 
-**Evolution in a drop of water.** An artificial-life ecosystem that runs in your browser. Creatures with tiny neural-network brains graze, hunt, flee, signal, catch plagues, reproduce, mutate, and split into new species as you watch.
+**Evolution in a drop of water.** An artificial-life ecosystem that runs in your browser. Life begins as a single cell. Its descendants grow neural-network brains that graze, hunt, school, mate, learn, catch parasites, endure toxic water and split into new species as you watch.
 
 ### ▶ [Dive in: alexus2mad.github.io/tidepool](https://alexus2mad.github.io/tidepool/)
 
 ![tidepool: an archipelago of reef-ringed lagoons. A grazer is selected, with its probed instincts and live neural network in the side panel. The Instincts chart shows hunting among predators and fleeing among grazers rising together, an evolved arms race.](docs/screenshot.jpg)
 
-Nobody programmed these creatures' behaviour. Every world starts with 240 organisms whose brains are random noise. Within a few thousand ticks, chasing food goes from a third of the population to nearly all of it. Predators evolve to steer toward prey, grazers evolve to flee, and the two instincts climb together in an arms race. Plagues cut down any species that crowds the pool. Reef walls split populations, and the halves drift apart into separate species.
+Nobody programs these creatures' behaviour. The first cell can only steer toward food (and, like a bacterium, turn away from rising toxins). Everything else evolves: predators appear among its grazing descendants, prey evolve to flee and school, packs hunt together, and some lineages take to sex. The world supplies only abilities and physics: what a sense reports, what an action costs, what happens when bodies meet. What lineages make of them differs from world to world, and nobody can predict it.
 
 ## What you can do
 
-- **Look inside a mind.** Click any creature to follow it and watch its neural network fire live. Its **instincts** are found by *probing* its brain with test situations (food on the left, a predator on the right, prey ahead) and reading how it reacts: *chases food*, *flees threats*, *hunts prey*, *seeks kin*, *flashes at danger*… When it dies, the camera follows its child.
+- **Look inside a mind.** Click any creature to follow it and watch its neural network fire live. Its **instincts** are found by *probing* its brain with test situations (food on the left, a predator on the right, rising toxins ahead) and reading how it reacts: *chases food*, *flees threats*, *swims in step with kin*, *courts mates*, *avoids toxic water*… The inspector shows how it breeds, its parents, its parasites, the water it is in, and how much it has learned.
 - **Read the history of life** in five views below the pool:
-  - **River of life:** every species as a band, thickness = population
-  - **Tree of life:** who descended from whom, from birth to extinction
-  - **Trait drift:** body size, senses, diet, speed and signalling over time
+  - **River of life:** every species as a band, thickness = population. A single-origin world starts as one stream that branches.
+  - **Tree of life:** who descended from whom, from the first cell to today
+  - **Trait drift:** body size, senses, diet, speed, signalling, births by mating, toxin resistance, liked temperature, learning
   - **Instincts:** how common each evolved behaviour is across the population
   - **Chronicle:** the pool's written history by year and season. Click any entry to follow that species.
 
-  Markers along the top of the charts record meteors ☄, plagues ✷, crashes ▼ and milestones ★.
-- **Start from a scenario:** *Open ocean*, *Divided ocean*, *Archipelago* (reef-ringed lagoons joined by narrow channels), *Lean times*, *Hothouse*, *Still waters*.
-- **Play god.** *Feed* paints plankton. *Meteor* causes a local mass extinction. *Reef* builds rock nothing can cross (Shift-drag erases). *Split the ocean* walls the pool into two isolated halves.
+  Markers along the top of the charts record meteors ☄, plagues ✷, crashes ▼ and milestones ★ (the first mating, the first pack hunt, a species colonising toxic water…).
+- **Start from a scenario:** *Open ocean* (one cell by a vent), *Primordial soup* (240 random organisms at once), *Divided ocean*, *Archipelago*, *Volcanic vents* (hot, with many toxic seeps), *Ice age*, *Lean times*, *Hothouse*, *Still waters*.
+- **Play god.** *Feed* paints plankton. *Meteor* causes a local mass extinction. *Reef* builds rock nothing can cross (Shift-drag erases). *Split the ocean* walls the pool into two isolated halves. *Temperature map* shows warm and cold water.
 - **Share life between worlds.** *Copy DNA* turns any creature into a text code. *Release DNA* in another pool introduces its kind as an invasive species.
 - **Come back later.** Your pool saves itself in the browser and keeps evolving where you left it. Links carry the seed and scenario, so anyone can reproduce your world from the start.
-- Hall of fame, a guided first-visit tour, PNG snapshots, and an optional generative soundscape.
 
 **Navigation:** scroll or pinch to zoom, drag to pan, double-click to dive in. Zoom all the way out to see the whole pool as a tank.
-**Keys:** `Space` pause · `1`–`4` speed · `I` `F` `M` `R` tools · `+` `−` `0` zoom · `Esc` stop following · `?` help
+**Keys:** `Space` pause · `1`–`4` speed · `I` `F` `M` `R` tools · `T` temperature map · `+` `−` `0` zoom · `Esc` stop following · `?` help
 
 ## How it works
 
-**Genome.** Body `size` (bigger is slower and hungrier, but can eat more kinds of creature), `sense` range (costs energy), `diet` from grazer to predator (grazing efficiency falls as `1 − diet²`), an internal pulse frequency, and the **285 weights** of a 23 → 10 → 5 recurrent neural network.
+**Genome.** Body `size` (bigger is slower and hungrier, but can eat more kinds of creature), `sense` range, `diet` from grazer to predator, an internal pulse, the weights of a 41 → 10 → 9 recurrent neural network, and genes that all start switched off: `sexual` (how often to look for a mate), an immune type, preferred temperature and comfort-band width, toxin resistance, and how much the brain `learn`s during life. Tolerance and learning have upkeep costs.
 
-**Senses (23 inputs):**
-- the nearest plankton and the local food density
-- the nearest neighbour: bearing, distance, relative size, diet, whether it's kin, whether it's glowing
-- the nearest **threat** (something that could eat you)
-- the nearest **prey** (something you could eat)
-- your own energy and speed, two memory cells, a pulse, and a bias
+**Senses (41 inputs):** the nearest plankton and local food density; the nearest neighbour (bearing, distance, size, diet, kinship, glow); the nearest threat and the nearest prey; the kin around it (how many, where their centre is, which way they swim, how bright); when it is ready to breed, the nearest willing mate; its own energy, speed, parasites and two memory cells; the water's warmth relative to its own comfort, its toxicity, and which way each rises.
 
-**Actions (5 outputs):** turn, thrust, two memory values fed back in on the next tick, and **glow**, a bioluminescent signal that neighbours can see. Nothing defines what glowing means; each lineage finds its own use, or none.
+**Choices (9 outputs):** turn, thrust, two memory values fed back next tick, **glow** (a signal neighbours can see), and four choices: **bite**, **mate**, **give** food to a relative, and **clean**. New senses start at zero weight and new choices in their old default (bite on, give off), so evolution has to discover them.
 
-**Life and death.** Everything costs energy. A creature that holds more than 80% of its capacity splits, and the child gets a mutated copy of the genome. Predators can eat smaller creatures of other species, but only when they're hungry: sated predators don't kill, and only 80% of a meal's energy is passed on. Crowded, dominant species risk **plagues**: sick creatures can't breed and slowly weaken, survivors gain immunity, and outbreaks run a bounded course.
+**Sex.** Broadcast spawning, as in most marine life: a creature "in the mood" is fertilised by a willing, fertile close relative within reach, and partners share the cost of the young. The child's brain is crossed over neuron by neuron, so a mutant breeding with a non-mutant passes on about half of its changes. Looking costs nothing: without a partner, it splits alone. Sexual species split only when part of the population can no longer interbreed with the rest.
 
-**Speciation.** When a newborn's genome drifts far enough from its species' founder, it starts a new species with a new colour and a generated binomial name (*Trydrax stellata*, *Geuxogia stellata*…).
+**Parasites and plagues.** Endemic parasites spread by touch; each strain is adapted to an immune type and adapts to new hosts, so common types carry the heaviest burden. Crowded, dominant species also risk plagues aimed at their commonest immune type.
 
-**Environment.** Nutrient vents wander slowly and plankton blooms around them, swelling in summer and dwindling in winter. A smooth ocean current moves everything. The world wraps around (a torus). Reefs block movement and nothing grows inside them.
+**Cooperation.** A tight school confuses predators, swimming in a relative's wake saves energy, a pack of predators can bring down prey too big for one, and a well-fed creature can feed a hungry relative. Whether any lineage uses these is up to evolution.
+
+**Environment.** Temperature varies across the pool (vents are hot; seasons shift it), and toxic seeps drift, swell and fade. Water outside a creature's comfort band, or toxic water, drains energy; the young of stressed parents mutate more; toxins build up in bodies and poison predators that eat them.
+
+**Learning.** A creature whose `learn` gene allows it wobbles its turning and swimming a little, and nudges the connections behind each wobble toward what worked: food is good; toxins, heat, cold, poisonous meals, parasites and a predator's near miss are bad. Nothing learned is inherited.
+
+**Speciation.** A clone line that drifts far from its species' founder starts a new species; a sexual species splits when it stops interbreeding. Every new species gets a colour and a generated binomial name (*Trydrax stellata*, *Geuxogia stellata*…).
 
 ## Tuned by experiment
 
-The rules weren't guessed. Each mechanic was measured headlessly over many seeds before shipping, and several plausible ideas were rejected because the numbers said no:
+The rules weren't guessed. Each mechanic was measured headlessly over many seeds against a control world where it is switched off, and several plausible versions were rejected because the numbers said no:
 
 | change | measured effect |
 |---|---|
 | plagues on dominant species | effective species 4.7 → 5.6, top species' share 41% → 33% |
-| prey sense + predator satiation | predators that steer toward prey ~0% → 53%; predator-overshoot crashes 3/8 → 1/8 seeds; mean population 170 → 255 |
-| smaller initial brain weights, 240 founders | early starvation crashes 3/8 → 0/8, then 2/10 → 0/10 seeds |
-| splitting the ocean | species shared across halves 20 → 0 (complete isolation); diversity 5.15 → 5.69 |
-| *rejected:* 8 founding lineages | crashes 1/8 → 3/8, diversity 5.15 → 3.6 (founder variety matters) |
-| *rejected:* cached ocean current | even ~1% approximation error starved more worlds over 20 seeds |
+| prey sense + predator satiation | predators that steer toward prey ~0% → 53%; overshoot crashes 3/8 → 1/8 seeds |
+| life from a single cell | 10/10 worlds take off (100 creatures by tick 670–1,740), no collapses (random soup: 2/10 hit the floor); predators evolve from grazers by tick 20k |
+| sex (broadcast spawning, shared costs, free search) | sexually born young ~8% more prolific than clones; over 300k ticks sex takes hold in some worlds, not others |
+| *rejected:* seekers must meet; partners give genes for free; failed searches cost time; loose partner limits | each made the sexual gene a dead end, selected below neutral drift |
+| cooperation | creatures pack 2.5× tighter; with the first, stronger packs, species diversity halved (8.7 → 4.5), so packs were weakened |
+| environment (temperature, toxic seeps) | effective species 6.0 → 10.2, 20% more speciation; prey in seeps eaten ~15% less; heat near food-rich vents tolerated rather than avoided |
+| learning by exploration | learning gene no longer selected against (plain Hebbian learning: neutral or selected away) |
+| *rejected:* 8 founding lineages; cached ocean current | more crashes and less diversity; ~1% approximation error starved more worlds |
 
 ## Running locally
 
@@ -73,7 +76,7 @@ The simulation core (`src/sim.js`) has no DOM code, so it also runs headless in 
 
 ```sh
 npm test        # long-run ecology check + feature tests (save/load, determinism,
-                # DNA codes, brain migration, reefs, meteors, tree integrity)
+                # DNA codes, brain migration, reefs, meteors, single origin, learning)
 npm run bump    # refresh module version tags in index.html before a release
 ```
 
@@ -83,12 +86,12 @@ In the browser console, `tidepool.world` exposes the live simulation.
 
 ```
 src/
-  sim.js      world, genomes, senses, physiology, seasons, plagues, reefs,
-              speciation, scenarios, save/load, DNA codes        (pure logic)
+  sim.js      world, genomes, senses, physiology, sex, parasites, cooperation,
+              environment, learning, speciation, scenarios, save/load (pure logic)
   brain.js    the recurrent neural network (+ migration of older brains)
   probe.js    brain probing: instincts from synthetic test situations
   names.js    pseudo-Latin species names
-  render.js   toroidal canvas renderer, camera, reefs, glow, effects
+  render.js   toroidal canvas renderer, camera, reefs, seeps, temperature map
   charts.js   river, tree, trait drift, instincts, brain visualiser
   sound.js    generative WebAudio soundscape
   main.js     input, game loop, UI, chronicle, tour, persistence

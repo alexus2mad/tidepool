@@ -679,6 +679,7 @@ function updateInspector() {
     ['water', `${World.celsius(c.temp)}°C` + (c.heatStress > 0.01 ? (c.temp > c.genome.tOpt ? ' · too hot' : ' · too cold') : ' · comfortable')],
     ['likes', `${World.celsius(c.genome.tOpt - c.genome.tWidth)}–${World.celsius(c.genome.tOpt + c.genome.tWidth)}°C`],
     ['toxins', `${Math.round(c.toxHere * 100)}% here · resists ${Math.round(c.genome.tox * 100)}%`],
+    ['learns', c.genome.learn < 0.02 ? 'no: pure instinct' : `${Math.round(c.genome.learn * 100)}% · rewired ${Math.round(world.learnedShift(c) * 100)}%`],
     ['in its body', c.burden > 0.03 ? `${Math.round(c.burden * 100)}% toxic` : 'clean'],
     ['state', mood],
   ];

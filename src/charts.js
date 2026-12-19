@@ -178,7 +178,7 @@ export function drawBrain(canvas, c, hue) {
   const { ctx, w, h } = fit(canvas);
   ctx.clearRect(0, 0, w, h);
   if (!c) return;
-  const wts = c.genome.w;
+  const wts = c.w || c.genome.w; // the live brain, including anything it has learned
   const labelW = 62;
   const colX = [labelW + 6, w * 0.6, w - 58];
   const ys = (n, i) => 8 + ((h - 16) * (i + 0.5)) / n;
@@ -434,6 +434,7 @@ export const TRAITS = [
   { key: 'glow', label: 'signalling', color: '#fff17a', fmt: (v) => `${Math.round(v * 100)}%` },
   { key: 'sex', label: 'births by mating', color: '#ff8fd0', fmt: (v) => `${Math.round(v * 100)}%` },
   { key: 'tox', label: 'toxin resistance', color: '#d6e05a', fmt: (v) => `${Math.round(v * 100)}%` },
+  { key: 'learn', label: 'learning', color: '#8fb8ff', fmt: (v) => `${Math.round(v * 100)}%` },
   { key: 'tOpt', label: 'liked temperature', color: '#ff9d5c', fmt: (v) => `${Math.round(2 + v * 38)}°C` },
 ];
 
