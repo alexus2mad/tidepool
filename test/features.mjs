@@ -86,12 +86,13 @@ check('no dangling parent links in the tree', orphans === 0, `${orphans} orphans
   check('reefs survive save/load', back.rocks.length === n && back.insideRock(r.W * 0.25, 100), `${back.rocks.length} rocks`);
 }
 
-// 7. legacy brains (v1: 20 inputs, v2: 23 inputs, both 5 outputs) migrate with identical behaviour
-for (const [L_IN, map, label] of [
-  [20, (i) => (i < 14 ? i : i + 3), 'v1'],
-  [23, (i) => i, 'v2'],
+// 7. legacy brains (v1: 20 inputs, v2: 23 inputs, both 5 outputs; v3: 35 inputs, 9 outputs)
+// migrate with identical behaviour
+for (const [L_IN, L_OUT, map, label] of [
+  [20, 5, (i) => (i < 14 ? i : i + 3), 'v1'],
+  [23, 5, (i) => i, 'v2'],
+  [35, 9, (i) => i, 'v3'],
 ]) {
-  const L_OUT = 5;
   const legacy = new Float32Array(L_IN * N_HID + (N_HID + 1) * L_OUT).map(() => Math.random() * 2 - 1);
   const legacyThink = (w, input, out) => {
     const hid = new Float32Array(N_HID);
@@ -120,7 +121,7 @@ for (const [L_IN, map, label] of [
     think(mw, ni, new Float32Array(N_HID), no);
     for (let o = 0; o < L_OUT; o++) maxErr = Math.max(maxErr, Math.abs(lo[o] - no[o]));
     // new choices start in today's position: bite and mate on, give and clean off
-    if (!(no[OUT.bite] > 0 && no[OUT.mate] > 0 && no[OUT.give] < 0 && no[OUT.clean] < 0)) choicesOk = false;
+    if (L_OUT < N_OUT && !(no[OUT.bite] > 0 && no[OUT.mate] > 0 && no[OUT.give] < 0 && no[OUT.clean] < 0)) choicesOk = false;
   }
   check(`${label} brains migrate with identical behaviour`, maxErr < 1e-6 && choicesOk, `max error ${maxErr.toExponential(1)}`);
 }

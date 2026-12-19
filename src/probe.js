@@ -101,7 +101,33 @@ function probeUncached(genome) {
   inp[IN.kinFlag] = 1;
   const share = clamp1(run(w).give);
 
-  return { forage, flee, bolt, hunt, school, align, court, share, alarm, beacon };
+  // toxins: in mildly toxic water, turn away from where it gets worse
+  const tox = (s) => (x) => {
+    x[IN.toxin] = 0.35;
+    x[IN.toxinDir] = s * SIN60;
+    x[IN.toxinDir + 1] = COS60;
+  };
+  baseline();
+  tox(1)(inp);
+  const xL = run(w);
+  baseline();
+  tox(-1)(inp);
+  const xR = run(w);
+  const detox = clamp1((xR.turn - xL.turn) * 1.5);
+
+  // temperature: when too cold, turn toward warmth; when too hot, away from it
+  const heatProbe = (warmth, s) => {
+    baseline();
+    inp[IN.warmth] = warmth;
+    inp[IN.heat] = s * SIN60;
+    inp[IN.heat + 1] = COS60;
+    return run(w).turn;
+  };
+  const coldSeeks = heatProbe(-0.7, 1) - heatProbe(-0.7, -1); // + when it turns toward warmth
+  const hotFlees = heatProbe(0.7, -1) - heatProbe(0.7, 1); // + when it turns away from heat
+  const thermo = clamp1((coldSeeks + hotFlees) * 0.75);
+
+  return { forage, flee, bolt, hunt, school, align, court, share, detox, thermo, alarm, beacon };
 }
 
 export const INSTINCTS = [
@@ -113,6 +139,8 @@ export const INSTINCTS = [
   { key: 'align', label: 'swims in step with kin', anti: 'swims against the school', short: 'swim in step' },
   { key: 'court', label: 'courts mates', anti: 'shuns mates', short: 'court (sexual)' },
   { key: 'share', label: 'shares food with kin', anti: 'keeps its food', short: 'share food' },
+  { key: 'detox', label: 'avoids toxic water', anti: 'heads into toxic water', short: 'avoid toxins' },
+  { key: 'thermo', label: 'keeps to its comfort zone', anti: 'swims into discomfort', short: 'keep comfortable' },
   { key: 'alarm', label: 'flashes at danger', anti: 'goes dark at danger', short: 'alarm flash' },
   { key: 'beacon', label: 'glows to kin', anti: 'goes dark near kin', short: 'glow to kin' },
 ];

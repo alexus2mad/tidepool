@@ -359,6 +359,10 @@ window.addEventListener('keydown', (e) => {
   else if (k === 'i' || k === 'I') setTool('inspect');
   else if (k === 'f' || k === 'F') setTool(tool === 'feed' ? 'inspect' : 'feed');
   else if (k === 'm' || k === 'M') setTool(tool === 'meteor' ? 'inspect' : 'meteor');
+  else if (k === 't' || k === 'T') {
+    $('tempMap').checked = !$('tempMap').checked;
+    renderer.showTemp = $('tempMap').checked;
+  }
   else if (k === 'r' || k === 'R') setTool(tool === 'reef' ? 'inspect' : 'reef');
   else if (k === '+' || k === '=') renderer.zoomSmooth(renderer.cx, renderer.cy, 1.6);
   else if (k === '-' || k === '_') renderer.zoomSmooth(renderer.cx, renderer.cy, 1 / 1.6);
@@ -380,6 +384,7 @@ slider('foodRate', 'foodRate', (v) => v.toFixed(1));
 slider('seasons', 'seasons', (v) => `${Math.round(v * 100)}%`);
 slider('mutation', 'mutation', (v) => v.toFixed(1) + '×');
 
+$('tempMap').addEventListener('change', (e) => (renderer.showTemp = e.target.checked));
 $('plagues').addEventListener('change', (e) => {
   world.opts.plagues = e.target.checked;
   toast(e.target.checked ? 'Plagues on: crowded, dominant species risk outbreaks.' : 'Plagues off.');
@@ -656,7 +661,7 @@ function updateInspector() {
     if (sp.plagues) bits.push(`survived ${sp.plagues} plague${sp.plagues > 1 ? 's' : ''}`);
     $('iSpecies').innerHTML = bits.join(' · ') + (parent ? ` · from <i style="color:hsl(${parent.hue},60%,70%)">${parent.name}</i>` : '');
   }
-  const mood = c.sick > 0 ? '✷ sick' : c.seeThreat ? '😨 threatened' : c.seeking > 0 ? '💞 looking for a mate' : c.glow > 0.3 ? '✨ signalling' : c.seeFood ? 'foraging' : 'wandering';
+  const mood = c.sick > 0 ? '✷ sick' : c.seeThreat ? '😨 threatened' : c.toxStress > 0.25 ? '☣ poisoned by the water' : c.heatStress > 0.12 ? (c.temp > c.genome.tOpt ? '🔥 overheating' : '❄ chilled') : c.seeking > 0 ? '💞 looking for a mate' : c.glow > 0.3 ? '✨ signalling' : c.seeFood ? 'foraging' : 'wandering';
   const sexual = c.genome.sexual;
   const traits = [
     ['size', c.size.toFixed(1)],
@@ -671,13 +676,17 @@ function updateInspector() {
     ['born of', c.mateId !== null ? 'two parents' : c.parentId !== null ? 'one parent' : 'the founding stock'],
     ['health', c.sick > 0 ? `sick ${c.sick}` : c.immune > 0 ? 'immune' : 'healthy'],
     ['parasites', c.parasites > 0.02 ? `${Math.round(c.parasites * 100)}% load` : 'none'],
+    ['water', `${World.celsius(c.temp)}°C` + (c.heatStress > 0.01 ? (c.temp > c.genome.tOpt ? ' · too hot' : ' · too cold') : ' · comfortable')],
+    ['likes', `${World.celsius(c.genome.tOpt - c.genome.tWidth)}–${World.celsius(c.genome.tOpt + c.genome.tWidth)}°C`],
+    ['toxins', `${Math.round(c.toxHere * 100)}% here · resists ${Math.round(c.genome.tox * 100)}%`],
+    ['in its body', c.burden > 0.03 ? `${Math.round(c.burden * 100)}% toxic` : 'clean'],
     ['state', mood],
   ];
   $('iTraits').innerHTML = traits.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
   renderInstincts(c);
 }
 
-const INSTINCT_HUES = { forage: 135, flee: 190, bolt: 210, hunt: 5, school: 265, align: 162, court: 322, share: 95, alarm: 52, beacon: 30 };
+const INSTINCT_HUES = { forage: 135, flee: 190, bolt: 210, hunt: 5, school: 265, align: 162, court: 322, share: 95, detox: 64, thermo: 24, alarm: 52, beacon: 30 };
 let instinctsFor = null;
 function renderInstincts(c) {
   if (instinctsFor === c.genome) return; // instincts are fixed for a genome

@@ -179,6 +179,42 @@ export class Renderer {
 
     const visible = (sx, sy, m) => sx > -m && sx < vw + m && sy > -m && sy < vh + m;
 
+    // temperature map (optional): cold water blue, mild water clear, hot water red.
+    // Drawn as one tiny image scaled up smoothly, tiled across the wrap.
+    if (this.showTemp && w.envT) {
+      const img = this.tempImage();
+      const sw = w.W * z, sh = w.H * z;
+      const ox = this.toScreenX(0), oy = this.toScreenY(0);
+      ctx.imageSmoothingEnabled = true;
+      for (let kx = -1; kx <= 1; kx++) {
+        for (let ky = -1; ky <= 1; ky++) {
+          const x0 = ox + kx * sw, y0 = oy + ky * sh;
+          if (x0 > vw || y0 > vh || x0 + sw < 0 || y0 + sh < 0) continue;
+          ctx.drawImage(img, x0, y0, sw, sh);
+        }
+      }
+    }
+
+    // toxic seeps: murky clouds
+    if (w.opts.environment !== false) {
+      for (const p of w.plumes) {
+        const s = w.plumeStrength(p);
+        if (s < 0.03) continue;
+        const sx = this.toScreenX(p.x);
+        const sy = this.toScreenY(p.y);
+        const r = p.r * 1.9 * z;
+        if (!visible(sx, sy, r)) continue;
+        const pg = ctx.createRadialGradient(sx, sy, 0, sx, sy, r);
+        pg.addColorStop(0, `rgba(150,165,40,${0.38 * s})`);
+        pg.addColorStop(0.45, `rgba(110,130,35,${0.22 * s})`);
+        pg.addColorStop(1, 'rgba(80,100,30,0)');
+        ctx.fillStyle = pg;
+        ctx.beginPath();
+        ctx.arc(sx, sy, r, 0, TAU);
+        ctx.fill();
+      }
+    }
+
     // vents: warm nutrient upwellings
     ctx.globalCompositeOperation = 'lighter';
     for (const v of w.vents) {
@@ -311,6 +347,36 @@ export class Renderer {
       ctx.stroke();
       ctx.lineWidth = 1;
     }
+  }
+
+  // The temperature map as a small canvas (one pixel per map cell), rebuilt
+  // only when the world's maps change.
+  tempImage() {
+    const w = this.world;
+    if (!this.tempCanvas || this.tempCanvas.width !== w.envCols || this.tempCanvas.height !== w.envRows) {
+      this.tempCanvas = document.createElement('canvas');
+      this.tempCanvas.width = w.envCols;
+      this.tempCanvas.height = w.envRows;
+      this.tempKey = null;
+    }
+    const key = `${w.envVersion}:${w.seed}`;
+    if (key !== this.tempKey) {
+      this.tempKey = key;
+      const tc = this.tempCanvas.getContext('2d');
+      const data = tc.createImageData(w.envCols, w.envRows);
+      const d = data.data;
+      for (let k = 0; k < w.envT.length; k++) {
+        const t = w.envT[k];
+        const o = k * 4;
+        if (t < 0.5) {
+          d[o] = 60; d[o + 1] = 130; d[o + 2] = 255; d[o + 3] = Math.round((0.5 - t) * 2 * 120);
+        } else {
+          d[o] = 255; d[o + 1] = 105; d[o + 2] = 45; d[o + 3] = Math.round((t - 0.5) * 2 * 120);
+        }
+      }
+      tc.putImageData(data, 0, 0);
+    }
+    return this.tempCanvas;
   }
 
   drawRocks(visible) {

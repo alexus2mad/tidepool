@@ -33,6 +33,9 @@ export const DEFAULTS = {
   parasiteGrowth: 0.004, // logistic growth of the load inside a host
   parasiteDrain: 0.025, // energy per tick at full load (basal metabolism is ~0.05)
   parasiteSpawn: 0.00002, // new infections from the water, per creature per tick
+  environment: true, // temperature and toxic plumes
+  plumes: 4, // toxic seeps drifting through the pool
+  climate: 0, // shifts the whole pool warmer (+) or colder (-), in 0..1 temperature units
 };
 
 const SPECIES_THRESHOLD = 1.35;
@@ -40,7 +43,7 @@ const TREE_WORTHY = 6; // species reaching this population are kept forever for 
 const PELLET_ENERGY = 9;
 const CELL = 64;
 const TAU = Math.PI * 2;
-const SAVE_VERSION = 4; // v3 added the prey sense, v4 social senses and choices; older saves are migrated
+const SAVE_VERSION = 5; // v3 added the prey sense, v4 social senses and choices, v5 the environment; older saves are migrated
 const PLAGUE_DURATION = 700;
 const IMMUNITY = 3000;
 // infection risk by number of immune loci that differ from the strain's target
@@ -65,14 +68,27 @@ const PACK_MASS = 2; // ...if together the pack outweighs it this many times (te
 // Endemic parasites: each strain is adapted to one immune type and adapts to
 // the hosts it infects, so common types carry the heaviest burden.
 const PARASITE_CLEAR = 1 / 2500; // chance per tick that a host clears its infection
+// The environment: temperature (0 icy .. 1 scalding; vents are hot) and
+// toxicity (drifting seeps). Discomfort drains energy and makes offspring
+// mutate more; tolerance genes exist but cost metabolism.
+const ENV_CELL = 50; // resolution of the temperature and toxicity maps
+const ENV_EVERY = 30; // ticks between map updates (they change slowly)
+const HEAT_COST = 0.06; // energy per tick per unit of temperature outside your comfort band
+const TOX_COST = 0.08; // energy per tick in fully toxic water, without resistance
+const TOLERANCE_COST = 0.03; // basal cost per unit of comfort-band width (generalists pay)
+const RESIST_COST = 0.014; // basal cost of full toxin resistance
+const STRESS_MUTAGEN = 1.2; // offspring mutation rate x (1 + 1.2 x the parent's exposure)
+const POISON = 0.5; // eating a fully toxic body costs this share of the prey's capacity
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 
 // ---------------------------------------------------------------- genomes
 
-// Genome: body traits, a brain, and two v3 genes:
+// Genome: body traits, a brain, and v3 genes:
 //  sexual — the chance of seeking a mate instead of splitting alone (starts at 0)
 //  imm    — an immune type: 4 loci with 4 alleles each, packed into 8 bits
+//  tOpt   — preferred temperature (0..1); tWidth — half-width of the comfort band
+//  tox    — toxin resistance (0..1, starts at 0)
 export function randomGenome(rng) {
   const w = new Float32Array(N_WEIGHTS);
   const scale = randomGenome.scale ?? 0.35;
@@ -91,6 +107,9 @@ export function randomGenome(rng) {
     osc: 0.01 + rng() * 0.08,
     sexual: 0,
     imm: (rng() * 256) | 0,
+    tOpt: 0.35 + rng() * 0.3,
+    tWidth: 0.18,
+    tox: 0,
   };
 }
 
@@ -108,11 +127,17 @@ export function firstCellGenome(rng) {
   w[outputBiasIndex(OUT.turn) + 1 + 0] = 1.6; // and steers toward it
   w[1 * N_IN + IN.bias] = 0.8; // hidden neuron 1 is always on
   w[outputBiasIndex(OUT.thrust) + 1 + 1] = 0.9; // and keeps the cell swimming
-  return { w, size: 3.4, sense: 95, diet: 0.08, osc: 0.03 + rng() * 0.03, sexual: 0, imm: (rng() * 256) | 0 };
+  // a primordial reflex, as in bacteria: turn away from rising toxins
+  // (tested: without it, avoidance never evolved within 60k ticks although
+  // poison killed ~1300 creatures per world; evolution can still drop it)
+  w[2 * N_IN + IN.toxinDir] = 2.0;
+  w[outputBiasIndex(OUT.turn) + 1 + 2] = -1.0;
+  // born by a hot vent, it is comfortable in warm water
+  return { w, size: 3.4, sense: 95, diet: 0.08, osc: 0.03 + rng() * 0.03, sexual: 0, imm: (rng() * 256) | 0, tOpt: 0.65, tWidth: 0.2, tox: 0 };
 }
 
 export function cloneGenome(g) {
-  return { w: new Float32Array(g.w), size: g.size, sense: g.sense, diet: g.diet, osc: g.osc, sexual: g.sexual, imm: g.imm };
+  return { w: new Float32Array(g.w), size: g.size, sense: g.sense, diet: g.diet, osc: g.osc, sexual: g.sexual, imm: g.imm, tOpt: g.tOpt, tWidth: g.tWidth, tox: g.tox };
 }
 
 export function mutate(g, rng, rate) {
@@ -128,6 +153,9 @@ export function mutate(g, rng, rate) {
   c.diet = clamp(c.diet + gauss(rng) * 0.035 * rate, 0, 1);
   c.osc = clamp(c.osc + gauss(rng) * 0.004 * rate, 0.004, 0.2);
   if (rng() < 0.08 * rate) c.sexual = clamp(c.sexual + gauss(rng) * 0.08, 0, 1);
+  c.tOpt = clamp(c.tOpt + gauss(rng) * 0.02 * rate, 0, 1);
+  c.tWidth = clamp(c.tWidth + gauss(rng) * 0.01 * rate, 0.05, 0.5);
+  if (rng() < 0.3 * rate) c.tox = clamp(c.tox + gauss(rng) * 0.04, 0, 1);
   if (rng() < 0.02 * rate) {
     const k = ((rng() * 4) | 0) * 2;
     c.imm = (c.imm & ~(3 << k)) | (((rng() * 4) | 0) << k);
@@ -164,6 +192,9 @@ export function crossover(a, b, rng, mode = 'blocks') {
     osc: either(a.osc, b.osc),
     sexual: either(a.sexual, b.sexual),
     imm,
+    tOpt: either(a.tOpt, b.tOpt),
+    tWidth: either(a.tWidth, b.tWidth),
+    tox: either(a.tox, b.tox),
   };
 }
 
@@ -179,21 +210,21 @@ function quickDistance(a, b) {
   let s = 0;
   let n = 0;
   for (let i = 0; i < N_WEIGHTS; i += 3, n++) s += Math.abs(aw[i] - bw[i]);
-  return (s / n) * 2.2 + Math.abs(a.size - b.size) / 2.5 + Math.abs(a.sense - b.sense) / 70 + Math.abs(a.diet - b.diet) * 3;
+  return (s / n) * 2.2 + Math.abs(a.size - b.size) / 2.5 + Math.abs(a.sense - b.sense) / 70 + Math.abs(a.diet - b.diet) * 3 + Math.abs(a.tOpt - b.tOpt) * 2 + Math.abs(a.tox - b.tox) * 1.5;
 }
 
 export function geneticDistance(a, b) {
   let s = 0;
   for (let i = 0; i < N_WEIGHTS; i++) s += Math.abs(a.w[i] - b.w[i]);
-  return (s / N_WEIGHTS) * 2.2 + Math.abs(a.size - b.size) / 2.5 + Math.abs(a.sense - b.sense) / 70 + Math.abs(a.diet - b.diet) * 3;
+  return (s / N_WEIGHTS) * 2.2 + Math.abs(a.size - b.size) / 2.5 + Math.abs(a.sense - b.sense) / 70 + Math.abs(a.diet - b.diet) * 3 + Math.abs(a.tOpt - b.tOpt) * 2 + Math.abs(a.tox - b.tox) * 1.5;
 }
 
 export function encodeGenome(g) {
-  return { w: f32ToB64(g.w), size: g.size, sense: g.sense, diet: g.diet, osc: g.osc, s: g.sexual, m: g.imm };
+  return { w: f32ToB64(g.w), size: g.size, sense: g.sense, diet: g.diet, osc: g.osc, s: g.sexual, m: g.imm, tO: g.tOpt, tW: g.tWidth, tx: g.tox };
 }
 export function decodeGenome(o) {
   const w = migrateWeights(b64ToF32(o.w));
-  return { w, size: +o.size, sense: +o.sense, diet: +o.diet, osc: +o.osc, sexual: clamp(+(o.s ?? 0), 0, 1), imm: (o.m ?? 0) & 255 };
+  return { w, size: +o.size, sense: +o.sense, diet: +o.diet, osc: +o.osc, sexual: clamp(+(o.s ?? 0), 0, 1), imm: (o.m ?? 0) & 255, tOpt: clamp(+(o.tO ?? 0.5), 0, 1), tWidth: clamp(+(o.tW ?? 0.18), 0.05, 0.5), tox: clamp(+(o.tx ?? 0), 0, 1) };
 }
 
 // Shareable DNA codes: a creature's genome plus its species' name and colour.
@@ -221,7 +252,8 @@ export function physiology(g) {
     radius: s,
     cap: 30 + s * s * 5,
     maxSpeed: 2.7 * Math.pow(4 / s, 0.45),
-    basal: 0.014 + 0.0024 * s * s + g.sense * 0.00022,
+    // tolerance is not free: a wide comfort band and toxin resistance cost upkeep
+    basal: 0.014 + 0.0024 * s * s + g.sense * 0.00022 + (g.tWidth ?? 0.18) * TOLERANCE_COST + (g.tox ?? 0) * RESIST_COST,
     lifespan: 2600 + s * 320,
   };
 }
@@ -246,6 +278,16 @@ export const SCENARIOS = {
     blurb: 'Reef-ringed lagoons joined by narrow channels. Semi-isolated populations, like island chains.',
     opts: {},
     setup: (w) => w.buildArchipelago(),
+  },
+  volcanic: {
+    name: 'Volcanic vents',
+    blurb: 'Hot vents and many toxic seeps. Harsh water breeds mutants, specialists and refuges.',
+    opts: { vents: 6, plumes: 9, climate: 0.05 },
+  },
+  ice: {
+    name: 'Ice age',
+    blurb: 'Cold water everywhere but around the vents. Life crowds the warmth, or learns to bear the cold.',
+    opts: { climate: -0.25 },
   },
   lean: {
     name: 'Lean times',
@@ -352,6 +394,18 @@ export class World {
     this.creatureGrid = new Grid(this.W, this.H);
     this.foodGrid = new Grid(this.W, this.H);
     this.vents = [];
+    // environment maps: temperature and toxicity, with their gradients
+    this.envCols = Math.ceil(this.W / ENV_CELL);
+    this.envRows = Math.ceil(this.H / ENV_CELL);
+    const nEnv = this.envCols * this.envRows;
+    this.envT = new Float32Array(nEnv);
+    this.envX = new Float32Array(nEnv);
+    this.envTgx = new Float32Array(nEnv);
+    this.envTgy = new Float32Array(nEnv);
+    this.envXgx = new Float32Array(nEnv);
+    this.envXgy = new Float32Array(nEnv);
+    this.plumes = [];
+    this.envPhase = [0, 0, 0];
     if (empty) return;
     for (let i = 0; i < this.opts.vents; i++) {
       this.vents.push({
@@ -361,6 +415,7 @@ export class World {
         r: 90 + this.rng() * 90,
       });
     }
+    this.seedEnvironment(this.rng);
     for (let i = 0; i < 900; i++) this.spawnPellet();
     if (this.opts.origin === 'cell') {
       // Life begins once: a single cell by a vent. Everything descends from it.
@@ -548,6 +603,11 @@ export class World {
       kinClose: 0,
       draft: 0,
       strikeCool: 0,
+      temp: genome.tOpt, // water temperature where it is
+      toxHere: 0, // toxicity where it is
+      heatStress: 0, // how far outside its comfort band
+      toxStress: 0, // toxicity it actually suffers (after resistance)
+      burden: opts.burden ?? 0, // toxins accumulated in its body
     };
     c.hx = Math.cos(c.angle);
     c.hy = Math.sin(c.angle);
@@ -557,9 +617,12 @@ export class World {
 
   // One parent splits alone, or (with a mate) bears a recombinant child.
   reproduce(p, mate = null) {
+    // harsh water is mutagenic: the young of stressed parents mutate more
+    const exposure = this.opts.environment ? Math.min(1.5, p.toxHere * (1 - 0.5 * p.genome.tox) + p.heatStress * 1.5) : 0;
+    const rate = this.opts.mutation * (1 + STRESS_MUTAGEN * exposure);
     const g = mate
-      ? mutate(crossover(p.genome, mate.genome, this.rng, this.opts.inherit), this.rng, this.opts.mutation)
-      : mutate(p.genome, this.rng, this.opts.mutation);
+      ? mutate(crossover(p.genome, mate.genome, this.rng, this.opts.inherit), this.rng, rate)
+      : mutate(p.genome, this.rng, rate);
     const parentSp = this.species.get(p.species);
     let sp = parentSp;
     // a clone line that drifts far from its species founds a new one; sexual
@@ -625,6 +688,13 @@ export class World {
 
   die(c, cause) {
     if (c.sick > 0 && cause === 'starved') cause = 'plague';
+    else if (cause === 'starved' && this.opts.environment) {
+      // was it the water that killed it?
+      const tox = c.toxStress * TOX_COST, heat = c.heatStress * HEAT_COST;
+      if (tox > 0.012 && tox >= heat) cause = 'poisoned';
+      else if (heat > 0.008) cause = c.temp > c.genome.tOpt ? 'heat' : 'cold';
+      if (cause !== 'starved') this.stats[cause] = (this.stats[cause] || 0) + 1;
+    }
     if (cause === 'plague') {
       const sp = this.species.get(c.species);
       if (sp) sp.plagueDeaths = (sp.plagueDeaths || 0) + 1;
@@ -671,6 +741,12 @@ export class World {
       v.a += gauss(rng) * 0.02;
       v.x = (v.x + Math.cos(v.a) * 0.12 + W) % W;
       v.y = (v.y + Math.sin(v.a) * 0.12 + H) % H;
+    }
+
+    // the water itself: seeps drift, and the maps follow vents, seeps and seasons
+    if (this.opts.environment && this.tick % ENV_EVERY === 0) {
+      this.advancePlumes();
+      this.rebuildEnvMaps();
     }
 
     // food growth follows the seasons
@@ -752,6 +828,116 @@ export class World {
       this.recordHistory();
       this.detectCrash();
     }
+  }
+
+  // ------------------------------------------------------------ environment
+  seedEnvironment(rng) {
+    this.envPhase = [rng() * TAU, rng() * TAU, rng() * TAU];
+    this.plumes = [];
+    for (let i = 0; i < this.opts.plumes; i++) this.plumes.push(this.newPlume(rng, true));
+    this.rebuildEnvMaps();
+  }
+
+  // A toxic seep: it swells, fades over tens of thousands of ticks, and drifts.
+  // The first seeps keep their distance from the first vent, where life begins.
+  newPlume(rng, initial) {
+    const life = 40000 + rng() * 80000;
+    const v = this.vents[0];
+    let x = 0, y = 0;
+    for (let tries = 0; tries < 30; tries++) {
+      x = rng() * this.W;
+      y = rng() * this.H;
+      if (!initial || !v || Math.hypot(this.wrapDx(x - v.x), this.wrapDy(y - v.y)) > 450) break;
+    }
+    return { x, y, a: rng() * TAU, r: 90 + rng() * 130, peak: 0.55 + rng() * 0.45, life, age: initial ? rng() * life * 0.8 : 0 };
+  }
+
+  plumeStrength(p) {
+    return p.peak * Math.sin(Math.PI * Math.min(1, p.age / p.life));
+  }
+
+  advancePlumes() {
+    for (let i = 0; i < this.plumes.length; i++) {
+      const p = this.plumes[i];
+      p.a += gauss(this.rng) * 0.15;
+      p.x = this.wrapX(p.x + Math.cos(p.a) * 0.05 * ENV_EVERY);
+      p.y = this.wrapY(p.y + Math.sin(p.a) * 0.05 * ENV_EVERY);
+      p.age += ENV_EVERY;
+      if (p.age > p.life) this.plumes[i] = this.newPlume(this.rng, false);
+    }
+  }
+
+  // Recompute the maps from the current vents, seeps and season (pure: no randomness).
+  rebuildEnvMaps() {
+    this.envVersion = (this.envVersion || 0) + 1;
+    const { W, H, envCols: C, envRows: R, envT: T, envX: X } = this;
+    const ph = this.envPhase;
+    const base = 0.45 + (this.opts.climate || 0) + (this.opts.seasons ? 0.1 * this.seasonValue() : 0);
+    const plumes = this.plumes.map((p) => ({ x: p.x, y: p.y, s: this.plumeStrength(p), k: 1 / (2 * p.r * p.r) })).filter((p) => p.s > 0.01);
+    const vents = this.vents.map((v) => ({ x: v.x, y: v.y, k: 1 / (2 * (v.r * 1.3) ** 2) }));
+    for (let j = 0; j < R; j++) {
+      const y = (j + 0.5) * ENV_CELL;
+      for (let i = 0; i < C; i++) {
+        const x = (i + 0.5) * ENV_CELL;
+        let t = base + 0.2 * Math.sin((TAU * x) / W + ph[0]) * Math.cos((TAU * y) / H + ph[1]) + 0.08 * Math.sin(TAU * 2 * (x / W + y / H) + ph[2]);
+        for (const v of vents) {
+          const dx = this.wrapDx(x - v.x);
+          const dy = this.wrapDy(y - v.y);
+          t += 0.3 * Math.exp(-(dx * dx + dy * dy) * v.k); // vents are hot
+        }
+        let clean = 1;
+        for (const p of plumes) {
+          const dx = this.wrapDx(x - p.x);
+          const dy = this.wrapDy(y - p.y);
+          clean *= 1 - p.s * Math.exp(-(dx * dx + dy * dy) * p.k);
+        }
+        const k = j * C + i;
+        T[k] = clamp(t, 0, 1);
+        X[k] = 1 - clean;
+      }
+    }
+    // gradients by central differences, wrapping around the torus
+    for (let j = 0; j < R; j++) {
+      const up = ((j - 1 + R) % R) * C, down = ((j + 1) % R) * C, row = j * C;
+      for (let i = 0; i < C; i++) {
+        const l = (i - 1 + C) % C, r = (i + 1) % C, k = row + i;
+        this.envTgx[k] = (T[row + r] - T[row + l]) * 0.5;
+        this.envTgy[k] = (T[down + i] - T[up + i]) * 0.5;
+        this.envXgx[k] = (X[row + r] - X[row + l]) * 0.5;
+        this.envXgy[k] = (X[down + i] - X[up + i]) * 0.5;
+      }
+    }
+  }
+
+  // Bilinear sample of the maps at (x, y): sets eT, eX and the gradients.
+  envSample(x, y) {
+    const C = this.envCols, R = this.envRows;
+    const fx = x / ENV_CELL - 0.5;
+    const fy = y / ENV_CELL - 0.5;
+    let i0 = Math.floor(fx);
+    let j0 = Math.floor(fy);
+    const tx = fx - i0, ty = fy - j0;
+    i0 = ((i0 % C) + C) % C;
+    j0 = ((j0 % R) + R) % R;
+    const i1 = (i0 + 1) % C, j1 = (j0 + 1) % R;
+    const a = j0 * C + i0, b = j0 * C + i1, c = j1 * C + i0, d = j1 * C + i1;
+    const wa = (1 - tx) * (1 - ty), wb = tx * (1 - ty), wc = (1 - tx) * ty, wd = tx * ty;
+    const T = this.envT, X = this.envX;
+    this.eT = T[a] * wa + T[b] * wb + T[c] * wc + T[d] * wd;
+    this.eX = X[a] * wa + X[b] * wb + X[c] * wc + X[d] * wd;
+    let g = this.envTgx;
+    this.eTgx = g[a] * wa + g[b] * wb + g[c] * wc + g[d] * wd;
+    g = this.envTgy;
+    this.eTgy = g[a] * wa + g[b] * wb + g[c] * wc + g[d] * wd;
+    g = this.envXgx;
+    this.eXgx = g[a] * wa + g[b] * wb + g[c] * wc + g[d] * wd;
+    g = this.envXgy;
+    this.eXgy = g[a] * wa + g[b] * wb + g[c] * wc + g[d] * wd;
+  }
+
+  // temperature as degrees, for people
+  static celsius(t) {
+    return Math.round(2 + t * 38);
   }
 
   rekindle() {
@@ -985,6 +1171,19 @@ export class World {
     inp[33] = c.parasites;
     inp[34] = c.sexSign;
 
+    // the water: warmth relative to my comfort, toxicity, and which way each rises
+    if (this.opts.environment) {
+      this.envSample(x, y);
+      c.temp = this.eT;
+      c.toxHere = this.eX;
+      inp[35] = clamp((this.eT - c.genome.tOpt) / 0.3, -1, 1);
+      inp[36] = clamp((this.eTgy * ch - this.eTgx * sh) * 12, -1, 1);
+      inp[37] = clamp((this.eTgx * ch + this.eTgy * sh) * 12, -1, 1);
+      inp[38] = this.eX;
+      inp[39] = clamp((this.eXgy * ch - this.eXgx * sh) * 10, -1, 1);
+      inp[40] = clamp((this.eXgx * ch + this.eXgy * sh) * 10, -1, 1);
+    } else inp[35] = inp[36] = inp[37] = inp[38] = inp[39] = inp[40] = 0;
+
     think(c.genome.w, inp, c.hid, c.out);
     const out = c.out;
     c.turn = out[OUT.turn] * 0.16;
@@ -1049,6 +1248,17 @@ export class World {
     // swimming in a relative's wake is cheaper
     const swim = c.thrust * c.thrust * c.size * 0.012 * (this.opts.coop && this.opts.drafting !== false && c.draft ? 1 - DRAFT_SAVING : 1);
     c.energy -= c.basal + swim + Math.abs(c.turn) * 0.02 + c.glow * 0.006;
+    // discomfort: water outside the comfort band, and toxins (less so if resistant)
+    if (this.opts.environment) {
+      const g = c.genome;
+      const heat = Math.max(0, Math.abs(c.temp - g.tOpt) - g.tWidth);
+      const tox = c.toxHere * (1 - g.tox);
+      c.heatStress = heat;
+      c.toxStress = tox;
+      c.energy -= heat * HEAT_COST + tox * TOX_COST;
+      c.burden += (c.toxHere - c.burden) * 0.003; // toxins build up in the body, and slowly clear
+    }
+
     // parasites grow inside the host and drain it, until the host clears them
     if (c.parasites > 0) {
       const p = c.parasites;
@@ -1118,6 +1328,23 @@ export class World {
             this.log(`🐺 <b>A milestone:</b> ${pack.length} <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> bring down prey bigger than any one of them, the first pack hunt.`, 'milestone', { hue: sp.hue, sp: sp.id });
           }
         } else c.energy = Math.min(c.cap, c.energy + gain);
+        // toxins built up in the prey's body poison whoever eats it
+        if (o.burden > 0.02) {
+          const dose = o.burden * o.cap * POISON;
+          const eaters = pack || [c];
+          let worst = 0;
+          for (const m of eaters) {
+            const hurt = (dose / eaters.length) * (1 - m.genome.tox);
+            m.energy -= hurt;
+            if (hurt > worst) worst = hurt;
+          }
+          if (worst > 8 && !this.flags.firstPoison) {
+            this.flags.firstPoison = true;
+            const sp = this.species.get(o.species);
+            this.mark('milestone', sp.hue, 'poisonous prey');
+            this.log(`☠ <b>A milestone:</b> eating <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> poisons a predator. Toxins build up in creatures that live in polluted water.`, 'milestone', { hue: sp.hue, sp: sp.id });
+          }
+        }
         c.kills++;
         this.stats.kills++;
         this.die(o, 'eaten');
@@ -1222,12 +1449,18 @@ export class World {
       sp._diet = 0;
       sp._size = 0;
       sp._sick = 0;
+      sp._tOpt = 0;
+      sp._tox = 0;
+      sp._toxic = 0;
     }
     for (const c of this.creatures) {
       const sp = this.species.get(c.species);
       sp._n++;
       sp._diet += c.genome.diet;
       sp._size += c.size;
+      sp._tOpt += c.genome.tOpt;
+      sp._tox += c.genome.tox;
+      if (c.toxHere > 0.35) sp._toxic++;
       if (c.sick > 0) sp._sick++;
     }
     for (const sp of this.species.values()) {
@@ -1237,6 +1470,13 @@ export class World {
         // species stats follow the living population, not the founder
         sp.diet = sp._diet / sp._n;
         sp.size = sp._size / sp._n;
+        sp.tOpt = sp._tOpt / sp._n;
+        sp.tox = sp._tox / sp._n;
+      }
+      if (!sp.toxAnnounced && sp._n >= 12 && sp._toxic > sp._n * 0.6) {
+        sp.toxAnnounced = true;
+        this.mark('milestone', sp.hue, `${sp.name} lives in toxic water`);
+        this.log(`☣ <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> has colonised the toxic water of a seep: most of them now live where others would be poisoned.`, 'birth', { hue: sp.hue, sp: sp.id });
       }
       sp.sick = sp._sick;
       if (sp.count > sp.peak) sp.peak = sp.count;
@@ -1260,14 +1500,14 @@ export class World {
       if (!sp.announced && sp.count >= 10) {
         sp.announced = true;
         const parent = sp.parent !== null ? this.species.get(sp.parent) : null;
-        const kind = dietWord(sp.diet);
-        if (kind === 'predator' && !this.flags.firstPredator) {
+        const kind = (sp.tox > 0.45 ? 'toxin-proof ' : '') + (sp.tOpt > 0.75 ? 'heat-loving ' : sp.tOpt < 0.3 ? 'cold-water ' : '') + dietWord(sp.diet);
+        if (dietWord(sp.diet) === 'predator' && !this.flags.firstPredator) {
           this.flags.firstPredator = true;
           this.mark('milestone', sp.hue, 'first predators');
           this.log(`🦈 <b>A milestone:</b> the pool's first true predators have evolved.`, 'milestone', { hue: sp.hue, sp: sp.id });
         }
         this.log(
-          `<b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b>, ${kind === 'omnivore' ? 'an' : 'a'} ${kind}, is thriving` +
+          `<b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b>, ${/^[aeiou]/.test(kind) ? 'an' : 'a'} ${kind}, is thriving` +
             (parent ? ` — descended from <i>${parent.name}</i>.` : '.'),
           'birth',
           { hue: sp.hue, sp: sp.id },
@@ -1379,9 +1619,9 @@ export class World {
 
   recordHistory() {
     let herb = 0, omni = 0, carn = 0;
-    let size = 0, sense = 0, diet = 0, speed = 0, glow = 0;
+    let size = 0, sense = 0, diet = 0, speed = 0, glow = 0, toxR = 0, tOpt = 0;
     // instinct prevalence, from probing every brain (cached per genome)
-    const ins = { forage: 0, flee: 0, bolt: 0, hunt: 0, school: 0, align: 0, court: 0, share: 0, alarm: 0, beacon: 0 };
+    const ins = { forage: 0, flee: 0, bolt: 0, hunt: 0, school: 0, align: 0, court: 0, share: 0, detox: 0, thermo: 0, alarm: 0, beacon: 0 };
     let grazers = 0, hunters = 0, sexuals = 0;
     const T = INSTINCT_THRESHOLD;
     for (const c of this.creatures) {
@@ -1413,9 +1653,13 @@ export class World {
       diet += d;
       speed += c.maxSpeed;
       glow += c.glow;
+      toxR += c.genome.tox;
+      tOpt += c.genome.tOpt;
+      if (p.detox > T) ins.detox++;
+      if (p.thermo > T) ins.thermo++;
     }
     const n = Math.max(1, this.creatures.length);
-    for (const k of ['forage', 'bolt', 'school', 'align', 'share', 'alarm', 'beacon']) ins[k] /= n;
+    for (const k of ['forage', 'bolt', 'school', 'align', 'share', 'detox', 'thermo', 'alarm', 'beacon']) ins[k] /= n;
     ins.flee = grazers >= 5 ? ins.flee / grazers : null;
     ins.hunt = hunters >= 5 ? ins.hunt / hunters : null;
     ins.court = sexuals >= 5 ? ins.court / sexuals : null;
@@ -1433,7 +1677,7 @@ export class World {
       pop: this.creatures.length,
       food: this.food.length,
       herb, omni, carn,
-      tr: { size: size / n, sense: sense / n, diet: diet / n, speed: speed / n, glow: glow / n, sex: dB > 0 ? dS / dB : 0 },
+      tr: { size: size / n, sense: sense / n, diet: diet / n, speed: speed / n, glow: glow / n, sex: dB > 0 ? dS / dB : 0, tox: toxR / n, tOpt: tOpt / n },
       ins,
       sp,
     });
@@ -1662,6 +1906,8 @@ export class World {
       history: this.history,
       vents: this.vents,
       firstCell: this.firstCell ? encodeGenome(this.firstCell) : null,
+      plumes: this.plumes,
+      envPhase: this.envPhase,
       rocks: this.rocks.flatMap((k) => [Math.round(k.x), Math.round(k.y), k.r]),
       food,
       species: [...this.species.values()].map(({ _n, rep, ...s }) => ({ ...s, rep: rep ? encodeGenome(rep) : null })),
@@ -1670,13 +1916,13 @@ export class World {
         g: encodeGenome(c.genome),
         id: c.id, x: r1(c.x), y: r1(c.y), angle: c.angle, energy: c.energy, age: c.age, lifespan: c.lifespan, sick: c.sick, immune: c.immune,
         gen: c.gen, species: c.species, parentId: c.parentId, children: c.children, kills: c.kills, eaten: c.eaten,
-        seeking: c.seeking, moodFor: c.moodFor, parasites: c.parasites, pStrain: c.pStrain, sexSign: c.sexSign, mateId: c.mateId,
+        seeking: c.seeking, moodFor: c.moodFor, burden: c.burden, parasites: c.parasites, pStrain: c.pStrain, sexSign: c.sexSign, mateId: c.mateId,
       })),
     };
   }
 
   static deserialize(o) {
-    if (!o || ![2, 3, SAVE_VERSION].includes(o.v)) throw new Error('incompatible save');
+    if (!o || ![2, 3, 4, SAVE_VERSION].includes(o.v)) throw new Error('incompatible save');
     const w = new World(o.seed, o.opts, { empty: true });
     w.rng.setState(o.rng);
     Object.assign(w, {
@@ -1695,6 +1941,14 @@ export class World {
       rocks: [],
     });
     if (o.firstCell) w.firstCell = decodeGenome(o.firstCell);
+    if (o.plumes) {
+      w.plumes = o.plumes.map((p) => ({ ...p }));
+      w.envPhase = o.envPhase;
+      w.rebuildEnvMaps();
+    } else {
+      // older saves get the same water every time, without touching the main random stream
+      w.seedEnvironment(mulberry32((o.seed ^ 0x5eed5) >>> 0));
+    }
     const rk = o.rocks || [];
     for (let i = 0; i < rk.length; i += 3) w.rocks.push({ x: rk[i], y: rk[i + 1], r: rk[i + 2] });
     w.rebuildRocks();

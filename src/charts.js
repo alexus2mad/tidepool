@@ -433,6 +433,8 @@ export const TRAITS = [
   { key: 'speed', label: 'top speed', color: '#c3a6ff', fmt: (v) => v.toFixed(2) },
   { key: 'glow', label: 'signalling', color: '#fff17a', fmt: (v) => `${Math.round(v * 100)}%` },
   { key: 'sex', label: 'births by mating', color: '#ff8fd0', fmt: (v) => `${Math.round(v * 100)}%` },
+  { key: 'tox', label: 'toxin resistance', color: '#d6e05a', fmt: (v) => `${Math.round(v * 100)}%` },
+  { key: 'tOpt', label: 'liked temperature', color: '#ff9d5c', fmt: (v) => `${Math.round(2 + v * 38)}°C` },
 ];
 
 export class TraitChart {
@@ -543,6 +545,8 @@ const INSTINCT_COLORS = {
   align: '#6fffd2',
   court: '#ff8fd0',
   share: '#b7f07a',
+  detox: '#d6e05a',
+  thermo: '#ff9d5c',
   alarm: '#ffe17a',
   beacon: '#ffb86b',
 };

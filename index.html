@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,500;1,9..144,400&family=JetBrains+Mono:wght@400;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=202612191613" />
+  <link rel="stylesheet" href="style.css?v=202612191629" />
 </head>
 <body>
   <canvas id="world"></canvas>
@@ -109,6 +109,9 @@
       <label class="toggle" title="Species that crowd the pool risk outbreaks of disease. Sick creatures can't breed. This keeps any one species from taking over.">
         <input type="checkbox" id="plagues" checked /> <span>Plagues on dominant species</span>
       </label>
+      <label class="toggle" title="Show water temperature: blue is cold, red is hot. Vents are hot; toxic seeps show as murky clouds. (T)">
+        <input type="checkbox" id="tempMap" /> <span>Temperature map</span>
+      </label>
       <div class="row">
         <button id="releaseDna" title="Release creatures from a DNA code">🧬 Release DNA</button>
         <button id="sound" title="Generative soundscape">🔇 Sound</button>
@@ -192,18 +195,18 @@
   <script type="importmap">
 {
   "imports": {
-    "./src/brain.js": "./src/brain.js?v=202612191613",
-    "./src/charts.js": "./src/charts.js?v=202612191613",
-    "./src/main.js": "./src/main.js?v=202612191613",
-    "./src/names.js": "./src/names.js?v=202612191613",
-    "./src/probe.js": "./src/probe.js?v=202612191613",
-    "./src/render.js": "./src/render.js?v=202612191613",
-    "./src/rng.js": "./src/rng.js?v=202612191613",
-    "./src/sim.js": "./src/sim.js?v=202612191613",
-    "./src/sound.js": "./src/sound.js?v=202612191613"
+    "./src/brain.js": "./src/brain.js?v=202612191629",
+    "./src/charts.js": "./src/charts.js?v=202612191629",
+    "./src/main.js": "./src/main.js?v=202612191629",
+    "./src/names.js": "./src/names.js?v=202612191629",
+    "./src/probe.js": "./src/probe.js?v=202612191629",
+    "./src/render.js": "./src/render.js?v=202612191629",
+    "./src/rng.js": "./src/rng.js?v=202612191629",
+    "./src/sim.js": "./src/sim.js?v=202612191629",
+    "./src/sound.js": "./src/sound.js?v=202612191629"
   }
 }
   </script>
-  <script type="module" src="src/main.js?v=202612191613"></script>
+  <script type="module" src="src/main.js?v=202612191629"></script>
 </body>
 </html>
