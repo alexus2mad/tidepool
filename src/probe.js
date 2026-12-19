@@ -15,11 +15,12 @@ function baseline() {
   inp[IN.energy] = 0; // half full
   inp[IN.speed] = 0.5;
   inp[IN.bias] = 1;
+  inp[IN.stamina] = 1; // rested
 }
 
 function run(w) {
   think(w, inp, hid, out);
-  return { turn: out[OUT.turn], thrust: (out[OUT.thrust] + 1) / 2, glow: Math.max(0, out[OUT.glow]), give: out[OUT.give], clean: out[OUT.clean] };
+  return { turn: out[OUT.turn], thrust: (out[OUT.thrust] + 1) / 2, glow: Math.max(0, out[OUT.glow]), give: out[OUT.give], clean: out[OUT.clean], sprint: out[OUT.sprint] };
 }
 
 // Place a stimulus (food / peer / threat / prey / mate) at ±60° and return the response.
@@ -152,7 +153,74 @@ function probeUncached(genome) {
   const together = bigPeer(1, 0.8) - bigPeer(-1, 0.8);
   const mob = clamp1((together - alone) * 1.5 + (together > 0.1 ? 0.1 : 0));
 
-  return { forage, flee, bolt, hunt, mob, school, align, court, share, detox, thermo, scare, alarm, beacon };
+  // cover: with a threat right behind, does it turn toward kelp (more than it does anyway)?
+  const toCover = (s, threat) => {
+    baseline();
+    inp[IN.cover + 1] = s * SIN60;
+    inp[IN.cover + 2] = COS60;
+    if (threat) {
+      inp[IN.threat + 1] = -1;
+      inp[IN.threat + 2] = 0.6;
+    }
+    return run(w).turn;
+  };
+  const coverT = toCover(1, true) - toCover(-1, true);
+  const coverN = toCover(1, false) - toCover(-1, false);
+  const hide = clamp1((coverT - coverN) * 1.5 + (coverT > 0.1 ? 0.1 : 0));
+
+  // ambush: in cover, does it keep still until prey comes close, then go for it?
+  const lurking = (near) => {
+    baseline();
+    inp[IN.speed] = 0.1;
+    inp[IN.cover] = 1;
+    if (near > 0) {
+      inp[IN.prey + 1] = 1;
+      inp[IN.prey + 2] = near;
+    }
+    const r = run(w);
+    return r.thrust + (r.sprint > 0 ? 0.5 : 0);
+  };
+  const idle = lurking(0), far = lurking(0.15), close = lurking(0.75);
+  const ambush = clamp1((close - Math.max(idle, far)) * 2.5 - Math.max(0, idle - 0.25) * 2);
+
+  // interception: prey dead ahead and moving across, does it aim ahead of it?
+  const lead = (s) => {
+    baseline();
+    inp[IN.prey + 1] = 1;
+    inp[IN.prey + 2] = 0.5;
+    inp[IN.preyMove] = s * 0.8;
+    return run(w).turn;
+  };
+  const intercept = clamp1((lead(1) - lead(-1)) * 1.5);
+
+  // sprinting from danger: a threat behind, closing in
+  baseline();
+  const calm = run(w).sprint;
+  baseline();
+  inp[IN.threat + 1] = -1;
+  inp[IN.threat + 2] = 0.7;
+  inp[IN.closing] = 0.8;
+  const chased = run(w).sprint;
+  const dash = clamp1((chased - calm) * 0.75 + (chased > 0 && calm <= 0 ? 0.3 : 0));
+
+  // warning colours: is a hunter less keen on small prey that glows?
+  const glowing = (s, glow) => {
+    baseline();
+    inp[IN.prey] = s * SIN60;
+    inp[IN.prey + 1] = COS60;
+    inp[IN.prey + 2] = 0.6;
+    inp[IN.peer] = s * SIN60;
+    inp[IN.peer + 1] = COS60;
+    inp[IN.peer + 2] = 0.6;
+    inp[IN.peer + 3] = -0.4; // smaller than me
+    inp[IN.peer + 4] = -0.8; // a grazer
+    inp[IN.kinFlag] = -1;
+    inp[IN.peer + 6] = glow;
+    return run(w).turn;
+  };
+  const wary = clamp1(((glowing(1, 0) - glowing(-1, 0)) - (glowing(1, 1) - glowing(-1, 1))) * 1.5);
+
+  return { forage, flee, bolt, hunt, mob, school, align, court, share, detox, thermo, scare, alarm, beacon, hide, ambush, intercept, dash, wary };
 }
 
 export const INSTINCTS = [
@@ -161,6 +229,11 @@ export const INSTINCTS = [
   { key: 'bolt', label: 'bolts when threatened', anti: 'freezes when threatened', short: 'bolt at danger' },
   { key: 'hunt', label: 'hunts smaller prey', anti: 'avoids smaller creatures', short: 'hunt (predators)' },
   { key: 'mob', label: 'mobs bigger prey with kin', anti: 'shies from bigger prey', short: 'mob in swarms (hunters)' },
+  { key: 'ambush', label: 'lies in wait for prey', anti: 'rushes about', short: 'ambush (hunters)' },
+  { key: 'intercept', label: 'aims ahead of moving prey', anti: 'aims behind moving prey', short: 'intercept (hunters)' },
+  { key: 'wary', label: 'shuns glowing prey', anti: 'drawn to glowing prey', short: 'shun glowing prey (hunters)' },
+  { key: 'hide', label: 'hides in kelp when threatened', anti: 'leaves cover when threatened', short: 'hide in kelp (grazers)' },
+  { key: 'dash', label: 'sprints from danger', anti: 'stops sprinting at danger', short: 'sprint from danger' },
   { key: 'school', label: 'seeks kin', anti: 'avoids kin', short: 'seek kin' },
   { key: 'align', label: 'swims in step with kin', anti: 'swims against the school', short: 'swim in step' },
   { key: 'court', label: 'courts mates', anti: 'shuns mates', short: 'court (sexual)' },

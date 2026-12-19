@@ -140,7 +140,7 @@ function onReady(m) {
   }
 }
 
-const CAUSES = { mobbed: 'was torn apart by a swarm', eaten: 'was eaten', 'old age': 'died of old age', meteor: 'was killed by the meteor', plague: 'died of the plague', poisoned: 'was poisoned', heat: 'died of the heat', cold: 'died of the cold' };
+const CAUSES = { 'toxic prey': 'was poisoned by its prey', mobbed: 'was torn apart by a swarm', eaten: 'was eaten', 'old age': 'died of old age', meteor: 'was killed by the meteor', plague: 'died of the plague', poisoned: 'was poisoned', heat: 'died of the heat', cold: 'died of the cold' };
 const causeText = (c) => CAUSES[c] || 'starved';
 let pendingFollow = null;
 function onSnap(m, sel) {
@@ -727,13 +727,14 @@ function updateInspector() {
     if (sp.plagues) bits.push(`survived ${sp.plagues} plague${sp.plagues > 1 ? 's' : ''}`);
     $('iSpecies').innerHTML = bits.join(' · ') + (parent ? ` · from <i style="color:hsl(${parent.hue},60%,70%)">${parent.name}</i>` : '');
   }
-  const mood = c.sick > 0 ? '✷ sick' : c.seeThreat ? '😨 threatened' : c.energy < c.cap * 0.25 ? '💤 starving, slowed down' : c.toxStress > 0.25 ? '☣ poisoned by the water' : c.heatStress > 0.12 ? (c.temp > c.genome.tOpt ? '🔥 overheating' : '❄ chilled') : c.seeking > 0 ? '💞 looking for a mate' : c.glow > 0.3 ? '✨ signalling' : c.seeFood ? 'foraging' : 'wandering';
+  const mood = c.sick > 0 ? '✷ sick' : c.nausea ? '🤢 sickened by poisonous prey' : c.sprinting ? (c.seeThreat ? '⚡ sprinting away' : c.seePrey ? '⚡ sprinting after prey' : '⚡ sprinting') : c.seeThreat ? (c.covered ? '🌿 hiding from a threat' : '😨 threatened') : c.energy < c.cap * 0.25 ? '💤 starving, slowed down' : c.toxStress > 0.25 ? '☣ poisoned by the water' : c.heatStress > 0.12 ? (c.temp > c.genome.tOpt ? '🔥 overheating' : '❄ chilled') : c.seeking > 0 ? '💞 looking for a mate' : c.glow > 0.3 ? '✨ signalling' : c.covered ? '🌿 in the kelp' : c.seeFood ? 'foraging' : 'wandering';
   const sexual = c.genome.sexual;
   // the essentials stay in view; the rest folds away, so the live brain fits on screen
   const vitals = [
     ['state', mood],
     ['size', c.size < c.genome.size * 0.98 ? `${c.size.toFixed(1)}, growing to ${c.genome.size.toFixed(1)}` : c.size.toFixed(1)],
     ['diet', `${Math.round(c.genome.diet * 100)}% meat`],
+    ['defences', [(c.genome.poison ?? 0) > 0.05 ? `poison ${Math.round(c.genome.poison * 100)}%` : '', (c.genome.armour ?? 0) > 0.05 ? `armour ${Math.round(c.genome.armour * 100)}%` : ''].filter(Boolean).join(' · ') || 'none'],
     ['age', `${fmt(c.age)}/${fmt(Math.round(c.lifespan))}`],
     ['children', c.children],
     ['health', c.sick > 0 ? `sick ${c.sick}` : c.immune > 0 ? 'immune' : 'healthy'],
@@ -758,7 +759,7 @@ function updateInspector() {
   renderInstincts(c);
 }
 
-const INSTINCT_HUES = { forage: 135, flee: 190, bolt: 210, hunt: 5, mob: 345, school: 265, align: 162, court: 322, share: 95, detox: 64, thermo: 24, scare: 30, alarm: 52, beacon: 30 };
+const INSTINCT_HUES = { forage: 135, flee: 190, bolt: 210, hunt: 5, mob: 345, ambush: 275, intercept: 20, wary: 80, hide: 140, dash: 195, school: 265, align: 162, court: 322, share: 95, detox: 64, thermo: 24, scare: 30, alarm: 52, beacon: 30 };
 let instinctsFor = null;
 function renderInstincts(c) {
   if (instinctsFor === c.genome) return; // instincts are fixed for a genome
@@ -768,7 +769,7 @@ function renderInstincts(c) {
     .filter(
       ({ ins, v }) =>
         Math.abs(v) > INSTINCT_THRESHOLD &&
-        !((ins.key === 'hunt' || ins.key === 'mob') && c.genome.diet < 0.3) &&
+        !(['hunt', 'mob', 'ambush', 'intercept', 'wary'].includes(ins.key) && c.genome.diet < 0.3) &&
         !(ins.key === 'court' && c.genome.sexual < 0.15) && // courtship only matters to creatures that mate
         !(ins.key === 'share' && v < 0), // keeping your food is the default, not news
     )

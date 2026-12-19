@@ -1,7 +1,8 @@
 // Feature tests: persistence, determinism after load, DNA codes, interventions.
 // Usage: node test/features.mjs
-import { World, genomeToDNA, dnaToGenome } from '../src/sim.js';
-import { think, migrateWeights, N_IN, N_HID, N_OUT, OUT, V2_INPUTS } from '../src/brain.js';
+import { World, genomeToDNA, dnaToGenome, randomGenome, physiology } from '../src/sim.js';
+import { think, migrateWeights, outputBiasIndex, DEFAULT_BIAS, N_IN, N_HID, N_OUT, OUT, V2_INPUTS } from '../src/brain.js';
+import { mulberry32 } from '../src/rng.js';
 
 let failed = 0;
 const check = (name, cond, info = '') => {
@@ -95,6 +96,8 @@ for (const [L_IN, L_OUT, map, label] of [
   [35, 9, (i) => i, 'v3'],
   [41, 9, (i) => i, 'v3 env'],
   [42, 9, (i) => i, 'v3 bloom'],
+  [45, 9, (i) => i, 'v3 alarm'],
+  [48, 9, (i) => i, 'v3 cover'],
 ]) {
   const legacy = new Float32Array(L_IN * N_HID + (N_HID + 1) * L_OUT).map(() => Math.random() * 2 - 1);
   const legacyThink = (w, input, out) => {
@@ -123,8 +126,8 @@ for (const [L_IN, L_OUT, map, label] of [
     legacyThink(legacy, li, lo);
     think(mw, ni, new Float32Array(N_HID), no);
     for (let o = 0; o < L_OUT; o++) maxErr = Math.max(maxErr, Math.abs(lo[o] - no[o]));
-    // new choices start in today's position: bite and mate on, give and clean off
-    if (L_OUT < N_OUT && !(no[OUT.bite] > 0 && no[OUT.mate] > 0 && no[OUT.give] < 0 && no[OUT.clean] < 0)) choicesOk = false;
+    // outputs the old brain never had start in today's default position (bite and mate on; give, clean and sprint off)
+    for (let o = L_OUT; o < N_OUT; o++) if (Math.sign(no[o]) !== Math.sign(DEFAULT_BIAS[o] ?? 0)) choicesOk = false;
   }
   check(`${label} brains migrate with identical behaviour`, maxErr < 1e-6 && choicesOk, `max error ${maxErr.toExponential(1)}`);
 }
@@ -182,6 +185,95 @@ for (const [L_IN, L_OUT, map, label] of [
   }
   check('life starts from a single cell', one);
   check('all life descends from the first cell', roots.size === 1 && roots.has(1) && o.stats.spawns === 1, `${o.creatures.length} alive, ${o.livingSpecies().length} species, roots ${[...roots]}`);
+}
+
+// 13. hiding: a still creature in kelp goes unseen by strangers until they are close
+{
+  const trial = (kelp, moving, dist) => {
+    const H = new World(41, { environment: false }, { empty: true });
+    if (kelp) H.kelp = [{ x: 500, y: 500, r: 100 }];
+    const mk = (diet, size, x, y) => {
+      const g = randomGenome(H.rng);
+      g.diet = diet;
+      g.size = size;
+      g.sense = 150;
+      return H.spawnCreature(g, { x, y });
+    };
+    const hunter = mk(0.8, 5, 500, 500 - dist);
+    const prey = mk(0.1, 2.5, 500, 500);
+    if (moving) prey.vx = prey.maxSpeed * 0.6;
+    H.step();
+    return hunter.seePrey === prey;
+  };
+  check('a still creature in kelp is hidden from strangers', !trial(true, false, 120) && trial(true, false, 20) && trial(false, true, 120));
+}
+
+// 14. sprinting: much faster while the stamina lasts, then winded
+{
+  const dash = (sprint) => {
+    const S = new World(43, { environment: false }, { empty: true });
+    const g = randomGenome(S.rng);
+    g.w.fill(0);
+    g.w[outputBiasIndex(OUT.thrust)] = 5;
+    g.w[outputBiasIndex(OUT.sprint)] = sprint ? 5 : -5;
+    g.size = 3.4;
+    g.sense = 60;
+    const c = S.spawnCreature(g, { x: 300, y: 300, energy: 80 });
+    let top = 0;
+    for (let i = 0; i < 40; i++) {
+      S.step();
+      top = Math.max(top, Math.hypot(c.vx, c.vy));
+    }
+    for (let i = 0; i < 80; i++) S.step();
+    return { top, stamina: c.stamina, sprinting: c.sprinting };
+  };
+  const fast = dash(true), slow = dash(false);
+  check('sprinting is faster, and runs out', fast.top > slow.top * 1.5 && fast.stamina < 0.3 && !fast.sprinting && slow.stamina === 1, `top ${fast.top.toFixed(2)} vs ${slow.top.toFixed(2)}, stamina left ${fast.stamina.toFixed(2)}`);
+}
+
+// 15. poison: a poisonous meal costs more than it gives
+{
+  const meal = (poison) => {
+    const P = new World(47, { escape: false, environment: false }, { empty: true });
+    const hg = randomGenome(P.rng);
+    hg.w.fill(0);
+    hg.w[outputBiasIndex(OUT.bite)] = 5;
+    hg.diet = 0.9;
+    hg.size = 5;
+    hg.tox = 0;
+    const pg = randomGenome(P.rng);
+    pg.w.fill(0);
+    pg.diet = 0.05;
+    pg.size = 2.5;
+    pg.poison = poison;
+    const h = P.spawnCreature(hg, { x: 400, y: 400, energy: 60 });
+    const p = P.spawnCreature(pg, { x: 404, y: 400 });
+    const e0 = h.energy;
+    P.step();
+    return { ate: !p.alive, gain: h.energy - e0 };
+  };
+  const clean = meal(0), toxic = meal(1);
+  check('poisonous prey hurt whoever eats them', clean.ate && toxic.ate && toxic.gain < 0 && clean.gain > 10, `clean meal ${clean.gain.toFixed(1)}, poisonous meal ${toxic.gain.toFixed(1)}`);
+}
+
+// 16. defences travel in DNA, and have a price
+{
+  const g = randomGenome(mulberry32(5));
+  g.poison = 0.7;
+  g.armour = 0.4;
+  const back = dnaToGenome(genomeToDNA(g, null)).genome;
+  check('DNA carries poison and armour', Math.abs(back.poison - 0.7) < 1e-3 && Math.abs(back.armour - 0.4) < 1e-3);
+  const plain = physiology({ ...g, poison: 0, armour: 0 }), armoured = physiology({ ...g, poison: 0, armour: 1 }), poisonous = physiology({ ...g, poison: 1, armour: 0 });
+  check('armour slows and costs upkeep; poison costs upkeep', armoured.maxSpeed < plain.maxSpeed * 0.75 && armoured.basal > plain.basal && poisonous.basal > plain.basal && poisonous.maxSpeed === plain.maxSpeed);
+}
+
+// 17. worlds saved before kelp and krill get them when loaded
+{
+  const save = JSON.parse(JSON.stringify(w.serialize()));
+  delete save.kelp;
+  for (const b of save.blooms) delete b.krill;
+  const old = World.deserialize(save);
+  check('older saves gain kelp and a krill swarm', old.kelp.length === (old.opts.kelp | 0) && old.kelp.length > 0 && old.blooms.filter((b) => b.krill).length === 1, `${old.kelp.length} kelp forests`);
 }
 
 console.log(failed ? `\n${failed} check(s) failed` : '\nall feature checks passed');

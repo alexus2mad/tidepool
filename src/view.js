@@ -24,6 +24,7 @@ export class WorldView {
     this.blooms = [];
     this.scents = [];
     this.rocks = [];
+    this.kelp = [];
     this.envT = null;
     this.envCols = 48;
     this.envRows = 30;
@@ -123,6 +124,11 @@ export class WorldView {
       const flags = cr[o + 11];
       c.sick = flags & 1 ? 1 : 0;
       c.seeking = flags & 2 ? 1 : 0;
+      c.covered = (flags & 4) !== 0;
+      c.sprinting = (flags & 8) !== 0;
+      c.poison = ((flags >> 4) & 7) / 7;
+      c.armour = ((flags >> 7) & 7) / 7;
+      c.nausea = flags & 1024 ? 1 : 0;
       c.parasites = cr[o + 12];
       c.age = cr[o + 13];
       c.alive = true;
@@ -146,6 +152,7 @@ export class WorldView {
       this.envVersion = s.env.version;
     }
     if (s.rocks) this.rocks = s.rocks.map(([x, y, r]) => ({ x, y, r }));
+    if (s.kelp) this.kelp = s.kelp.map(([x, y, r]) => ({ x, y, r }));
     if (s.sum) this.applySummary(s.sum);
     return s.sel ? this.applySelected(s.sel) : null;
   }

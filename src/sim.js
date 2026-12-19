@@ -57,6 +57,12 @@ export const DEFAULTS = {
   krill: true, // one bloom is a krill swarm: big, rich food that only large mouths eat well
   collisions: true, // bodies push each other apart; bigger ones push harder
   swarms: true, // bites on bigger creatures add up, so a swarm can bring down a giant
+  kelp: 6, // kelp forests: cover where strangers can hardly see you, and swimming is slower
+  kelpFood: 0.35, // share of the scattered plankton that grows in the kelp
+  stealth: true, // a creature that barely moves is hard to see
+  sprint: true, // a burst of speed from a stamina reserve that refills slowly
+  agility: true, // small bodies turn faster than big ones
+  defences: true, // poison and armour genes work (they always cost upkeep)
   speciesThreshold: 1.35, // how far a clone line drifts before it counts as a new species (tested: 1.6 did not make species live longer, only fewer)
 };
 
@@ -122,6 +128,34 @@ const CANNIBAL_GAIN = 0.6; // and a cannibal meal gives less
 const BITE_DAMAGE = 0.8; // energy per bite, per unit of the biter's size^2
 const BITE_COOLDOWN = 12; // ticks between bites
 const KRILL_ENERGY = 24; // a krill pellet: rich, but small mouths can't handle it well
+// Cover and stealth: kelp hides what's inside it from strangers and slows
+// swimming; a creature that barely moves can only be seen from close by.
+const KELP_HIDE = 0.35; // inside kelp, strangers see you at this share of their range
+const KELP_DRAG = 0.8; // swimming in kelp is slower
+const STILL_HIDE = 0.45; // a motionless creature is seen at this share of the range
+// Sprinting: a burst of speed that drains a stamina reserve, costs energy,
+// and makes turning harder; the reserve refills slowly at an easy pace.
+const SPRINT_BOOST = 1.8; // acceleration (and top speed) while sprinting
+const SPRINT_DRAIN = 1 / 75; // stamina per tick of sprinting (a full reserve lasts 75 ticks)
+const SPRINT_REFILL = 1 / 480; // stamina per tick at rest
+const SPRINT_TURN = 0.6; // turning while sprinting
+// Defences, each with a price (both genes start at zero).
+const VENOM = 1.0; // eating a fully poisonous body costs this share of its capacity (biting: of the mouthful)
+const VENOM_COST = 0.016; // upkeep of full poison, at size 3.4 (scales like the body's upkeep)
+const ARMOUR_DODGE = 0.5; // full armour turns away this share of strikes
+const ARMOUR_BLOCK = 0.6; // and blunts this share of a bite
+const ARMOUR_COST = 0.01; // upkeep of full armour, at size 3.4
+const ARMOUR_SLOW = 0.3; // full armour costs this share of top speed
+const NAUSEA = 200; // ticks a poisoned eater feels it (and the inspector shows it)
+// behaviours announced in the chronicle when they spread: [instinct, among whom, what they do]
+const SPREADS = [
+  ['mob', 'hunters', 'mob bigger prey together'],
+  ['ambush', 'hunters', 'lie in wait for prey'],
+  ['intercept', 'hunters', 'aim ahead of moving prey'],
+  ['wary', 'hunters', 'shun glowing prey'],
+  ['hide', 'grazers', 'hide in kelp when threatened'],
+  ['dash', 'creatures', 'sprint away from danger'],
+];
 const POISON = 0.5; // eating a fully toxic body costs this share of the prey's capacity
 // Learning by trial and error: a creature that learns adds a small random
 // wobble to its turning and swimming. When things go better than usual
@@ -160,6 +194,7 @@ function extinctionReason(lastCauses) {
     {
       eaten: 'hunted to the last',
       mobbed: 'torn apart by swarms',
+      'toxic prey': 'poisoned by what it ate',
       plague: 'wiped out by plague',
       poisoned: 'poisoned by the water',
       heat: 'killed off by the heat',
@@ -227,6 +262,8 @@ export function randomGenome(rng) {
     tWidth: 0.18,
     tox: 0,
     learn: 0,
+    poison: 0,
+    armour: 0,
   };
 }
 
@@ -250,11 +287,11 @@ export function firstCellGenome(rng) {
   w[2 * N_IN + IN.toxinDir] = 2.0;
   w[outputBiasIndex(OUT.turn) + 1 + 2] = -1.0;
   // born by a hot vent, it is comfortable in warm water
-  return { w, size: 3.4, sense: 95, diet: 0.08, osc: 0.03 + rng() * 0.03, sexual: 0, imm: (rng() * 256) | 0, tOpt: 0.65, tWidth: 0.2, tox: 0, learn: 0 };
+  return { w, size: 3.4, sense: 95, diet: 0.08, osc: 0.03 + rng() * 0.03, sexual: 0, imm: (rng() * 256) | 0, tOpt: 0.65, tWidth: 0.2, tox: 0, learn: 0, poison: 0, armour: 0 };
 }
 
 export function cloneGenome(g) {
-  return { w: new Float32Array(g.w), size: g.size, sense: g.sense, diet: g.diet, osc: g.osc, sexual: g.sexual, imm: g.imm, tOpt: g.tOpt, tWidth: g.tWidth, tox: g.tox, learn: g.learn };
+  return { w: new Float32Array(g.w), size: g.size, sense: g.sense, diet: g.diet, osc: g.osc, sexual: g.sexual, imm: g.imm, tOpt: g.tOpt, tWidth: g.tWidth, tox: g.tox, learn: g.learn, poison: g.poison ?? 0, armour: g.armour ?? 0 };
 }
 
 export function mutate(g, rng, rate) {
@@ -274,6 +311,8 @@ export function mutate(g, rng, rate) {
   c.tWidth = clamp(c.tWidth + gauss(rng) * 0.01 * rate, 0.05, 0.5);
   if (rng() < 0.3 * rate) c.tox = clamp(c.tox + gauss(rng) * 0.04, 0, 1);
   if (rng() < 0.15 * rate) c.learn = clamp(c.learn + gauss(rng) * 0.06, 0, 1);
+  if (rng() < 0.2 * rate) c.poison = clamp(c.poison + gauss(rng) * 0.05, 0, 1);
+  if (rng() < 0.2 * rate) c.armour = clamp(c.armour + gauss(rng) * 0.05, 0, 1);
   if (rng() < 0.02 * rate) {
     const k = ((rng() * 4) | 0) * 2;
     c.imm = (c.imm & ~(3 << k)) | (((rng() * 4) | 0) << k);
@@ -314,6 +353,8 @@ export function crossover(a, b, rng, mode = 'blocks') {
     tWidth: either(a.tWidth, b.tWidth),
     tox: either(a.tox, b.tox),
     learn: either(a.learn, b.learn),
+    poison: either(a.poison ?? 0, b.poison ?? 0),
+    armour: either(a.armour ?? 0, b.armour ?? 0),
   };
 }
 
@@ -329,23 +370,23 @@ function quickDistance(a, b) {
   let s = 0;
   let n = 0;
   for (let i = 0; i < N_WEIGHTS; i += 3, n++) s += Math.abs(aw[i] - bw[i]);
-  return (s / n) * 2.2 + Math.abs(a.size - b.size) / 2.5 + Math.abs(a.sense - b.sense) / 70 + Math.abs(a.diet - b.diet) * 3 + Math.abs(a.tOpt - b.tOpt) * 2 + Math.abs(a.tox - b.tox) * 1.5;
+  return (s / n) * 2.2 + Math.abs(a.size - b.size) / 2.5 + Math.abs(a.sense - b.sense) / 70 + Math.abs(a.diet - b.diet) * 3 + Math.abs(a.tOpt - b.tOpt) * 2 + Math.abs(a.tox - b.tox) * 1.5 + Math.abs((a.poison ?? 0) - (b.poison ?? 0)) * 1.5 + Math.abs((a.armour ?? 0) - (b.armour ?? 0)) * 1.5;
 }
 
 export function geneticDistance(a, b) {
   let s = 0;
   for (let i = 0; i < N_WEIGHTS; i++) s += Math.abs(a.w[i] - b.w[i]);
-  return (s / N_WEIGHTS) * 2.2 + Math.abs(a.size - b.size) / 2.5 + Math.abs(a.sense - b.sense) / 70 + Math.abs(a.diet - b.diet) * 3 + Math.abs(a.tOpt - b.tOpt) * 2 + Math.abs(a.tox - b.tox) * 1.5;
+  return (s / N_WEIGHTS) * 2.2 + Math.abs(a.size - b.size) / 2.5 + Math.abs(a.sense - b.sense) / 70 + Math.abs(a.diet - b.diet) * 3 + Math.abs(a.tOpt - b.tOpt) * 2 + Math.abs(a.tox - b.tox) * 1.5 + Math.abs((a.poison ?? 0) - (b.poison ?? 0)) * 1.5 + Math.abs((a.armour ?? 0) - (b.armour ?? 0)) * 1.5;
 }
 
 export function encodeGenome(g) {
   // weights as 16-bit steps of 1/2048 (half the size of float32; older saves use w)
   const r4 = (v) => Math.round(v * 10000) / 10000;
-  return { q: quantToB64(g.w), size: r4(g.size), sense: r4(g.sense), diet: r4(g.diet), osc: r4(g.osc), s: r4(g.sexual), m: g.imm, tO: r4(g.tOpt), tW: r4(g.tWidth), tx: r4(g.tox), l: r4(g.learn) };
+  return { q: quantToB64(g.w), size: r4(g.size), sense: r4(g.sense), diet: r4(g.diet), osc: r4(g.osc), s: r4(g.sexual), m: g.imm, tO: r4(g.tOpt), tW: r4(g.tWidth), tx: r4(g.tox), l: r4(g.learn), po: r4(g.poison ?? 0), ar: r4(g.armour ?? 0) };
 }
 export function decodeGenome(o) {
   const w = migrateWeights(o.q ? b64ToQuant(o.q) : b64ToF32(o.w));
-  return { w, size: +o.size, sense: +o.sense, diet: +o.diet, osc: +o.osc, sexual: clamp(+(o.s ?? 0), 0, 1), imm: (o.m ?? 0) & 255, tOpt: clamp(+(o.tO ?? 0.5), 0, 1), tWidth: clamp(+(o.tW ?? 0.18), 0.05, 0.5), tox: clamp(+(o.tx ?? 0), 0, 1), learn: clamp(+(o.l ?? 0), 0, 1) };
+  return { w, size: +o.size, sense: +o.sense, diet: +o.diet, osc: +o.osc, sexual: clamp(+(o.s ?? 0), 0, 1), imm: (o.m ?? 0) & 255, tOpt: clamp(+(o.tO ?? 0.5), 0, 1), tWidth: clamp(+(o.tW ?? 0.18), 0.05, 0.5), tox: clamp(+(o.tx ?? 0), 0, 1), learn: clamp(+(o.l ?? 0), 0, 1), poison: clamp(+(o.po ?? 0), 0, 1), armour: clamp(+(o.ar ?? 0), 0, 1) };
 }
 
 // Shareable DNA codes: a creature's genome plus its species' name and colour.
@@ -376,10 +417,11 @@ export function physiology(g, size = g.size, kleiber = true) {
   return {
     radius: s,
     cap: 30 + s * s * 5,
-    maxSpeed: 2.7 * Math.pow(4 / s, 0.45),
+    maxSpeed: 2.7 * Math.pow(4 / s, 0.45) * (1 - ARMOUR_SLOW * (g.armour ?? 0)),
     // tolerance is not free: a wide comfort band and toxin resistance cost upkeep
-    basal: 0.014 + sizeCost + g.sense * 0.00022 + (g.tWidth ?? 0.18) * TOLERANCE_COST + (g.tox ?? 0) * RESIST_COST + (g.learn ?? 0) * LEARN_COST,
+    basal: 0.014 + sizeCost + g.sense * 0.00022 + (g.tWidth ?? 0.18) * TOLERANCE_COST + (g.tox ?? 0) * RESIST_COST + (g.learn ?? 0) * LEARN_COST + ((g.poison ?? 0) * VENOM_COST + (g.armour ?? 0) * ARMOUR_COST) * Math.pow(s / 3.4, 1.5),
     lifespan: 2600 + g.size * 320,
+    agility: clamp(Math.pow(3.4 / s, 0.3), 0.85, 1.2), // (tested: sqrt within 0.7..1.35 shrank adults to the minimum size)
   };
 }
 
@@ -537,6 +579,7 @@ export class World {
     this.envXgy = new Float32Array(nEnv);
     this.plumes = [];
     this.blooms = [];
+    this.kelp = []; // kelp forests {x, y, r}
     this.envPhase = [0, 0, 0];
     if (empty) return;
     for (let i = 0; i < this.opts.vents; i++) {
@@ -548,6 +591,7 @@ export class World {
       });
     }
     this.seedEnvironment(this.rng);
+    for (let i = 0; i < (this.opts.kelp | 0); i++) this.kelp.push(this.newKelp(this.rng));
     this.blooms = [];
     for (let i = 0; i < (this.opts.blooms | 0); i++) this.blooms.push(this.newBloom(this.rng, true, i === 0 && this.opts.krill !== false));
     const area = (this.W * this.H) / (2400 * 1500);
@@ -671,6 +715,12 @@ export class World {
           t = 1;
           bad = bl.spoiled && !bl.krill ? 1 : 0;
         }
+      } else if (this.kelp.length && this.rng() < (this.opts.kelpFood ?? 0)) {
+        const k = this.kelp[Math.floor(this.rng() * this.kelp.length)];
+        const rr = k.r * Math.sqrt(this.rng());
+        const aa = this.rng() * TAU;
+        x = k.x + Math.cos(aa) * rr;
+        y = k.y + Math.sin(aa) * rr;
       } else {
         x = this.rng() * this.W;
         y = this.rng() * this.H;
@@ -737,6 +787,11 @@ export class World {
       thrust: 0,
       turn: 0,
       glow: 0,
+      stamina: 1, // sprint reserve, 0..1
+      winded: false, // spent: no sprinting until it has caught its breath
+      sprinting: false,
+      still: 0, // ticks spent lying still
+      lurkUntil: -1, // a kill before this tick is an ambush
       phase: this.rng() * TAU,
       seeFood: null,
       seePeer: null,
@@ -861,6 +916,7 @@ export class World {
   }
 
   die(c, cause) {
+    if (cause === 'starved' && c.nausea > 0) cause = 'toxic prey';
     if (c.sick > 0 && cause === 'starved') cause = 'plague';
     else if (cause === 'starved' && this.opts.environment) {
       // was it the water that killed it?
@@ -962,6 +1018,19 @@ export class World {
     this.foodGrid.build(food);
     this.creatureGrid.build(cs);
 
+    // how visible each creature is this tick: cover and stillness hide it
+    const kelpOn = this.kelp.length > 0;
+    const stealth = this.opts.stealth !== false;
+    for (let i = 0; i < cs.length; i++) {
+      const c = cs[i];
+      c.covered = kelpOn && this.inKelp(c.x, c.y);
+      let vis = c.covered ? KELP_HIDE : 1;
+      if (stealth) {
+        const sp = Math.sqrt(c.vx * c.vx + c.vy * c.vy) / (c.maxSpeed * 0.35);
+        vis *= STILL_HIDE + (1 - STILL_HIDE) * (sp > 1 ? 1 : sp);
+      }
+      c.vis2 = vis * vis;
+    }
     for (let i = 0; i < cs.length; i++) if (cs[i].alive) this.senseAndThink(cs[i], i);
     for (let i = 0; i < cs.length; i++) if (cs[i].alive) this.act(cs[i], i);
 
@@ -1066,6 +1135,38 @@ export class World {
     }
     const life = 8000 + rng() * 12000;
     return { x, y, r: 110 + rng() * 90, life, age: initial ? rng() * life * 0.5 : 0, spoiled: false, krill };
+  }
+
+  // A kelp forest: a still patch of cover, away from the vents.
+  newKelp(rng) {
+    let x = 0, y = 0;
+    for (let tries = 0; tries < 30; tries++) {
+      x = rng() * this.W;
+      y = rng() * this.H;
+      if (this.vents.every((v) => Math.hypot(this.wrapDx(x - v.x), this.wrapDy(y - v.y)) > v.r + 160)) break;
+    }
+    return { x: Math.round(x), y: Math.round(y), r: Math.round(80 + rng() * 80) };
+  }
+
+  // Is (x, y) inside kelp? Also leaves kelpDx/kelpDy (toward the nearest
+  // patch's centre) and kelpD (distance to its edge) for the senses.
+  inKelp(x, y) {
+    let inside = false;
+    let best = Infinity;
+    for (const k of this.kelp) {
+      const dx = this.wrapDx(k.x - x);
+      const dy = this.wrapDy(k.y - y);
+      const d2 = dx * dx + dy * dy;
+      if (d2 < k.r * k.r) inside = true;
+      const edge = Math.sqrt(d2) - k.r;
+      if (edge < best) {
+        best = edge;
+        this.kelpDx = dx;
+        this.kelpDy = dy;
+        this.kelpD = edge;
+      }
+    }
+    return inside;
   }
 
   pickBloom() {
@@ -1332,6 +1433,9 @@ export class World {
             else if (dy < -hH) dy += H;
             const d2 = dx * dx + dy * dy;
             if (d2 >= s2) continue;
+            const foreign = o.species !== mySp;
+            // a stranger hidden in kelp, or keeping still, is only seen from close by
+            const seen = !foreign || d2 < s2 * (o.vis2 ?? 1);
             // bodies that overlap push apart; the lighter one gives way more
             if (collide) {
               const rr = c.radius + o.radius;
@@ -1351,13 +1455,12 @@ export class World {
                 if (this.rng() < this.opts.parasiteTransmit * para * risk) this.infect(o, c.pStrain);
               }
             }
-            if (d2 < best) {
+            if (seen && d2 < best) {
               best = d2;
               peer = o;
               bdx = dx;
               bdy = dy;
             }
-            const foreign = o.species !== mySp;
             // disease spreads between touching members of the same species
             if (spreading && !foreign && o.sick === 0 && o.immune <= 0) {
               const r = c.radius + o.radius + 8;
@@ -1387,6 +1490,7 @@ export class World {
               }
               continue;
             }
+            if (!seen) continue;
             if (d2 < pbest && o.size * 1.05 < mySize) {
               pbest = d2;
               prey = o;
@@ -1511,6 +1615,26 @@ export class World {
         }
       }
     }
+    if (this.kelp.length) {
+      this.inKelp(x, y);
+      inp[45] = c.covered ? 1 : 0;
+      const kd = Math.sqrt(this.kelpDx * this.kelpDx + this.kelpDy * this.kelpDy) || 1e-6;
+      const near = this.kelpD < sense * 2 ? 1 : 0;
+      inp[46] = near * ((this.kelpDy * ch - this.kelpDx * sh) / kd);
+      inp[47] = near * ((this.kelpDx * ch + this.kelpDy * sh) / kd);
+    } else inp[45] = inp[46] = inp[47] = 0;
+    // the chase: my stamina, which way my prey is moving (in my frame, so a
+    // hunter can learn to aim ahead of it), and how fast the threat closes in
+    inp[48] = c.stamina;
+    if (prey) {
+      const pv = 1 / c.maxSpeed;
+      inp[49] = clamp((prey.vy * ch - prey.vx * sh) * pv, -1, 1);
+      inp[50] = clamp((prey.vx * ch + prey.vy * sh) * pv, -1, 1);
+    } else inp[49] = inp[50] = 0;
+    if (threat) {
+      const d = Math.sqrt(tbest) || 1e-6;
+      inp[51] = clamp((-(threat.vx - c.vx) * tdx - (threat.vy - c.vy) * tdy) / d / c.maxSpeed, -1, 1);
+    } else inp[51] = 0;
     inp[42] = al;
     if (al > 0) {
       const d = Math.sqrt(adx * adx + ady * ady) || 1e-6;
@@ -1537,7 +1661,8 @@ export class World {
       }
     }
     const out = c.out;
-    c.turn = out[OUT.turn] * 0.16;
+    c.sprinting = this.opts.sprint !== false && out[OUT.sprint] > 0 && !c.winded;
+    c.turn = out[OUT.turn] * 0.16 * (this.opts.agility !== false ? c.agility : 1) * (c.sprinting ? SPRINT_TURN : 1);
     c.thrust = (out[OUT.thrust] + 1) * 0.5;
     // glow only switches on above a threshold, so "dark" is the easy default
     c.glow = Math.max(0, out[OUT.glow]);
@@ -1614,7 +1739,19 @@ export class World {
     c.angle += c.turn;
     if (c.angle > Math.PI) c.angle -= TAU;
     else if (c.angle < -Math.PI) c.angle += TAU;
-    const acc = (c.maxSpeed / 10) * c.thrust * (this.opts.torpor !== false && c.energy < c.cap * TORPOR_LEVEL ? 0.75 : 1);
+    const boost = c.sprinting ? SPRINT_BOOST : 1;
+    // a spent creature is winded until it has caught its breath (30% of its stamina)
+    if (c.sprinting) {
+      c.stamina -= SPRINT_DRAIN;
+      if (c.stamina <= 0) {
+        c.stamina = 0;
+        c.winded = true;
+      }
+    } else if (c.stamina < 1) {
+      c.stamina = Math.min(1, c.stamina + SPRINT_REFILL);
+      if (c.winded && c.stamina >= 0.3) c.winded = false;
+    }
+    const acc = (c.maxSpeed / 10) * c.thrust * boost * (this.opts.torpor !== false && c.energy < c.cap * TORPOR_LEVEL ? 0.75 : 1) * (c.covered ? KELP_DRAG : 1);
     const hx = Math.cos(c.angle);
     const hy = Math.sin(c.angle);
     c.hx = hx;
@@ -1629,9 +1766,13 @@ export class World {
       c.vy *= 0.5;
     }
     c.phase += 0.15 + c.thrust * 0.5;
+    if (c.vx * c.vx + c.vy * c.vy < c.maxSpeed * c.maxSpeed * 0.04) {
+      if (++c.still >= 90) c.lurkUntil = this.tick + 45;
+    } else c.still = 0;
+    if (c.nausea > 0) c.nausea--;
 
     // swimming in a relative's wake is cheaper
-    const swim = c.thrust * c.thrust * c.size * 0.012 * (this.opts.coop && this.opts.drafting !== false && c.draft ? 1 - DRAFT_SAVING : 1);
+    const swim = c.thrust * c.thrust * boost * boost * c.size * 0.012 * (this.opts.coop && this.opts.drafting !== false && c.draft ? 1 - DRAFT_SAVING : 1);
     // a starving creature slows its metabolism (torpor)
     const torpid = this.opts.torpor !== false && c.energy < c.cap * TORPOR_LEVEL;
     c.energy -= c.basal * (torpid ? 1 - TORPOR_SAVING : 1) + swim + Math.abs(c.turn) * 0.02 + c.glow * 0.006;
@@ -1752,7 +1893,8 @@ export class World {
         if (this.opts.escape !== false) {
           const d = Math.sqrt(dx * dx + dy * dy) || 1;
           const closing = ((c.vx - o.vx) * dx + (c.vy - o.vy) * dy) / d;
-          if (this.rng() > clamp((this.opts.strikeBase ?? STRIKE_BASE) + (1.1 * closing) / Math.max(0.5, c.maxSpeed), 0.15, 0.95)) {
+          if (this.rng() > clamp((this.opts.strikeBase ?? STRIKE_BASE) + (1.1 * closing) / Math.max(0.5, c.maxSpeed), 0.15, 0.95) * (1 - ARMOUR_DODGE * this.armourOf(o))) {
+            if (o.sprinting) this.outran(c, o);
             this.wound(c, o);
             return;
           }
@@ -1793,23 +1935,32 @@ export class World {
           c.gain += gain;
         }
         // toxins built up in the prey's body poison whoever eats it
-        if (o.burden > 0.02) {
-          const dose = o.burden * o.cap * POISON;
+        const toxic = o.burden * POISON + this.poisonOf(o) * VENOM;
+        if (toxic > 0.01) {
+          const dose = toxic * o.cap;
           const eaters = pack || [c];
           let worst = 0;
           for (const m of eaters) {
             const hurt = (dose / eaters.length) * (1 - m.genome.tox);
             m.energy -= hurt;
             m.pain += hurt;
+            if (hurt > 1) m.nausea = NAUSEA;
             if (hurt > worst) worst = hurt;
           }
-          if (worst > 8 && !this.flags.firstPoison) {
+          if (worst > 8 && this.poisonOf(o) > 0.3 && !this.flags.firstVenom) {
+            this.flags.firstVenom = true;
+            const sp = this.species.get(o.species);
+            this.mark('milestone', sp.hue, 'poison evolves');
+            this.log(`☠ <b>A milestone:</b> <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> have evolved poison: a predator that eats one is sickened.`, 'milestone', { hue: sp.hue, sp: sp.id });
+          }
+          if (worst > 8 && o.burden > 0.1 && !this.flags.firstPoison) {
             this.flags.firstPoison = true;
             const sp = this.species.get(o.species);
             this.mark('milestone', sp.hue, 'poisonous prey');
             this.log(`☠ <b>A milestone:</b> eating <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> poisons a predator. Toxins build up in creatures that live in polluted water.`, 'milestone', { hue: sp.hue, sp: sp.id });
           }
         }
+        if (this.tick <= c.lurkUntil) this.ambushed(c, o);
         c.kills++;
         this.stats.kills++;
         this.die(o, 'eaten');
@@ -1854,6 +2005,7 @@ export class World {
     c.cap = ph.cap;
     c.maxSpeed = ph.maxSpeed;
     c.basal = ph.basal;
+    c.agility = ph.agility;
   }
 
   // A bite on a creature bigger than the biter: a mouthful that grows with the
@@ -1862,12 +2014,13 @@ export class World {
   // biting giants pays is up to their evolved brains.
   biteBig(c, o, diet) {
     c.strikeCool = BITE_COOLDOWN;
-    const dmg = Math.min(Math.max(0, o.energy), BITE_DAMAGE * c.size * c.size);
+    const dmg = Math.min(Math.max(0, o.energy), BITE_DAMAGE * c.size * c.size * (1 - ARMOUR_BLOCK * this.armourOf(o)));
     o.energy -= dmg;
     o.pain += dmg;
     const got = dmg * Math.pow(diet, this.opts.meatExp ?? 1) * this.opts.meatGain;
     c.energy = Math.min(c.cap, c.energy + got);
     c.gain += got;
+    this.sting(c, o, dmg);
     this.stats.bites = (this.stats.bites || 0) + 1;
     if (this.opts.alarm !== false) this.addScent(o);
     if (o.energy <= 0 && o.alive) {
@@ -1889,9 +2042,10 @@ export class World {
   // can learn), and leaves an alarm scent for its kin.
   wound(c, o) {
     c.strikeCool = MISS_COOLDOWN;
-    const hurt = o.cap * WOUND;
+    const hurt = o.cap * WOUND * (1 - ARMOUR_BLOCK * this.armourOf(o));
     o.energy -= hurt;
     o.pain += hurt + o.cap * 0.05;
+    this.sting(c, o, hurt);
     // the attacker still takes a bite of flesh
     if (this.opts.woundBite !== false) {
       const bite = hurt * Math.pow(c.genome.diet, this.opts.meatExp ?? 1) * this.opts.meatGain;
@@ -1900,6 +2054,42 @@ export class World {
     }
     this.stats.escapes = (this.stats.escapes || 0) + 1;
     if (this.opts.alarm !== false) this.addScent(o);
+  }
+
+  // Defences only work while the defences option is on (they always cost).
+  poisonOf(o) {
+    return this.opts.defences === false ? 0 : o.genome.poison ?? 0;
+  }
+  armourOf(o) {
+    return this.opts.defences === false ? 0 : o.genome.armour ?? 0;
+  }
+
+  // Biting a poisonous creature stings: a dose in proportion to the mouthful.
+  sting(c, o, mouthful) {
+    const p = this.poisonOf(o);
+    if (p < 0.01) return;
+    const hurt = p * VENOM * mouthful * (1 - c.genome.tox);
+    c.energy -= hurt;
+    c.pain += hurt;
+    if (hurt > 0.5) c.nausea = NAUSEA;
+  }
+
+  ambushed(c, o) {
+    this.stats.ambushKills = (this.stats.ambushKills || 0) + 1;
+    if (this.flags.firstAmbush) return;
+    this.flags.firstAmbush = true;
+    const sp = this.species.get(c.species), prey = this.species.get(o.species);
+    this.mark('milestone', sp.hue, 'first ambush');
+    this.log(`🐊 <b>A milestone:</b> a <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> lying in wait${c.covered ? ' in the kelp' : ''} ambushes a <i style="color:hsl(${prey.hue},60%,65%)">${prey.name}</i>, the first ambush.`, 'milestone', { hue: sp.hue, sp: sp.id });
+  }
+
+  outran(c, o) {
+    this.stats.sprintEscapes = (this.stats.sprintEscapes || 0) + 1;
+    if (this.flags.firstSprint) return;
+    this.flags.firstSprint = true;
+    const sp = this.species.get(o.species), hunter = this.species.get(c.species);
+    this.mark('milestone', sp.hue, 'first sprint escape');
+    this.log(`⚡ <b>A milestone:</b> a sprinting <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> outruns a <i style="color:hsl(${hunter.hue},60%,65%)">${hunter.name}</i>.`, 'milestone', { hue: sp.hue, sp: sp.id });
   }
 
   addScent(o) {
@@ -2091,7 +2281,7 @@ export class World {
     const preds = this.creatures.filter((c) => c.genome.diet > 0.5).length / n;
     let worst = null;
     for (const k in dc) if (dc[k] > 0 && (!worst || dc[k] > dc[worst])) worst = k;
-    const DEATH = { mobbed: 'swarms', eaten: 'being eaten', starved: 'starvation', 'old age': 'old age', plague: 'plague', poisoned: 'poison', heat: 'heat', cold: 'cold', meteor: 'a meteor' };
+    const DEATH = { 'toxic prey': 'poisonous prey', mobbed: 'swarms', eaten: 'being eaten', starved: 'starvation', 'old age': 'old age', plague: 'plague', poisoned: 'poison', heat: 'heat', cold: 'cold', meteor: 'a meteor' };
     const bits = [
       `${live.length} species (${born} new, ${lost} lost)`,
       `${n} organisms`,
@@ -2194,11 +2384,30 @@ export class World {
     for (const id of doomed) this.species.delete(id);
   }
 
+  // A new behaviour spreading is news: the first time one is found in a fifth
+  // of the creatures it matters to, name the species that has it most.
+  announceSpreads(ins) {
+    if (this.creatures.length < 30) return;
+    for (const [k, who, text] of SPREADS) {
+      const v = ins[k];
+      if (v == null || v < 0.2 || this.flags['spread_' + k]) continue;
+      this.flags['spread_' + k] = true;
+      const tally = new Map();
+      for (const c of this.creatures) if (probe(c.genome)[k] > INSTINCT_THRESHOLD) tally.set(c.species, (tally.get(c.species) || 0) + 1);
+      let top = null, best = 0;
+      for (const [id, m] of tally) if (m > best) (best = m), (top = id);
+      const sp = this.species.get(top);
+      if (!sp) continue;
+      this.mark('milestone', sp.hue, text);
+      this.log(`🧠 <b>A behaviour spreads:</b> ${Math.round(v * 100)}% of ${who} now ${text}, most of all <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b>.`, 'milestone', { hue: sp.hue, sp: sp.id });
+    }
+  }
+
   recordHistory() {
     let herb = 0, omni = 0, carn = 0;
-    let size = 0, sense = 0, diet = 0, speed = 0, glow = 0, toxR = 0, tOpt = 0, learnG = 0;
+    let size = 0, sense = 0, diet = 0, speed = 0, glow = 0, toxR = 0, tOpt = 0, learnG = 0, poisonG = 0, armourG = 0;
     // instinct prevalence, from probing every brain (cached per genome)
-    const ins = { forage: 0, flee: 0, bolt: 0, hunt: 0, mob: 0, school: 0, align: 0, court: 0, share: 0, detox: 0, thermo: 0, scare: 0, alarm: 0, beacon: 0 };
+    const ins = { forage: 0, flee: 0, bolt: 0, hunt: 0, mob: 0, school: 0, align: 0, court: 0, share: 0, detox: 0, thermo: 0, scare: 0, alarm: 0, beacon: 0, hide: 0, ambush: 0, intercept: 0, dash: 0, wary: 0 };
     let grazers = 0, hunters = 0, sexuals = 0;
     const T = INSTINCT_THRESHOLD;
     for (const c of this.creatures) {
@@ -2217,10 +2426,14 @@ export class World {
       if (c.genome.diet < 0.3) {
         grazers++;
         if (p.flee > T) ins.flee++;
+        if (p.hide > T) ins.hide++;
       } else if (c.genome.diet > 0.4) {
         hunters++;
         if (p.hunt > T) ins.hunt++;
         if (p.mob > T) ins.mob++;
+        if (p.ambush > T) ins.ambush++;
+        if (p.intercept > T) ins.intercept++;
+        if (p.wary > T) ins.wary++;
       }
       const d = c.genome.diet;
       if (d < 0.3) herb++;
@@ -2234,15 +2447,21 @@ export class World {
       toxR += c.genome.tox;
       tOpt += c.genome.tOpt;
       learnG += c.genome.learn;
+      poisonG += c.genome.poison ?? 0;
+      armourG += c.genome.armour ?? 0;
       if (p.detox > T) ins.detox++;
       if (p.thermo > T) ins.thermo++;
       if (p.scare > T) ins.scare++;
+      if (p.dash > T) ins.dash++;
     }
     const n = Math.max(1, this.creatures.length);
-    for (const k of ['forage', 'bolt', 'school', 'align', 'share', 'detox', 'thermo', 'scare', 'alarm', 'beacon']) ins[k] /= n;
+    for (const k of ['forage', 'bolt', 'school', 'align', 'share', 'detox', 'thermo', 'scare', 'alarm', 'beacon', 'dash']) ins[k] /= n;
     ins.flee = grazers >= 5 ? ins.flee / grazers : null;
     ins.hunt = hunters >= 5 ? ins.hunt / hunters : null;
     ins.mob = hunters >= 5 ? ins.mob / hunters : null;
+    for (const k of ['ambush', 'intercept', 'wary']) ins[k] = hunters >= 5 ? ins[k] / hunters : null;
+    ins.hide = grazers >= 5 ? ins.hide / grazers : null;
+    this.announceSpreads(ins);
     ins.court = sexuals >= 5 ? ins.court / sexuals : null;
     // species with at least two members, as (id, count, hue) triplets
     const s3 = [];
@@ -2259,7 +2478,7 @@ export class World {
       pop: this.creatures.length,
       food: this.food.length,
       herb, omni, carn,
-      tr: round3({ size: size / n, sense: sense / n, diet: diet / n, speed: speed / n, glow: glow / n, sex: dB > 0 ? dS / dB : 0, tox: toxR / n, tOpt: tOpt / n, learn: learnG / n }),
+      tr: round3({ size: size / n, sense: sense / n, diet: diet / n, speed: speed / n, glow: glow / n, sex: dB > 0 ? dS / dB : 0, tox: toxR / n, tOpt: tOpt / n, learn: learnG / n, poison: poisonG / n, armour: armourG / n }),
       ins: round3(ins),
       s3,
     });
@@ -2491,6 +2710,7 @@ export class World {
       firstCell: this.firstCell ? encodeGenome(this.firstCell) : null,
       plumes: this.plumes,
       blooms: this.blooms,
+      kelp: this.kelp,
       foodStride: 4,
       envPhase: this.envPhase,
       rocks: this.rocks.flatMap((k) => [Math.round(k.x), Math.round(k.y), k.r]),
@@ -2549,6 +2769,16 @@ export class World {
       w.food.push({ x: o.food[i], y: o.food[i + 1], e: o.food[i + 2], alive: true, t: fl & 8 ? 3 : fl & 4 ? 2 : fl & 1, bad: (fl >> 1) & 1, born: o.tick });
     }
     w.blooms = (o.blooms || []).map((bl) => ({ ...bl }));
+    // worlds saved before krill swarms and kelp get them now
+    if (w.opts.krill !== false && w.blooms.length && w.blooms.every((bl) => bl.krill === undefined)) {
+      const bl = w.blooms.find((b) => !b.spoiled);
+      if (bl) bl.krill = true;
+    }
+    if (o.kelp) w.kelp = o.kelp.map((k) => ({ ...k }));
+    else {
+      const kr = mulberry32((o.seed ^ 0x6e1b) >>> 0);
+      for (let i = 0; i < (w.opts.kelp | 0); i++) w.kelp.push(w.newKelp(kr));
+    }
     for (const s of o.species) w.species.set(s.id, { ...s, rep: s.rep ? decodeGenome(s.rep) : null });
     w.archive = o.archive.map((a) => ({ genome: decodeGenome(a.g), species: a.species, score: a.score }));
     for (const c of o.creatures) {

@@ -20,11 +20,13 @@ export const INPUT_LABELS = [
   'warmth', 'heat ∠ sin', 'heat ∠ cos', 'toxin', 'toxin ∠ sin', 'toxin ∠ cos',
   'food kind',
   'alarm near', 'alarm ∠ sin', 'alarm ∠ cos',
+  'in cover', 'cover ∠ sin', 'cover ∠ cos',
+  'stamina', 'prey moving ∠ sin', 'prey moving ∠ cos', 'threat closing',
 ];
 // groups of inputs, for drawing the network with a little space between senses
-export const INPUT_GROUPS = [4, 7, 3, 3, 6, 6, 6, 6, 1, 3];
-export const INPUT_GROUP_NAMES = ['food', 'neighbour', 'threat', 'prey', 'self', 'kin', 'mate · body', 'water', 'kind', 'alarm'];
-export const OUTPUT_LABELS = ['turn', 'thrust', 'memory A', 'memory B', 'glow', 'bite', 'mate', 'give', 'clean'];
+export const INPUT_GROUPS = [4, 7, 3, 3, 6, 6, 6, 6, 1, 3, 3, 4];
+export const INPUT_GROUP_NAMES = ['food', 'neighbour', 'threat', 'prey', 'self', 'kin', 'mate · body', 'water', 'kind', 'alarm', 'cover', 'chase'];
+export const OUTPUT_LABELS = ['turn', 'thrust', 'memory A', 'memory B', 'glow', 'bite', 'mate', 'give', 'clean', 'sprint'];
 
 export const N_IN = INPUT_LABELS.length;
 export const N_HID = 10;
@@ -32,10 +34,10 @@ export const N_OUT = OUTPUT_LABELS.length;
 export const N_WEIGHTS = N_IN * N_HID + (N_HID + 1) * N_OUT;
 
 // input / output indices used by the simulation and the probes
-export const IN = { food: 0, dense: 3, peer: 4, kinFlag: 9, threat: 11, prey: 14, energy: 17, speed: 18, bias: 22, kin: 23, kinHead: 26, kinGlow: 28, mate: 29, ready: 32, parasites: 33, sex: 34, warmth: 35, heat: 36, toxin: 38, toxinDir: 39, foodBloom: 41, alarm: 42 };
-export const OUT = { turn: 0, thrust: 1, glow: 4, bite: 5, mate: 6, give: 7, clean: 8 };
+export const IN = { food: 0, dense: 3, peer: 4, kinFlag: 9, threat: 11, prey: 14, energy: 17, speed: 18, bias: 22, kin: 23, kinHead: 26, kinGlow: 28, mate: 29, ready: 32, parasites: 33, sex: 34, warmth: 35, heat: 36, toxin: 38, toxinDir: 39, foodBloom: 41, alarm: 42, cover: 45, stamina: 48, preyMove: 49, closing: 51 };
+export const OUT = { turn: 0, thrust: 1, glow: 4, bite: 5, mate: 6, give: 7, clean: 8, sprint: 9 };
 // Where a brand-new output starts: bite and mate on (today's behaviour), give and clean off.
-export const DEFAULT_BIAS = { [OUT.bite]: 1.5, [OUT.mate]: 1.5, [OUT.give]: -1.5, [OUT.clean]: -1.5 };
+export const DEFAULT_BIAS = { [OUT.bite]: 1.5, [OUT.mate]: 1.5, [OUT.give]: -1.5, [OUT.clean]: -1.5, [OUT.sprint]: -1.5 };
 export const V2_INPUTS = 23; // inputs that existed before v3; the rest start at zero weight
 export const V2_OUTPUTS = 5;
 
@@ -61,6 +63,8 @@ const LAYOUTS = [
   { nIn: 35, nOut: 9, map: (i) => i }, // v3, before the environment senses
   { nIn: 41, nOut: 9, map: (i) => i }, // v3, before the bloom sense
   { nIn: 42, nOut: 9, map: (i) => i }, // v3, before the alarm scent
+  { nIn: 45, nOut: 9, map: (i) => i }, // v3, before the cover senses
+  { nIn: 48, nOut: 9, map: (i) => i }, // v3, before sprinting
 ];
 export function migrateWeights(w) {
   if (w.length === N_WEIGHTS) return w;

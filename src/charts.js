@@ -463,6 +463,8 @@ export const TRAITS = [
   { key: 'sex', label: 'births by mating', color: '#ff8fd0', fmt: (v) => `${Math.round(v * 100)}%` },
   { key: 'tox', label: 'toxin resistance', color: '#d6e05a', fmt: (v) => `${Math.round(v * 100)}%` },
   { key: 'learn', label: 'learning', color: '#8fb8ff', fmt: (v) => `${Math.round(v * 100)}%` },
+  { key: 'poison', label: 'poison', color: '#b8ff6a', fmt: (v) => `${Math.round(v * 100)}%` },
+  { key: 'armour', label: 'armour', color: '#9fb3c8', fmt: (v) => `${Math.round(v * 100)}%` },
   { key: 'tOpt', label: 'liked temperature', color: '#ff9d5c', fmt: (v) => `${Math.round(2 + v * 38)}°C` },
 ];
 
@@ -596,6 +598,11 @@ const INSTINCT_COLORS = {
   bolt: '#5fb4ff',
   hunt: '#ff7a6b',
   mob: '#ff4f7a',
+  ambush: '#c48bff',
+  intercept: '#ff9a5a',
+  wary: '#c8f06a',
+  hide: '#5fd08a',
+  dash: '#7ad7ff',
   school: '#c3a6ff',
   align: '#6fffd2',
   court: '#ff8fd0',

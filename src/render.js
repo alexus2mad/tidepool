@@ -307,6 +307,7 @@ export class Renderer {
     }
 
     ctx.globalCompositeOperation = 'source-over';
+    this.drawKelpFloor(visible);
     this.drawRocks(visible);
     ctx.globalCompositeOperation = 'lighter';
 
@@ -375,8 +376,24 @@ export class Renderer {
         ctx.beginPath();
         ctx.arc(sx, sy, s, 0, TAU);
         ctx.fill();
-      } else this.drawCreature(c, sp, sx, sy, r, dim);
+      } else {
+        if (c.sprinting) {
+          // a sprint leaves a streak behind
+          const hx = Math.cos(c.angle), hy = Math.sin(c.angle);
+          const l = r * 4 + 6;
+          ctx.strokeStyle = `hsla(${sp ? sp.hue : 0},85%,78%,${dim ? 0.08 : 0.4})`;
+          ctx.lineWidth = Math.max(1, r * 0.7);
+          ctx.beginPath();
+          ctx.moveTo(sx - hx * r, sy - hy * r);
+          ctx.lineTo(sx - hx * l, sy - hy * l);
+          ctx.stroke();
+          ctx.lineWidth = 1;
+        }
+        this.drawCreature(c, sp, sx, sy, r, dim);
+      }
     }
+
+    this.drawKelp(visible);
 
     if (selected && selected.alive) {
       const sx = this.toScreenX(selected.x);
@@ -431,6 +448,71 @@ export class Renderer {
       tc.putImageData(data, 0, 0);
     }
     return this.tempCanvas;
+  }
+
+  // Kelp: a dark bed under the creatures and swaying blades over them, so
+  // whatever hides inside is half-hidden on screen too.
+  kelpBlades(k) {
+    if (k.blades) return k.blades;
+    let s = (Math.round(k.x) * 73856093) ^ (Math.round(k.y) * 19349663);
+    const rnd = () => ((s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+    const n = Math.round((k.r * k.r) / 170);
+    k.blades = [];
+    for (let i = 0; i < n; i++) {
+      const rr = k.r * Math.sqrt(rnd()) * 0.95;
+      const a = rnd() * TAU;
+      k.blades.push({ x: Math.cos(a) * rr, y: Math.sin(a) * rr, a: rnd() * TAU, len: 12 + rnd() * 20, ph: rnd() * TAU });
+    }
+    return k.blades;
+  }
+  drawKelpFloor(visible) {
+    const { ctx, world: w } = this;
+    const z = this.cam.zoom;
+    for (const k of w.kelp || []) {
+      const sx = this.toScreenX(k.x);
+      const sy = this.toScreenY(k.y);
+      const r = k.r * z * 1.1;
+      if (!visible(sx, sy, r)) continue;
+      const g = ctx.createRadialGradient(sx, sy, 0, sx, sy, r);
+      g.addColorStop(0, 'rgba(20,45,22,0.55)');
+      g.addColorStop(0.8, 'rgba(18,40,20,0.35)');
+      g.addColorStop(1, 'rgba(18,40,20,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(sx, sy, r, 0, TAU);
+      ctx.fill();
+    }
+  }
+  drawKelp(visible) {
+    const { ctx, world: w } = this;
+    if (!w.kelp || !w.kelp.length) return;
+    const z = this.cam.zoom;
+    const t = performance.now() / 1400;
+    ctx.lineCap = 'round';
+    for (const [shade, width, alpha] of [
+      ['60,105,48', 3.2, 0.55],
+      ['95,140,62', 1.4, 0.6],
+    ]) {
+      ctx.strokeStyle = `rgba(${shade},${alpha})`;
+      ctx.lineWidth = Math.max(0.8, width * z);
+      ctx.beginPath();
+      for (const k of w.kelp) {
+        const sx = this.toScreenX(k.x);
+        const sy = this.toScreenY(k.y);
+        if (!visible(sx, sy, (k.r + 30) * z)) continue;
+        for (const b of this.kelpBlades(k)) {
+          const sway = Math.sin(t + b.ph) * 0.5;
+          const a = b.a + sway;
+          const x0 = sx + b.x * z, y0 = sy + b.y * z;
+          const l = b.len * z;
+          ctx.moveTo(x0, y0);
+          ctx.quadraticCurveTo(x0 + Math.cos(b.a) * l * 0.6, y0 + Math.sin(b.a) * l * 0.6, x0 + Math.cos(a) * l, y0 + Math.sin(a) * l);
+        }
+      }
+      ctx.stroke();
+    }
+    ctx.lineCap = 'butt';
+    ctx.lineWidth = 1;
   }
 
   drawRocks(visible) {
@@ -583,6 +665,26 @@ export class Renderer {
     ctx.beginPath();
     ctx.ellipse(sx, sy, r * elong, r / Math.sqrt(elong), a, 0, TAU);
     ctx.fill();
+    // armour: a dark shell around the body
+    if (c.armour > 0.15 && r > 1.5) {
+      ctx.strokeStyle = `hsla(${hue},20%,22%,${0.45 + c.armour * 0.45})`;
+      ctx.lineWidth = Math.max(1, r * 0.45 * c.armour);
+      ctx.stroke();
+    }
+    // poison: pale spines
+    if (c.poison > 0.15 && r > 1.5) {
+      const n = 8, sl = r * (0.35 + c.poison * 0.6);
+      ctx.strokeStyle = `hsla(${hue},40%,82%,${0.4 + c.poison * 0.5})`;
+      ctx.lineWidth = Math.max(0.8, r * 0.14);
+      ctx.beginPath();
+      for (let i = 0; i < n; i++) {
+        const t = a + ((i + 0.5) / n) * TAU;
+        const ux = Math.cos(t), uy = Math.sin(t);
+        ctx.moveTo(sx + ux * r * 0.95, sy + uy * r * 0.95);
+        ctx.lineTo(sx + ux * (r * 0.95 + sl), sy + uy * (r * 0.95 + sl));
+      }
+      ctx.stroke();
+    }
 
     // predators get jaws
     if (diet > 0.3 && r > 2) {
