@@ -119,32 +119,48 @@ export const dietWord = (d) => (d > 0.6 ? 'predator' : d > 0.3 ? 'omnivore' : 'g
 
 // ---------------------------------------------------------------- spatial hash
 
+// Flat grid rebuilt every tick with a counting sort into typed arrays:
+// no per-cell arrays to allocate or clear (that was ~11% of a tick).
 class Grid {
   constructor(w, h) {
     this.cols = Math.ceil(w / CELL);
     this.rows = Math.ceil(h / CELL);
-    this.cells = Array.from({ length: this.cols * this.rows }, () => []);
+    const n = this.cols * this.rows;
+    this.start = new Int32Array(n + 1);
+    this.fill = new Int32Array(n);
+    this.items = new Int32Array(256);
+    this.cellOf = new Int32Array(256);
   }
-  clear() {
-    for (const c of this.cells) c.length = 0;
-  }
-  insert(x, y, idx) {
-    const cx = Math.floor(x / CELL) % this.cols;
-    const cy = Math.floor(y / CELL) % this.rows;
-    this.cells[cy * this.cols + cx].push(idx);
+  build(list) {
+    const { cols, rows, start, fill } = this;
+    const n = list.length;
+    if (this.items.length < n) {
+      this.items = new Int32Array(n * 2);
+      this.cellOf = new Int32Array(n * 2);
+    }
+    const { items, cellOf } = this;
+    start.fill(0);
+    for (let i = 0; i < n; i++) {
+      const o = list[i];
+      const c = (Math.floor(o.y / CELL) % rows) * cols + (Math.floor(o.x / CELL) % cols);
+      cellOf[i] = c;
+      start[c + 1]++;
+    }
+    for (let c = 0; c < cols * rows; c++) start[c + 1] += start[c];
+    fill.set(start.subarray(0, cols * rows));
+    for (let i = 0; i < n; i++) items[fill[cellOf[i]]++] = i;
   }
   // Calls fn(idx) for each item in cells overlapping a radius around (x, y), with toroidal wrap.
   query(x, y, r, fn) {
-    const { cols, rows, cells } = this;
+    const { cols, rows, start, items } = this;
     const span = Math.min(Math.ceil(r / CELL), (Math.min(cols, rows) / 2) | 0);
     const cx = Math.floor(x / CELL);
     const cy = Math.floor(y / CELL);
     for (let oy = -span; oy <= span; oy++) {
       const row = (((cy + oy) % rows) + rows) % rows;
       for (let ox = -span; ox <= span; ox++) {
-        const col = (((cx + ox) % cols) + cols) % cols;
-        const cell = cells[row * cols + col];
-        for (let i = 0; i < cell.length; i++) fn(cell[i]);
+        const c = row * cols + ((((cx + ox) % cols) + cols) % cols);
+        for (let k = start[c], e = start[c + 1]; k < e; k++) fn(items[k]);
       }
     }
   }
@@ -233,6 +249,15 @@ export class World {
   }
 
   // Ocean current: smooth, slowly evolving vector field built from sinusoids.
+  // (Tested: approximating it from a cached lattice, even bilinearly with ~1%
+  // error, measurably destabilised the ecology, so it stays exact.)
+  currentAt(x, y) {
+    const t = this.tick * 0.0004;
+    const sx = (x / this.W) * TAU;
+    const sy = (y / this.H) * TAU;
+    this.cx = 0.22 * Math.sin(sy * 2 + t) + 0.12 * Math.cos(sx + sy - t * 1.3);
+    this.cy = 0.22 * Math.cos(sx * 2 - t * 0.7) + 0.12 * Math.sin(sx - sy + t);
+  }
   current(x, y) {
     const t = this.tick * 0.0004;
     const sx = (x / this.W) * TAU;
@@ -441,18 +466,16 @@ export class World {
     const food = this.food;
     for (let i = this.tick & 3; i < food.length; i += 4) {
       const f = food[i];
-      const [cx, cy] = this.current(f.x, f.y);
-      f.x = (f.x + cx * 1.2 + W) % W;
-      f.y = (f.y + cy * 1.2 + H) % H;
+      this.currentAt(f.x, f.y);
+      f.x = (f.x + this.cx * 1.2 + W) % W;
+      f.y = (f.y + this.cy * 1.2 + H) % H;
       if (this.rocks.length) this.collideRocks(f, 1);
     }
 
     // rebuild spatial grids
     const cs = this.creatures;
-    this.foodGrid.clear();
-    for (let i = 0; i < food.length; i++) this.foodGrid.insert(food[i].x, food[i].y, i);
-    this.creatureGrid.clear();
-    for (let i = 0; i < cs.length; i++) this.creatureGrid.insert(cs[i].x, cs[i].y, i);
+    this.foodGrid.build(food);
+    this.creatureGrid.build(cs);
 
     for (let i = 0; i < cs.length; i++) if (cs[i].alive) this.senseAndThink(cs[i], i);
     for (let i = 0; i < cs.length; i++) if (cs[i].alive) this.act(cs[i], i);
@@ -512,6 +535,11 @@ export class World {
     const cs = this.creatures;
     const x = c.x;
     const y = c.y;
+    const W = this.W, H = this.H, hW = W / 2, hH = H / 2;
+    // Relative bearing of a stimulus at offset (dx, dy), without trig: rotate
+    // the offset into the creature's frame using its heading's sin and cos.
+    const ch = Math.cos(c.angle);
+    const sh = Math.sin(c.angle);
 
     // nearest food + local density
     let best = s2;
@@ -522,65 +550,75 @@ export class World {
     this.foodGrid.query(x, y, sense, (j) => {
       const f = food[j];
       if (!f.alive) return;
-      const dx = this.wrapDx(f.x - x);
-      const dy = this.wrapDy(f.y - y);
+      let dx = f.x - x;
+      if (dx > hW) dx -= W;
+      else if (dx < -hW) dx += W;
+      let dy = f.y - y;
+      if (dy > hH) dy -= H;
+      else if (dy < -hH) dy += H;
       const d2 = dx * dx + dy * dy;
-      if (d2 < s2) dense++;
-      if (d2 < best) {
-        best = d2;
-        bi = j;
-        bdx = dx;
-        bdy = dy;
+      if (d2 < s2) {
+        dense++;
+        if (d2 < best) {
+          best = d2;
+          bi = j;
+          bdx = dx;
+          bdy = dy;
+        }
       }
     });
     c.seeFood = bi >= 0 ? food[bi] : null;
     if (bi >= 0) {
-      const a = Math.atan2(bdy, bdx) - c.angle;
-      inp[0] = Math.sin(a);
-      inp[1] = Math.cos(a);
-      inp[2] = 1 - Math.sqrt(best) / sense;
+      const d = Math.sqrt(best) || 1e-6;
+      inp[0] = (bdy * ch - bdx * sh) / d;
+      inp[1] = (bdx * ch + bdy * sh) / d;
+      inp[2] = 1 - d / sense;
     } else inp[0] = inp[1] = inp[2] = 0;
     inp[3] = Math.min(1, dense / 15);
 
-    // nearest peer, and nearest threat (something that could eat me)
+    // nearest peer, nearest threat (could eat me), nearest prey (I could eat)
     best = s2;
     let tbest = s2;
     let pbest = s2;
     let peer = null;
     let threat = null;
     let prey = null;
-    let tdx = 0;
-    let tdy = 0;
-    let qdx = 0;
-    let qdy = 0;
+    let tdx = 0, tdy = 0, qdx = 0, qdy = 0;
     const mySp = c.species;
     const mySize = c.size;
+    const spreading = c.sick > 0 && this.tick < (this.species.get(mySp).plagueUntil || 0);
     this.creatureGrid.query(x, y, sense, (j) => {
       if (j === idx) return;
       const o = cs[j];
       if (!o.alive) return;
-      const dx = this.wrapDx(o.x - x);
-      const dy = this.wrapDy(o.y - y);
+      let dx = o.x - x;
+      if (dx > hW) dx -= W;
+      else if (dx < -hW) dx += W;
+      let dy = o.y - y;
+      if (dy > hH) dy -= H;
+      else if (dy < -hH) dy += H;
       const d2 = dx * dx + dy * dy;
+      if (d2 >= s2) return;
       if (d2 < best) {
         best = d2;
         peer = o;
         bdx = dx;
         bdy = dy;
       }
+      const foreign = o.species !== mySp;
       // disease spreads between touching members of the same species
-      if (c.sick > 0 && o.species === mySp && o.sick === 0 && o.immune <= 0 && this.tick < (this.species.get(mySp).plagueUntil || 0)) {
+      if (spreading && !foreign && o.sick === 0 && o.immune <= 0) {
         const r = c.radius + o.radius + 8;
         if (d2 < r * r && this.rng() < this.opts.plagueTransmit) o.sick = PLAGUE_DURATION;
       }
-      // prey: the nearest foreign creature small enough for me to eat
-      if (d2 < pbest && o.species !== mySp && o.size * 1.05 < mySize) {
+      if (!foreign) return;
+      if (d2 < pbest && o.size * 1.05 < mySize) {
         pbest = d2;
         prey = o;
         qdx = dx;
         qdy = dy;
       }
-      if (d2 < tbest && o.species !== mySp && o.genome.diet > 0.3 && o.size > mySize * 1.05) {
+      if (d2 < tbest && o.genome.diet > 0.3 && o.size > mySize * 1.05) {
         tbest = d2;
         threat = o;
         tdx = dx;
@@ -591,26 +629,26 @@ export class World {
     c.seeThreat = threat;
     c.seePrey = prey;
     if (peer) {
-      const a = Math.atan2(bdy, bdx) - c.angle;
-      inp[4] = Math.sin(a);
-      inp[5] = Math.cos(a);
-      inp[6] = 1 - Math.sqrt(best) / sense;
+      const d = Math.sqrt(best) || 1e-6;
+      inp[4] = (bdy * ch - bdx * sh) / d;
+      inp[5] = (bdx * ch + bdy * sh) / d;
+      inp[6] = 1 - d / sense;
       inp[7] = clamp((peer.size - c.size) / c.size, -1, 1);
       inp[8] = peer.genome.diet * 2 - 1;
       inp[9] = peer.species === c.species ? 1 : -1;
       inp[10] = peer.glow;
     } else inp[4] = inp[5] = inp[6] = inp[7] = inp[8] = inp[9] = inp[10] = 0;
     if (threat) {
-      const a = Math.atan2(tdy, tdx) - c.angle;
-      inp[11] = Math.sin(a);
-      inp[12] = Math.cos(a);
-      inp[13] = 1 - Math.sqrt(tbest) / sense;
+      const d = Math.sqrt(tbest) || 1e-6;
+      inp[11] = (tdy * ch - tdx * sh) / d;
+      inp[12] = (tdx * ch + tdy * sh) / d;
+      inp[13] = 1 - d / sense;
     } else inp[11] = inp[12] = inp[13] = 0;
     if (prey) {
-      const a = Math.atan2(qdy, qdx) - c.angle;
-      inp[14] = Math.sin(a);
-      inp[15] = Math.cos(a);
-      inp[16] = 1 - Math.sqrt(pbest) / sense;
+      const d = Math.sqrt(pbest) || 1e-6;
+      inp[14] = (qdy * ch - qdx * sh) / d;
+      inp[15] = (qdx * ch + qdy * sh) / d;
+      inp[16] = 1 - d / sense;
     } else inp[14] = inp[15] = inp[16] = 0;
 
     inp[17] = (c.energy / c.cap) * 2 - 1;
@@ -635,9 +673,9 @@ export class World {
     const acc = (c.maxSpeed / 10) * c.thrust;
     c.vx = (c.vx + Math.cos(c.angle) * acc) * 0.9;
     c.vy = (c.vy + Math.sin(c.angle) * acc) * 0.9;
-    const [cx, cy] = this.current(c.x, c.y);
-    c.x = (c.x + c.vx + cx * 0.5 + W) % W;
-    c.y = (c.y + c.vy + cy * 0.5 + H) % H;
+    this.currentAt(c.x, c.y);
+    c.x = (c.x + c.vx + this.cx * 0.5 + W) % W;
+    c.y = (c.y + c.vy + this.cy * 0.5 + H) % H;
     if (this.rocks.length && this.collideRocks(c, c.radius)) {
       c.vx *= 0.5; // scraping along rock bleeds off speed
       c.vy *= 0.5;
