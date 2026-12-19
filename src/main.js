@@ -762,7 +762,23 @@ let lastChart = 0;
 let lastFrame = performance.now();
 let tickDebt = 0;
 const TICKS_PER_SEC = 60; // 1× is the same speed on every display, 60 Hz or 165 Hz
+// Error boundary: if anything throws, pause and explain instead of freezing.
+let crashed = false;
 function frame(now) {
+  try {
+    frameInner(now);
+  } catch (err) {
+    console.error('tidepool frame error', err);
+    if (!crashed) {
+      crashed = true;
+      setSpeed(0);
+      toast(`Something went wrong (${err && err.message ? err.message : err}). The simulation is paused. Press Space to try to continue.`);
+      setTimeout(() => (crashed = false), 5000);
+    }
+    requestAnimationFrame(frame);
+  }
+}
+function frameInner(now) {
   const dt = Math.min(100, now - lastFrame);
   lastFrame = now;
   if (speed > 0 && !document.hidden) {

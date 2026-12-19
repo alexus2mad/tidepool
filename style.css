@@ -249,7 +249,10 @@ input[type='range'] { accent-color: var(--accent); width: 100%; }
   flex-direction: column;
 }
 .river-head { display: flex; align-items: center; gap: 12px; margin-bottom: 2px; }
-.tabs { display: flex; gap: 2px; }
+.tabs { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; flex: none; max-width: 100%; }
+.tabs::-webkit-scrollbar { display: none; }
+.tabs button { white-space: nowrap; flex: none; }
+.tabs .sm { display: none; }
 .tabs button {
   border: 0;
   background: none;
@@ -474,5 +477,8 @@ label.toggle input { accent-color: var(--accent); margin: 0; }
   .controls { padding-right: 40px; }
   .river { left: 16px; right: 16px; }
   .river-hint { display: none; }
+  .tabs .lg { display: none; }
+  .tabs .sm { display: inline; }
+  .events { width: calc(100vw - 80px); }
   .zoom { left: auto; right: 16px; top: 16px; bottom: auto; }
 }
