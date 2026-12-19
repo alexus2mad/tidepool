@@ -1,4 +1,4 @@
-import { World, genomeToDNA, dnaToGenome, dietWord } from './sim.js';
+import { World, genomeToDNA, dnaToGenome, dietWord, SCENARIOS } from './sim.js';
 import { Renderer } from './render.js';
 import { SpeciesRiver, TreeOfLife, TraitChart, InstinctChart, drawBrain, markAt } from './charts.js';
 import { probe, INSTINCTS, INSTINCT_THRESHOLD } from './probe.js';
@@ -36,9 +36,16 @@ if (save && (!seedName || seedName === save.seedName)) {
     console.warn('Could not restore saved pool', err);
   }
 }
+function makeWorld(name, scenarioKey, overrides = {}) {
+  const key = SCENARIOS[scenarioKey] ? scenarioKey : 'open';
+  const sc = SCENARIOS[key];
+  const w = new World(seedFromName(name), { ...overrides, ...sc.opts, scenario: key });
+  if (sc.setup) sc.setup(w);
+  return w;
+}
 if (!world) {
   seedName = seedName || randomSeedName();
-  world = new World(seedFromName(seedName));
+  world = makeWorld(seedName, params.get('scenario'));
 }
 
 // on phones, start with the panel tucked away so the pool gets the screen
@@ -70,10 +77,12 @@ const VIEW_HINTS = {
   tree: 'who descended from whom: lines run from birth to extinction',
   traits: 'population averages over time · shaded = winter',
   instincts: 'share of the population with each instinct, found by probing brains · click the legend to toggle lines',
+  chronicle: 'the written history of this pool · click an entry to follow that species',
 };
 const sound = new Soundscape();
 
 let view = 'river';
+let listHover = false;
 let speed = 1;
 let tool = 'inspect';
 let selected = null;
@@ -87,7 +96,11 @@ let lastEventSeq = world.eventSeq;
 function syncUrl() {
   const u = new URL(location.href);
   u.searchParams.set('seed', seedName);
+  const sc = world.opts.scenario;
+  if (sc && sc !== 'open') u.searchParams.set('scenario', sc);
+  else u.searchParams.delete('scenario');
   history.replaceState(null, '', u);
+  $('scenarioName').textContent = sc && sc !== 'open' ? `· ${SCENARIOS[sc]?.name ?? sc}` : '';
 }
 
 function syncSliders() {
@@ -101,14 +114,16 @@ function syncSliders() {
   $('plagues').checked = o.plagues !== false;
 }
 
-function resetWorld(name) {
+function resetWorld(name, scenarioKey = world.opts.scenario || 'open') {
   seedName = name;
-  world = new World(seedFromName(seedName), {
-    foodRate: Number($('foodRate').value),
-    seasons: Number($('seasons').value),
-    mutation: Number($('mutation').value),
-    plagues: $('plagues').checked,
-  });
+  // a scenario sets its own conditions; the open ocean keeps the viewer's sliders
+  const keep =
+    scenarioKey === 'open'
+      ? { foodRate: Number($('foodRate').value), seasons: Number($('seasons').value), mutation: Number($('mutation').value), plagues: $('plagues').checked }
+      : {};
+  world = makeWorld(seedName, scenarioKey, keep);
+  listHover = false; // never keep showing the old world's species
+  syncSliders();
   renderer.setWorld(world);
   renderer.cam.zoom = defaultZoom();
   select(null);
@@ -311,6 +326,9 @@ function setTool(t) {
 }
 function setView(v) {
   view = v;
+  $('river').hidden = v === 'chronicle';
+  $('chronicle').hidden = v !== 'chronicle';
+  chronicleKey = null;
   document.querySelectorAll('[data-view]').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
   $('viewHint').textContent = VIEW_HINTS[v];
   document.body.classList.toggle('tall-chart', v !== 'river');
@@ -393,7 +411,35 @@ $('clearReefs').addEventListener('click', () => {
   toast('The reefs crumble. The waters mix again.');
 });
 
-$('newWorld').addEventListener('click', () => resetWorld(randomSeedName()));
+// New world: pick a scenario
+const menu = $('scenarioMenu');
+menu.innerHTML = Object.entries(SCENARIOS)
+  .map(([k, sc]) => `<button role="menuitem" data-scenario="${k}"><b>${sc.name}</b><span>${sc.blurb}</span></button>`)
+  .join('');
+$('newWorld').addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (!menu.hidden) return (menu.hidden = true);
+  const r = $('newWorld').getBoundingClientRect();
+  menu.hidden = false;
+  const mh = menu.offsetHeight;
+  menu.style.left = `${Math.max(8, Math.min(window.innerWidth - 308, r.right - 300))}px`;
+  menu.style.top = `${r.top - mh - 6 > 8 ? r.top - mh - 6 : r.bottom + 6}px`;
+  menu.querySelector('button').focus();
+});
+menu.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-scenario]');
+  if (!b) return;
+  menu.hidden = true;
+  resetWorld(randomSeedName(), b.dataset.scenario);
+  renderer.fit();
+  toast(`${SCENARIOS[b.dataset.scenario].name}: ${SCENARIOS[b.dataset.scenario].blurb}`);
+});
+document.addEventListener('click', (e) => {
+  if (!menu.hidden && !menu.contains(e.target)) menu.hidden = true;
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !menu.hidden) menu.hidden = true;
+});
 $('seed').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && e.target.value.trim()) {
     resetWorld(e.target.value.trim());
@@ -445,7 +491,6 @@ $('dnaGo').addEventListener('click', (e) => {
 });
 
 // species list
-let listHover = false;
 const list = $('speciesList');
 list.addEventListener('click', (e) => {
   const li = e.target.closest('li[data-id]');
@@ -661,6 +706,40 @@ function updateEvents() {
     .join('');
 }
 
+// ---------------------------------------------------------------- chronicle
+let chronicleKey = null;
+function seasonOf(tick) {
+  const L = world.opts.seasonLength;
+  const p = (tick % L) / L;
+  return { year: Math.floor(tick / L) + 1, season: p < 0.25 ? 'spring' : p < 0.5 ? 'summer' : p < 0.75 ? 'autumn' : 'winter' };
+}
+function renderChronicle() {
+  const evs = world.events;
+  const key = (evs.length ? evs[evs.length - 1].seq : 0) + ':' + world.opts.seasonLength;
+  if (key === chronicleKey) return;
+  chronicleKey = key;
+  const el = $('chronicle');
+  const atTop = el.scrollTop < 8;
+  let html = '';
+  let lastYear = null;
+  for (let i = evs.length - 1; i >= 0; i--) {
+    const e = evs[i];
+    const { year, season } = seasonOf(e.tick);
+    if (year !== lastYear) {
+      html += `<li class="year">Year ${year}</li>`;
+      lastYear = year;
+    }
+    const link = e.sp !== undefined && world.species.has(e.sp);
+    html += `<li class="${e.kind}${link ? ' link' : ''}"${link ? ` data-sp="${e.sp}"` : ''}><time>${season} · t${e.tick.toLocaleString()}</time><span>${e.text}</span></li>`;
+  }
+  el.innerHTML = html || '<li>Nothing has happened yet.</li>';
+  if (atTop) el.scrollTop = 0;
+}
+$('chronicle').addEventListener('click', (e) => {
+  const li = e.target.closest('li[data-sp]');
+  if (li) followSpecies(Number(li.dataset.sp));
+});
+
 function pumpSounds() {
   for (const e of world.events) {
     if (e.seq > lastEventSeq) sound.event(e);
@@ -717,6 +796,11 @@ function frame(now) {
     updateStats();
     updateInspector();
     updateEvents();
+  }
+  if (view === 'chronicle') {
+    renderChronicle();
+    requestAnimationFrame(frame);
+    return;
   }
   const histChanged = world.history.length !== lastHistoryLen || (world.history.length && world.history.at(-1).tick !== lastChart);
   if (chartDirty || hoverSpecies !== lastChartHover || (histChanged && now - (frame.lastChartAt || 0) > 250)) {

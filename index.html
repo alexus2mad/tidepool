@@ -9,14 +9,14 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,500;1,9..144,400&family=JetBrains+Mono:wght@400;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=202612190339" />
+  <link rel="stylesheet" href="style.css?v=202612190344" />
 </head>
 <body>
   <canvas id="world"></canvas>
 
   <header class="brand">
     <h1>tidepool</h1>
-    <p>evolution in a drop of water</p>
+    <p>evolution in a drop of water<span id="scenarioName"></span></p>
   </header>
 
   <ol id="events" class="events" aria-live="polite"></ol>
@@ -116,7 +116,7 @@
       </div>
       <div class="row">
         <input id="seed" spellcheck="false" aria-label="World seed" title="World seed. Press Enter to start this world" />
-        <button id="newWorld" title="Start a fresh world">New world</button>
+        <button id="newWorld" title="Start a fresh world" aria-haspopup="menu">New world ▾</button>
         <button id="about" title="How it works (?)">?</button>
       </div>
       <div class="saved" id="saved"></div>
@@ -130,14 +130,18 @@
         <button data-view="tree" role="tab">Tree of life</button>
         <button data-view="traits" role="tab">Trait drift</button>
         <button data-view="instincts" role="tab">Instincts</button>
+        <button data-view="chronicle" role="tab">Chronicle</button>
       </div>
       <span class="river-hint" id="viewHint">every band is a species, thickness is population</span>
     </div>
     <canvas id="river"></canvas>
+    <ol class="chronicle" id="chronicle" hidden></ol>
     <div class="river-tip" id="riverTip"></div>
   </footer>
 
   <div class="toast" id="toast"></div>
+
+  <div class="menu" id="scenarioMenu" role="menu" hidden></div>
 
   <div class="coach" id="coach" role="status" hidden>
     <span class="coach-step" id="coachStep"></span>
@@ -188,18 +192,18 @@
   <script type="importmap">
 {
   "imports": {
-    "./src/brain.js": "./src/brain.js?v=202612190339",
-    "./src/charts.js": "./src/charts.js?v=202612190339",
-    "./src/main.js": "./src/main.js?v=202612190339",
-    "./src/names.js": "./src/names.js?v=202612190339",
-    "./src/probe.js": "./src/probe.js?v=202612190339",
-    "./src/render.js": "./src/render.js?v=202612190339",
-    "./src/rng.js": "./src/rng.js?v=202612190339",
-    "./src/sim.js": "./src/sim.js?v=202612190339",
-    "./src/sound.js": "./src/sound.js?v=202612190339"
+    "./src/brain.js": "./src/brain.js?v=202612190344",
+    "./src/charts.js": "./src/charts.js?v=202612190344",
+    "./src/main.js": "./src/main.js?v=202612190344",
+    "./src/names.js": "./src/names.js?v=202612190344",
+    "./src/probe.js": "./src/probe.js?v=202612190344",
+    "./src/render.js": "./src/render.js?v=202612190344",
+    "./src/rng.js": "./src/rng.js?v=202612190344",
+    "./src/sim.js": "./src/sim.js?v=202612190344",
+    "./src/sound.js": "./src/sound.js?v=202612190344"
   }
 }
   </script>
-  <script type="module" src="src/main.js?v=202612190339"></script>
+  <script type="module" src="src/main.js?v=202612190344"></script>
 </body>
 </html>

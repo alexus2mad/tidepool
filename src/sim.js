@@ -115,6 +115,39 @@ export function physiology(g) {
   };
 }
 
+// Curated starting conditions. `opts` override DEFAULTS; `setup` runs once
+// on a brand-new world (before the first tick).
+export const SCENARIOS = {
+  open: { name: 'Open ocean', blurb: 'The classic pool: wandering vents, seasons, plagues.', opts: {} },
+  divided: {
+    name: 'Divided ocean',
+    blurb: 'Two reef walls split the pool. Watch isolated halves become different worlds.',
+    opts: {},
+    setup: (w) => w.splitOcean(),
+  },
+  archipelago: {
+    name: 'Archipelago',
+    blurb: 'Reef-ringed lagoons joined by narrow channels. Semi-isolated populations, like island chains.',
+    opts: {},
+    setup: (w) => w.buildArchipelago(),
+  },
+  lean: {
+    name: 'Lean times',
+    blurb: 'Scarce plankton and harsh winters. Only the efficient survive.',
+    opts: { foodRate: 1.8, seasons: 0.9 },
+  },
+  hothouse: {
+    name: 'Hothouse',
+    blurb: 'Rich water and fast mutation: an explosive radiation of new species.',
+    opts: { foodRate: 5.5, mutation: 2 },
+  },
+  still: {
+    name: 'Still waters',
+    blurb: 'No seasons, no plagues. See who takes over when nothing checks a winner.',
+    opts: { seasons: 0, plagues: false },
+  },
+};
+
 export const dietWord = (d) => (d > 0.6 ? 'predator' : d > 0.3 ? 'omnivore' : 'grazer');
 
 // ---------------------------------------------------------------- spatial hash
@@ -230,7 +263,7 @@ export class World {
 
   log(text, kind = 'info', extra = {}) {
     this.events.push({ seq: ++this.eventSeq, tick: this.tick, text, kind, ...extra });
-    if (this.events.length > 80) this.events.shift();
+    if (this.events.length > 400) this.events.shift();
   }
 
   wrapDx(d) {
@@ -753,7 +786,7 @@ export class World {
     top.plagueDeaths = 0;
     top.plagues = (top.plagues || 0) + 1;
     this.mark('plague', top.hue, `plague: ${top.name}`);
-    this.log(`🦠 A plague breaks out among <b style="color:hsl(${top.hue},75%,68%)">${top.name}</b>, which makes up ${Math.round(share * 100)}% of the pool.`, 'plague', { hue: top.hue });
+    this.log(`🦠 A plague breaks out among <b style="color:hsl(${top.hue},75%,68%)">${top.name}</b>, which makes up ${Math.round(share * 100)}% of the pool.`, 'plague', { hue: top.hue, sp: top.id });
   }
 
   detectCrash() {
@@ -800,13 +833,13 @@ export class World {
         sp.plagueActive = false;
         const dead = sp.plagueDeaths || 0;
         if (sp.count > 0) {
-          this.log(`The plague among <i style="color:hsl(${sp.hue},60%,65%)">${sp.name}</i> has burned out. ${dead} died, ${sp.count} survive with immunity.`, 'info', { hue: sp.hue });
+          this.log(`The plague among <i style="color:hsl(${sp.hue},60%,65%)">${sp.name}</i> has burned out. ${dead} died, ${sp.count} survive with immunity.`, 'info', { hue: sp.hue, sp: sp.id });
         }
       }
       if (!sp.century && sp.count >= 100) {
         sp.century = true;
         this.mark('milestone', sp.hue, `${sp.name} reaches 100`);
-        this.log(`👑 <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> dominates the pool with 100 individuals.`, 'birth', { hue: sp.hue });
+        this.log(`👑 <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> dominates the pool with 100 individuals.`, 'birth', { hue: sp.hue, sp: sp.id });
       }
       if (!sp.announced && sp.count >= 10) {
         sp.announced = true;
@@ -815,13 +848,13 @@ export class World {
         if (kind === 'predator' && !this.flags.firstPredator) {
           this.flags.firstPredator = true;
           this.mark('milestone', sp.hue, 'first predators');
-          this.log(`🦈 <b>A milestone:</b> the pool's first true predators have evolved.`, 'milestone', { hue: sp.hue });
+          this.log(`🦈 <b>A milestone:</b> the pool's first true predators have evolved.`, 'milestone', { hue: sp.hue, sp: sp.id });
         }
         this.log(
           `<b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b>, ${kind === 'omnivore' ? 'an' : 'a'} ${kind}, is thriving` +
             (parent ? ` — descended from <i>${parent.name}</i>.` : '.'),
           'birth',
-          { hue: sp.hue },
+          { hue: sp.hue, sp: sp.id },
         );
       }
       if (sp.count === 0) {
@@ -829,7 +862,7 @@ export class World {
         sp.rep = null; // only living species need a reference genome
         const span = this.tick - sp.born;
         if (sp.announced) {
-          this.log(`<i style="color:hsl(${sp.hue},40%,60%)">${sp.name}</i> went extinct after ${span.toLocaleString()} ticks (peak ${sp.peak}).`, 'death', { hue: sp.hue });
+          this.log(`<i style="color:hsl(${sp.hue},40%,60%)">${sp.name}</i> went extinct after ${span.toLocaleString()} ticks (peak ${sp.peak}).`, 'death', { hue: sp.hue, sp: sp.id });
         }
         if (sp.peak >= TREE_WORTHY && (!this.records.dynasty || span > this.records.dynasty.value)) {
           this.records.dynasty = { value: span, name: sp.name, hue: sp.hue, label: `${span.toLocaleString()} ticks` };
@@ -1024,6 +1057,41 @@ export class World {
     this.rocks = [];
     this.rebuildRocks();
   }
+  // Lagoons: rings of reef with one or two narrow channels, plus some islets.
+  buildArchipelago() {
+    const rings = [];
+    for (let tries = 0; rings.length < 5 && tries < 200; tries++) {
+      const R = 130 + this.rng() * 90;
+      const x = this.rng() * this.W;
+      const y = this.rng() * this.H;
+      if (rings.some((q) => Math.hypot(this.wrapDx(q.x - x), this.wrapDy(q.y - y)) < q.R + R + 90)) continue;
+      rings.push({ x, y, R });
+    }
+    for (const q of rings) {
+      const gaps = 1 + (this.rng() < 0.5 ? 1 : 0);
+      const gapAt = Array.from({ length: gaps }, () => this.rng() * TAU);
+      const gapHalf = 34 / q.R; // ~68 px wide channel
+      const n = Math.ceil((TAU * q.R) / 20);
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * TAU;
+        if (gapAt.some((g) => Math.abs(Math.atan2(Math.sin(a - g), Math.cos(a - g))) < gapHalf)) continue;
+        const rr = q.R + (this.rng() - 0.5) * 8;
+        this.rocks.push({ x: this.wrapX(q.x + Math.cos(a) * rr), y: this.wrapY(q.y + Math.sin(a) * rr), r: 14 + this.rng() * 6 });
+      }
+    }
+    for (let i = 0; i < 14; i++) {
+      const x = this.rng() * this.W;
+      const y = this.rng() * this.H;
+      if (rings.some((q) => Math.hypot(this.wrapDx(q.x - x), this.wrapDy(q.y - y)) < q.R + 40)) continue;
+      for (let k = 0; k < 3 + Math.floor(this.rng() * 4); k++) {
+        this.rocks.push({ x: this.wrapX(x + (this.rng() - 0.5) * 50), y: this.wrapY(y + (this.rng() - 0.5) * 50), r: 10 + this.rng() * 12 });
+      }
+    }
+    this.rebuildRocks();
+    this.settleIntoRocks();
+    this.lagoons = rings;
+  }
+
   // Two walls, because on a torus one wall never divides anything.
   splitOcean() {
     // jittered stones look like reef, and still overlap enough to be watertight
@@ -1078,7 +1146,7 @@ export class World {
     }
     this.stats.spawns += n;
     this.updateSpecies();
-    this.log(`🧬 <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> released into the pool as an invasive species.`, 'birth', { hue: sp.hue });
+    this.log(`🧬 <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> released into the pool as an invasive species.`, 'birth', { hue: sp.hue, sp: sp.id });
     return sp;
   }
 
@@ -1101,7 +1169,7 @@ export class World {
       records: this.records,
       marks: this.marks,
       flags: this.flags,
-      events: this.events.slice(-30),
+      events: this.events.slice(-150),
       eventSeq: this.eventSeq,
       history: this.history,
       vents: this.vents,

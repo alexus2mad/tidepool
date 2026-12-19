@@ -263,6 +263,26 @@ input[type='range'] { accent-color: var(--accent); width: 100%; }
 .tabs button.on { background: rgba(102, 224, 192, 0.14); color: #e9fffa; }
 .river-hint { font-size: 11px; color: var(--ink-dim); opacity: 0.8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #river { flex: 1; width: 100%; min-height: 0; cursor: pointer; }
+.chronicle {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 2px 0 0;
+  padding: 0 4px 0 0;
+  list-style: none;
+  font-size: 12.5px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.15) transparent;
+}
+.chronicle[hidden] { display: none; }
+.chronicle li { display: grid; grid-template-columns: 128px 1fr; gap: 10px; padding: 3px 6px; border-radius: 6px; }
+.chronicle li:nth-child(odd) { background: rgba(255, 255, 255, 0.025); }
+.chronicle li.link { cursor: pointer; }
+.chronicle li.link:hover { background: rgba(102, 224, 192, 0.1); }
+.chronicle time { font: 11px var(--mono); color: var(--ink-dim); white-space: nowrap; }
+.chronicle li.death { color: var(--ink-dim); }
+.chronicle li.milestone { color: #ffe9a8; }
+.chronicle .year-break td, .chronicle li.year { grid-template-columns: 1fr; color: var(--accent); font: 600 10.5px Inter, sans-serif; letter-spacing: 0.08em; text-transform: uppercase; background: none !important; padding-top: 8px; }
 .river-tip {
   position: absolute;
   pointer-events: none;
@@ -358,6 +378,31 @@ button.wide { width: 100%; margin-top: 8px; }
 .records dd small { color: var(--ink-dim); font: 10.5px var(--mono); margin-left: 4px; }
 .records .none { color: var(--ink-dim); font-style: italic; grid-column: 1 / -1; }
 
+.brand #scenarioName { font-style: normal; font-family: Inter, sans-serif; font-size: 11px; color: var(--accent); margin-left: 8px; letter-spacing: 0.04em; }
+.menu {
+  position: fixed;
+  z-index: 11;
+  width: 300px;
+  background: rgba(7, 24, 34, 0.97);
+  border: 1px solid var(--glass-edge);
+  border-radius: 12px;
+  padding: 6px;
+  box-shadow: 0 16px 50px rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(12px);
+}
+.menu[hidden] { display: none; }
+.menu button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  background: none;
+  border-radius: 8px;
+  padding: 7px 10px;
+}
+.menu button:hover, .menu button:focus-visible { background: rgba(102, 224, 192, 0.12); outline: none; }
+.menu button b { display: block; font-weight: 600; font-size: 13px; }
+.menu button span { display: block; font-size: 11.5px; color: var(--ink-dim); line-height: 1.35; }
 .coach {
   position: fixed;
   left: 50%;
