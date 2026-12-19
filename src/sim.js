@@ -5,10 +5,11 @@ import { makeSpeciesName } from './names.js?v=202612192120';
 import { probe, INSTINCT_THRESHOLD } from './probe.js?v=202612192120';
 
 export const DEFAULTS = {
-  width: 2400,
-  height: 1500,
-  foodRate: 3.0, // pellets per tick (before seasons)
-  maxFood: 2200,
+  // a bigger ocean holds more creatures, and so more species (tested against 2400 x 1500)
+  width: 3000,
+  height: 1900,
+  foodRate: 4.7, // pellets per tick (before seasons), scaled to the ocean's area
+  maxFood: 3500,
   mutation: 1.0,
   origin: 'cell', // 'cell': life starts from one cell; 'soup': 240 random organisms at once
   originCells: 1,
@@ -24,7 +25,7 @@ export const DEFAULTS = {
   seasonLength: 9000, // ticks per year
   initialPop: 240, // 'soup' origin only (tested: 160 founders let 2/10 seeds starve to the floor, 240 none)
   minPop: 20,
-  vents: 4,
+  vents: 5,
   sex: true, // creatures whose 'sexual' gene says so can mate (false = control: the gene drifts but does nothing)
   coop: true, // schools confuse predators, wakes save energy, packs hunt big prey, relatives can share food
   parasites: true,
@@ -33,10 +34,10 @@ export const DEFAULTS = {
   parasiteDrain: 0.025, // energy per tick at full load (basal metabolism is ~0.05)
   parasiteSpawn: 0.00002, // new infections from the water, per creature per tick
   environment: true, // temperature and toxic plumes
-  plumes: 4, // toxic seeps drifting through the pool
+  plumes: 5, // toxic seeps drifting through the pool
   climate: 0, // shifts the whole pool warmer (+) or colder (-), in 0..1 temperature units
   learning: true, // creatures whose 'learn' gene allows it adapt their brains during life (false = control)
-  blooms: 3, // drifting plankton blooms in the open ocean, away from the vents
+  blooms: 4, // drifting plankton blooms in the open ocean, away from the vents (one is a krill swarm)
   bloomShare: 0.3, // share of new plankton that grows in blooms (vents get 0.5, the rest anywhere)
   redTides: false, // blooms sometimes spoil into toxic red tides (the Red tides scenario; tested: learning did not evolve faster with them, and they made some worlds die out)
   meatExp: 1.6, // meat pays as diet^1.6: specialists gain far more from a kill than part-time hunters
@@ -53,6 +54,9 @@ export const DEFAULTS = {
   cannibalism: true, // a starving meat-eater may eat a smaller member of its own species
   kleiber: true, // upkeep grows with size^1.5, not size^2: big bodies are more economical
   bergmann: true, // small bodies lose heat faster: cold hurts them more, heat hurts big ones more
+  krill: true, // one bloom is a krill swarm: big, rich food that only large mouths eat well
+  collisions: true, // bodies push each other apart; bigger ones push harder
+  swarms: true, // bites on bigger creatures add up, so a swarm can bring down a giant
   speciesThreshold: 1.35, // how far a clone line drifts before it counts as a new species (tested: 1.6 did not make species live longer, only fewer)
 };
 
@@ -113,6 +117,11 @@ const TORPOR_LEVEL = 0.25; // below this share of capacity, upkeep slows...
 const TORPOR_SAVING = 0.35; // ...by this much, and swimming is sluggish
 const CANNIBAL_HUNGER = 0.2; // only creatures this starved turn on their own kind
 const CANNIBAL_GAIN = 0.6; // and a cannibal meal gives less
+// Swarms: a bite on a bigger creature takes a mouthful that grows with the
+// biter's size; bites add up, so many small biters can bring down a giant.
+const BITE_DAMAGE = 0.8; // energy per bite, per unit of the biter's size^2
+const BITE_COOLDOWN = 12; // ticks between bites
+const KRILL_ENERGY = 24; // a krill pellet: rich, but small mouths can't handle it well
 const POISON = 0.5; // eating a fully toxic body costs this share of the prey's capacity
 // Learning by trial and error: a creature that learns adds a small random
 // wobble to its turning and swimming. When things go better than usual
@@ -150,6 +159,7 @@ function extinctionReason(lastCauses) {
   return (
     {
       eaten: 'hunted to the last',
+      mobbed: 'torn apart by swarms',
       plague: 'wiped out by plague',
       poisoned: 'poisoned by the water',
       heat: 'killed off by the heat',
@@ -539,8 +549,9 @@ export class World {
     }
     this.seedEnvironment(this.rng);
     this.blooms = [];
-    for (let i = 0; i < (this.opts.blooms | 0); i++) this.blooms.push(this.newBloom(this.rng, true));
-    for (let i = 0; i < 900; i++) this.spawnPellet();
+    for (let i = 0; i < (this.opts.blooms | 0); i++) this.blooms.push(this.newBloom(this.rng, true, i === 0 && this.opts.krill !== false));
+    const area = (this.W * this.H) / (2400 * 1500);
+    for (let i = 0; i < Math.round(900 * area); i++) this.spawnPellet();
     if (this.opts.origin === 'cell') {
       // Life begins once: a single cell by a vent. Everything descends from it.
       this.firstCell = firstCellGenome(this.rng);
@@ -653,8 +664,13 @@ export class World {
         const aa = this.rng() * TAU;
         x = bl.x + Math.cos(aa) * rr;
         y = bl.y + Math.sin(aa) * rr;
-        t = 1;
-        bad = bl.spoiled ? 1 : 0;
+        if (bl.krill && this.rng() < 0.4) {
+          t = 3; // a krill pellet: big and rich
+          e = KRILL_ENERGY;
+        } else {
+          t = 1;
+          bad = bl.spoiled && !bl.krill ? 1 : 0;
+        }
       } else {
         x = this.rng() * this.W;
         y = this.rng() * this.H;
@@ -876,7 +892,7 @@ export class World {
         this.archive.length = 40;
       }
     }
-    if (cause === 'eaten' && this.opts.alarm !== false) this.addScent(c); // a kill leaves alarm scent too
+    if ((cause === 'eaten' || cause === 'mobbed') && this.opts.alarm !== false) this.addScent(c); // a kill leaves alarm scent too
     if (cause !== 'eaten') {
       // the body becomes meat (worth most to meat-eaters, rotting after a while), or plankton
       const n = Math.round(c.size * 1.2);
@@ -1041,7 +1057,7 @@ export class World {
   // for a while. Creatures can tell bloom plankton from ordinary plankton,
   // but not whether it has spoiled, and that changes within a lifetime, so
   // only learning from experience can track it.
-  newBloom(rng, initial) {
+  newBloom(rng, initial, krill = false) {
     let x = 0, y = 0;
     for (let tries = 0; tries < 30; tries++) {
       x = rng() * this.W;
@@ -1049,7 +1065,7 @@ export class World {
       if (this.vents.every((v) => Math.hypot(this.wrapDx(x - v.x), this.wrapDy(y - v.y)) > 320)) break;
     }
     const life = 8000 + rng() * 12000;
-    return { x, y, r: 110 + rng() * 90, life, age: initial ? rng() * life * 0.5 : 0, spoiled: false };
+    return { x, y, r: 110 + rng() * 90, life, age: initial ? rng() * life * 0.5 : 0, spoiled: false, krill };
   }
 
   pickBloom() {
@@ -1081,7 +1097,7 @@ export class World {
           this.log('🟥 A plankton bloom spoils into a red tide: its plankton turns toxic. Creatures that learn can tell good blooms from bad.', 'milestone');
         }
       }
-      if (b.age > b.life) this.blooms[i] = this.newBloom(this.rng, false);
+      if (b.age > b.life) this.blooms[i] = this.newBloom(this.rng, false, b.krill);
     }
   }
 
@@ -1269,7 +1285,7 @@ export class World {
       inp[2] = 1 - d / sense;
     } else inp[0] = inp[1] = inp[2] = 0;
     inp[3] = Math.min(1, dense / 15);
-    inp[41] = bi < 0 ? 0 : food[bi].t === 1 ? 1 : food[bi].t === 2 ? -1 : 0;
+    inp[41] = bi < 0 ? 0 : food[bi].t === 1 ? 1 : food[bi].t === 2 ? -1 : food[bi].t === 3 ? 0.5 : 0;
 
     // nearest peer, nearest threat (could eat me), nearest prey (I could eat)
     best = s2;
@@ -1294,6 +1310,8 @@ export class World {
     const mySize = c.size;
     const spreading = c.sick > 0 && this.tick < (this.species.get(mySp).plagueUntil || 0);
     const para = c.parasites;
+    const collide = this.opts.collisions !== false;
+    let pushX = 0, pushY = 0;
     const cg = this.creatureGrid;
     {
       const start = cg.start, items = cg.items;
@@ -1314,6 +1332,17 @@ export class World {
             else if (dy < -hH) dy += H;
             const d2 = dx * dx + dy * dy;
             if (d2 >= s2) continue;
+            // bodies that overlap push apart; the lighter one gives way more
+            if (collide) {
+              const rr = c.radius + o.radius;
+              if (d2 < rr * rr && d2 > 1e-6) {
+                const d = Math.sqrt(d2);
+                const share = (o.size * o.size) / (c.size * c.size + o.size * o.size);
+                const push = ((rr - d) * 0.5 * share) / d;
+                pushX -= dx * push;
+                pushY -= dy * push;
+              }
+            }
             // parasites pass between touching bodies (less readily to other species)
             if (para > 0.2 && o.parasites < 0.02) {
               const r = c.radius + o.radius + 4;
@@ -1374,6 +1403,8 @@ export class World {
         }
       }
     }
+    c.pushX = pushX;
+    c.pushY = pushY;
     c.seePeer = peer;
     c.seeThreat = threat;
     c.seePrey = prey;
@@ -1591,8 +1622,8 @@ export class World {
     c.vx = (c.vx + hx * acc) * 0.9;
     c.vy = (c.vy + hy * acc) * 0.9;
     this.currentAt(c.x, c.y);
-    c.x = (c.x + c.vx + this.cx * 0.5 + W) % W;
-    c.y = (c.y + c.vy + this.cy * 0.5 + H) % H;
+    c.x = (c.x + c.vx + this.cx * 0.5 + (c.pushX || 0) + W) % W;
+    c.y = (c.y + c.vy + this.cy * 0.5 + (c.pushY || 0) + H) % H;
     if (this.rocks.length && this.collideRocks(c, c.radius)) {
       c.vx *= 0.5; // scraping along rock bleeds off speed
       c.vy *= 0.5;
@@ -1663,6 +1694,12 @@ export class World {
             c.energy -= hurt;
             c.pain += hurt;
             c.burden = Math.min(1, c.burden + 0.03);
+          } else if (f.t === 3) {
+            // krill: only a large mouth handles it well
+            const handling = clamp((c.size - 2.5) / 3, 0.15, 1);
+            const got = f.e * handling * (1 - Math.pow(diet, this.opts.grazeExp)) * 1.1;
+            c.energy = Math.min(c.cap, c.energy + got);
+            c.gain += got;
           } else if (f.t === 2) {
             // meat from a carcass: worth far more to a meat-eater than to a grazer
             const got = f.e * (0.25 + 1.5 * Math.pow(diet, this.opts.meatExp ?? 1));
@@ -1693,14 +1730,16 @@ export class World {
         const kin = o.species === c.species;
         if (kin && !(this.opts.cannibalism !== false && c.energy < c.cap * CANNIBAL_HUNGER)) return;
         const big = o.size * 1.05 > c.size;
-        if (big && (kin || !coop || this.opts.packs === false || o.size > c.size * PACK_MAX_PREY)) return; // too big, even for a pack
+        const swarms = this.opts.swarms !== false;
+        if (big && kin) return; // cannibals only take smaller kin
+        if (big && !swarms && (!coop || this.opts.packs === false || o.size > c.size * PACK_MAX_PREY)) return; // too big, even for a pack
         const dx = this.wrapDx(o.x - c.x);
         const dy = this.wrapDy(o.y - c.y);
-        const r = c.radius + o.radius;
+        const r = c.radius + o.radius + 2; // touching (bodies push apart, so allow a hair's gap)
         if (dx * dx + dy * dy >= r * r) return;
-        // prey too big for one predator can still fall to a pack
-        const pack = big ? this.packAround(c, o) : null;
-        if (big && !pack) return;
+        // without swarm bites, prey too big for one predator can still fall to a pack
+        const pack = big && !swarms ? this.packAround(c, o) : null;
+        if (big && !swarms && !pack) return;
         // a tight school confuses the attacker
         if (coop && this.opts.confusion !== false && o.kinClose > 0 && this.rng() * (1 + CONFUSION * o.kinClose) > 1) {
           c.strikeCool = MISS_COOLDOWN;
@@ -1717,6 +1756,11 @@ export class World {
             this.wound(c, o);
             return;
           }
+        }
+        // a bigger creature: take a bite (many biters can bring it down)
+        if (big) {
+          this.biteBig(c, o, diet);
+          return;
         }
         let gain = (o.energy * 0.7 + o.size * o.size * 4) * Math.pow(diet, this.opts.meatExp ?? 1) * this.opts.meatGain;
         if (kin) {
@@ -1810,6 +1854,35 @@ export class World {
     c.cap = ph.cap;
     c.maxSpeed = ph.maxSpeed;
     c.basal = ph.basal;
+  }
+
+  // A bite on a creature bigger than the biter: a mouthful that grows with the
+  // biter's size. Alone it barely hurts a giant; a swarm's bites add up, and
+  // the carcass feeds them all. Nothing tells creatures to swarm: whether
+  // biting giants pays is up to their evolved brains.
+  biteBig(c, o, diet) {
+    c.strikeCool = BITE_COOLDOWN;
+    const dmg = Math.min(Math.max(0, o.energy), BITE_DAMAGE * c.size * c.size);
+    o.energy -= dmg;
+    o.pain += dmg;
+    const got = dmg * Math.pow(diet, this.opts.meatExp ?? 1) * this.opts.meatGain;
+    c.energy = Math.min(c.cap, c.energy + got);
+    c.gain += got;
+    this.stats.bites = (this.stats.bites || 0) + 1;
+    if (this.opts.alarm !== false) this.addScent(o);
+    if (o.energy <= 0 && o.alive) {
+      c.kills++;
+      this.stats.kills++;
+      this.stats.mobKills = (this.stats.mobKills || 0) + 1;
+      if (!this.flags.firstMob && o.size > c.size * 1.5) {
+        this.flags.firstMob = true;
+        const sp = this.species.get(c.species);
+        const big = this.species.get(o.species);
+        this.mark('milestone', sp.hue, 'first swarm kill');
+        this.log(`🐟 <b>A milestone:</b> a swarm of <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> brings down a <i style="color:hsl(${big.hue},60%,65%)">${big.name}</i> ${(o.size / c.size).toFixed(1)} times their size.`, 'milestone', { hue: sp.hue, sp: sp.id });
+      }
+      this.die(o, 'mobbed'); // the carcass becomes meat for the swarm
+    }
   }
 
   // A strike that didn't land: the prey gets away wounded and in pain (so it
@@ -2018,7 +2091,7 @@ export class World {
     const preds = this.creatures.filter((c) => c.genome.diet > 0.5).length / n;
     let worst = null;
     for (const k in dc) if (dc[k] > 0 && (!worst || dc[k] > dc[worst])) worst = k;
-    const DEATH = { eaten: 'being eaten', starved: 'starvation', 'old age': 'old age', plague: 'plague', poisoned: 'poison', heat: 'heat', cold: 'cold', meteor: 'a meteor' };
+    const DEATH = { mobbed: 'swarms', eaten: 'being eaten', starved: 'starvation', 'old age': 'old age', plague: 'plague', poisoned: 'poison', heat: 'heat', cold: 'cold', meteor: 'a meteor' };
     const bits = [
       `${live.length} species (${born} new, ${lost} lost)`,
       `${n} organisms`,
@@ -2125,7 +2198,7 @@ export class World {
     let herb = 0, omni = 0, carn = 0;
     let size = 0, sense = 0, diet = 0, speed = 0, glow = 0, toxR = 0, tOpt = 0, learnG = 0;
     // instinct prevalence, from probing every brain (cached per genome)
-    const ins = { forage: 0, flee: 0, bolt: 0, hunt: 0, school: 0, align: 0, court: 0, share: 0, detox: 0, thermo: 0, scare: 0, alarm: 0, beacon: 0 };
+    const ins = { forage: 0, flee: 0, bolt: 0, hunt: 0, mob: 0, school: 0, align: 0, court: 0, share: 0, detox: 0, thermo: 0, scare: 0, alarm: 0, beacon: 0 };
     let grazers = 0, hunters = 0, sexuals = 0;
     const T = INSTINCT_THRESHOLD;
     for (const c of this.creatures) {
@@ -2147,6 +2220,7 @@ export class World {
       } else if (c.genome.diet > 0.4) {
         hunters++;
         if (p.hunt > T) ins.hunt++;
+        if (p.mob > T) ins.mob++;
       }
       const d = c.genome.diet;
       if (d < 0.3) herb++;
@@ -2168,6 +2242,7 @@ export class World {
     for (const k of ['forage', 'bolt', 'school', 'align', 'share', 'detox', 'thermo', 'scare', 'alarm', 'beacon']) ins[k] /= n;
     ins.flee = grazers >= 5 ? ins.flee / grazers : null;
     ins.hunt = hunters >= 5 ? ins.hunt / hunters : null;
+    ins.mob = hunters >= 5 ? ins.mob / hunters : null;
     ins.court = sexuals >= 5 ? ins.court / sexuals : null;
     // species with at least two members, as (id, count, hue) triplets
     const s3 = [];
@@ -2394,7 +2469,7 @@ export class World {
     const r1 = (v) => Math.round(v * 10) / 10;
     const r4 = (v) => Math.round(v * 10000) / 10000;
     const food = [];
-    for (const f of this.food) if (f.alive) food.push(r1(f.x), r1(f.y), f.e, (f.t === 1 ? 1 : 0) | (f.bad ? 2 : 0) | (f.t === 2 ? 4 : 0));
+    for (const f of this.food) if (f.alive) food.push(r1(f.x), r1(f.y), f.e, (f.t === 1 ? 1 : 0) | (f.bad ? 2 : 0) | (f.t === 2 ? 4 : 0) | (f.t === 3 ? 8 : 0));
     return {
       v: SAVE_VERSION,
       seed: this.seed,
@@ -2471,7 +2546,7 @@ export class World {
     const fs = o.foodStride || 3;
     for (let i = 0; i < o.food.length; i += fs) {
       const fl = fs === 4 ? o.food[i + 3] : 0;
-      w.food.push({ x: o.food[i], y: o.food[i + 1], e: o.food[i + 2], alive: true, t: fl & 4 ? 2 : fl & 1, bad: (fl >> 1) & 1, born: o.tick });
+      w.food.push({ x: o.food[i], y: o.food[i + 1], e: o.food[i + 2], alive: true, t: fl & 8 ? 3 : fl & 4 ? 2 : fl & 1, bad: (fl >> 1) & 1, born: o.tick });
     }
     w.blooms = (o.blooms || []).map((bl) => ({ ...bl }));
     for (const s of o.species) w.species.set(s.id, { ...s, rep: s.rep ? decodeGenome(s.rep) : null });

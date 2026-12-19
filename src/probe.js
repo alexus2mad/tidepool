@@ -137,7 +137,22 @@ function probeUncached(genome) {
   };
   const scare = clamp1((scent(-1).turn - scent(1).turn) * 1.5);
 
-  return { forage, flee, bolt, hunt, school, align, court, share, detox, thermo, scare, alarm, beacon };
+  // mobbing: does it go for a bigger stranger more readily with relatives around?
+  const bigPeer = (s, kinN) => {
+    baseline();
+    inp[IN.peer] = s * SIN60;
+    inp[IN.peer + 1] = COS60;
+    inp[IN.peer + 2] = 0.6;
+    inp[IN.peer + 3] = 0.6; // bigger than me
+    inp[IN.kinFlag] = -1; // a stranger
+    inp[IN.kin] = kinN;
+    return run(w).turn;
+  };
+  const alone = bigPeer(1, 0) - bigPeer(-1, 0);
+  const together = bigPeer(1, 0.8) - bigPeer(-1, 0.8);
+  const mob = clamp1((together - alone) * 1.5 + (together > 0.1 ? 0.1 : 0));
+
+  return { forage, flee, bolt, hunt, mob, school, align, court, share, detox, thermo, scare, alarm, beacon };
 }
 
 export const INSTINCTS = [
@@ -145,6 +160,7 @@ export const INSTINCTS = [
   { key: 'flee', label: 'flees threats', anti: 'turns toward threats', short: 'flee (grazers)' },
   { key: 'bolt', label: 'bolts when threatened', anti: 'freezes when threatened', short: 'bolt at danger' },
   { key: 'hunt', label: 'hunts smaller prey', anti: 'avoids smaller creatures', short: 'hunt (predators)' },
+  { key: 'mob', label: 'mobs bigger prey with kin', anti: 'shies from bigger prey', short: 'mob in swarms (hunters)' },
   { key: 'school', label: 'seeks kin', anti: 'avoids kin', short: 'seek kin' },
   { key: 'align', label: 'swims in step with kin', anti: 'swims against the school', short: 'swim in step' },
   { key: 'court', label: 'courts mates', anti: 'shuns mates', short: 'court (sexual)' },

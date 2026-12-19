@@ -140,7 +140,7 @@ function onReady(m) {
   }
 }
 
-const CAUSES = { eaten: 'was eaten', 'old age': 'died of old age', meteor: 'was killed by the meteor', plague: 'died of the plague', poisoned: 'was poisoned', heat: 'died of the heat', cold: 'died of the cold' };
+const CAUSES = { mobbed: 'was torn apart by a swarm', eaten: 'was eaten', 'old age': 'died of old age', meteor: 'was killed by the meteor', plague: 'died of the plague', poisoned: 'was poisoned', heat: 'died of the heat', cold: 'died of the cold' };
 const causeText = (c) => CAUSES[c] || 'starved';
 let pendingFollow = null;
 function onSnap(m, sel) {
@@ -758,7 +758,7 @@ function updateInspector() {
   renderInstincts(c);
 }
 
-const INSTINCT_HUES = { forage: 135, flee: 190, bolt: 210, hunt: 5, school: 265, align: 162, court: 322, share: 95, detox: 64, thermo: 24, scare: 30, alarm: 52, beacon: 30 };
+const INSTINCT_HUES = { forage: 135, flee: 190, bolt: 210, hunt: 5, mob: 345, school: 265, align: 162, court: 322, share: 95, detox: 64, thermo: 24, scare: 30, alarm: 52, beacon: 30 };
 let instinctsFor = null;
 function renderInstincts(c) {
   if (instinctsFor === c.genome) return; // instincts are fixed for a genome
@@ -768,7 +768,7 @@ function renderInstincts(c) {
     .filter(
       ({ ins, v }) =>
         Math.abs(v) > INSTINCT_THRESHOLD &&
-        !(ins.key === 'hunt' && c.genome.diet < 0.3) &&
+        !((ins.key === 'hunt' || ins.key === 'mob') && c.genome.diet < 0.3) &&
         !(ins.key === 'court' && c.genome.sexual < 0.15) && // courtship only matters to creatures that mate
         !(ins.key === 'share' && v < 0), // keeping your food is the default, not news
     )

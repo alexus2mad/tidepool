@@ -274,7 +274,7 @@ export class SimHost {
       if (!f.alive) continue;
       fd[k++] = f.x;
       fd[k++] = f.y;
-      fd[k++] = (f.t === 1 ? 1 : 0) | (f.bad ? 2 : 0) | (f.t === 2 ? 4 : 0);
+      fd[k++] = (f.t === 1 ? 1 : 0) | (f.bad ? 2 : 0) | (f.t === 2 ? 4 : 0) | (f.t === 3 ? 8 : 0);
     }
     const snap = {
       type: 'snap',
@@ -284,7 +284,7 @@ export class SimHost {
       flashes: w.flashes.filter((f) => w.tick - f.tick < 50),
       plumes: w.plumes,
       vents: w.vents.map((v) => ({ x: v.x, y: v.y, r: v.r })),
-      blooms: (w.blooms || []).map((b) => ({ x: b.x, y: b.y, r: b.r, s: w.bloomStrength(b), spoiled: b.spoiled })),
+      blooms: (w.blooms || []).map((b) => ({ x: b.x, y: b.y, r: b.r, s: w.bloomStrength(b), spoiled: b.spoiled, krill: b.krill })),
       scents: (w.scents || []).map((sc) => ({ x: sc.x, y: sc.y, age: w.tick - sc.t })),
     };
     const transfer = [cr.buffer, fd.buffer];

@@ -260,7 +260,7 @@ export class Renderer {
       const r = b.r * 1.5 * z;
       if (!visible(sx, sy, r)) continue;
       const bg = ctx.createRadialGradient(sx, sy, 0, sx, sy, r);
-      bg.addColorStop(0, b.spoiled ? `rgba(200,60,50,${0.14 * b.s})` : `rgba(190,170,70,${0.12 * b.s})`);
+      bg.addColorStop(0, b.krill ? `rgba(230,120,140,${0.12 * b.s})` : b.spoiled ? `rgba(200,60,50,${0.14 * b.s})` : `rgba(190,170,70,${0.12 * b.s})`);
       bg.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = bg;
       ctx.beginPath();
@@ -280,6 +280,7 @@ export class Renderer {
       [1, 'rgba(255,214,110,0.9)'],
       [3, 'rgba(255,95,80,0.9)'],
       [4, 'rgba(190,80,70,0.95)'], // meat from carcasses
+      [8, 'rgba(255,150,170,0.95)'], // krill: big, rich food
     ]) {
       ctx.fillStyle = color;
       for (let i = 0; i < nFood; i++) {
@@ -287,7 +288,8 @@ export class Renderer {
         const sx = this.toScreenX(fX(i));
         const sy = this.toScreenY(fY(i));
         if (!visible(sx, sy, 4)) continue;
-        ctx.fillRect(sx - fs / 2, sy - fs / 2, fs, fs);
+        const q = kind === 8 ? fs * 2 : fs; // krill is bigger
+        ctx.fillRect(sx - q / 2, sy - q / 2, q, q);
       }
     }
     if (z > 1.2) {

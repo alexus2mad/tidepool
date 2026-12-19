@@ -595,6 +595,7 @@ const INSTINCT_COLORS = {
   flee: '#78e6ff',
   bolt: '#5fb4ff',
   hunt: '#ff7a6b',
+  mob: '#ff4f7a',
   school: '#c3a6ff',
   align: '#6fffd2',
   court: '#ff8fd0',
