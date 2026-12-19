@@ -1,6 +1,6 @@
 // tidepool — simulation core. Pure logic, no DOM: runs in the browser and in Node.
 import { mulberry32, gauss, f32ToB64, b64ToF32 } from './rng.js';
-import { think, N_IN, N_HID, N_OUT, N_WEIGHTS } from './brain.js';
+import { think, migrateWeights, N_IN, N_HID, N_OUT, N_WEIGHTS } from './brain.js';
 import { makeSpeciesName } from './names.js';
 import { probe, INSTINCT_THRESHOLD } from './probe.js';
 
@@ -10,6 +10,10 @@ export const DEFAULTS = {
   foodRate: 3.0, // pellets per tick (before seasons)
   maxFood: 2200,
   mutation: 1.0,
+  ventBirth: false,
+  satiety: 0.7, // predators only kill below this fraction of their capacity
+  meatGain: 0.8,
+  grazeExp: 2, // grazing efficiency = 1 - diet^grazeExp
   plagues: true, // dominant, crowded species suffer outbreaks of disease
   plagueTransmit: 0.18,
   plagueDrain: 0.0013,
@@ -27,7 +31,7 @@ const TREE_WORTHY = 6; // species reaching this population are kept forever for 
 const PELLET_ENERGY = 9;
 const CELL = 64;
 const TAU = Math.PI * 2;
-const SAVE_VERSION = 2;
+const SAVE_VERSION = 3; // v3 added the prey sense; v2 saves are migrated
 const PLAGUE_DURATION = 700;
 const IMMUNITY = 3000;
 
@@ -37,12 +41,12 @@ const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 
 export function randomGenome(rng) {
   const w = new Float32Array(N_WEIGHTS);
-  for (let i = 0; i < N_WEIGHTS; i++) w[i] = gauss(rng) * 0.6;
+  for (let i = 0; i < N_WEIGHTS; i++) w[i] = gauss(rng) * (randomGenome.scale ?? 0.35);
   return {
     w,
     size: 3 + rng() * 3,
     sense: 60 + rng() * 80,
-    diet: rng() < 0.3 ? 0.4 + rng() * 0.5 : rng() * 0.3,
+    diet: rng() < (randomGenome.predatorShare ?? 0.3) ? 0.4 + rng() * 0.5 : rng() * 0.3,
     osc: 0.01 + rng() * 0.08,
   };
 }
@@ -76,8 +80,7 @@ export function encodeGenome(g) {
   return { w: f32ToB64(g.w), size: g.size, sense: g.sense, diet: g.diet, osc: g.osc };
 }
 export function decodeGenome(o) {
-  const w = b64ToF32(o.w);
-  if (w.length !== N_WEIGHTS) throw new Error('incompatible genome');
+  const w = migrateWeights(b64ToF32(o.w));
   return { w, size: +o.size, sense: +o.sense, diet: +o.diet, osc: +o.osc };
 }
 
@@ -95,7 +98,7 @@ export function dnaToGenome(code) {
   } catch {
     throw new Error('That DNA code is damaged.');
   }
-  if (o.v !== 2) throw new Error('That DNA comes from an older version of tidepool.');
+  if (o.v !== 2) throw new Error('That DNA comes from an unknown version of tidepool.');
   return { genome: decodeGenome(o.g), name: o.n, hue: o.h };
 }
 
@@ -189,7 +192,7 @@ export class World {
       });
     }
     for (let i = 0; i < 900; i++) this.spawnPellet();
-    for (let i = 0; i < this.opts.initialPop; i++) this.spawnCreature(randomGenome(this.rng));
+    for (let i = 0; i < this.opts.initialPop; i++) this.spawnCreature(randomGenome(this.rng), this.ventSpot());
     this.log('A new tidepool forms. ' + this.opts.initialPop + ' random organisms drift in the water.', 'info');
   }
 
@@ -240,6 +243,16 @@ export class World {
   }
   effectiveFoodRate() {
     return Math.max(0, this.opts.foodRate * (1 + this.opts.seasons * 0.8 * this.seasonValue()));
+  }
+
+  // Life begins at the vents: founders and newly arisen organisms start in
+  // the nutrient-rich upwellings, where even a random brain bumps into food.
+  ventSpot() {
+    if (!this.opts.ventBirth || !this.vents.length) return {};
+    const v = this.vents[Math.floor(this.rng() * this.vents.length)];
+    const rr = v.r * Math.abs(gauss(this.rng)) * 0.7;
+    const aa = this.rng() * TAU;
+    return { x: this.wrapX(v.x + Math.cos(aa) * rr), y: this.wrapY(v.y + Math.sin(aa) * rr) };
   }
 
   spawnPellet(x, y, e = PELLET_ENERGY) {
@@ -316,6 +329,7 @@ export class World {
       seeFood: null,
       seePeer: null,
       seeThreat: null,
+      seePrey: null,
       sick: opts.sick ?? 0,
       immune: opts.immune ?? 0,
       cause: null,
@@ -445,7 +459,7 @@ export class World {
         if (sp && sp.extinct === null && sp.count > 0) this.spawnCreature(g, { species: sp });
         else this.spawnCreature(g);
       } else {
-        this.spawnCreature(randomGenome(rng));
+        this.spawnCreature(randomGenome(rng), this.ventSpot());
       }
     }
 
@@ -511,10 +525,14 @@ export class World {
     // nearest peer, and nearest threat (something that could eat me)
     best = s2;
     let tbest = s2;
+    let pbest = s2;
     let peer = null;
     let threat = null;
+    let prey = null;
     let tdx = 0;
     let tdy = 0;
+    let qdx = 0;
+    let qdy = 0;
     const mySp = c.species;
     const mySize = c.size;
     this.creatureGrid.query(x, y, sense, (j) => {
@@ -535,6 +553,13 @@ export class World {
         const r = c.radius + o.radius + 8;
         if (d2 < r * r && this.rng() < this.opts.plagueTransmit) o.sick = PLAGUE_DURATION;
       }
+      // prey: the nearest foreign creature small enough for me to eat
+      if (d2 < pbest && o.species !== mySp && o.size * 1.05 < mySize) {
+        pbest = d2;
+        prey = o;
+        qdx = dx;
+        qdy = dy;
+      }
       if (d2 < tbest && o.species !== mySp && o.genome.diet > 0.3 && o.size > mySize * 1.05) {
         tbest = d2;
         threat = o;
@@ -544,6 +569,7 @@ export class World {
     });
     c.seePeer = peer;
     c.seeThreat = threat;
+    c.seePrey = prey;
     if (peer) {
       const a = Math.atan2(bdy, bdx) - c.angle;
       inp[4] = Math.sin(a);
@@ -560,13 +586,19 @@ export class World {
       inp[12] = Math.cos(a);
       inp[13] = 1 - Math.sqrt(tbest) / sense;
     } else inp[11] = inp[12] = inp[13] = 0;
+    if (prey) {
+      const a = Math.atan2(qdy, qdx) - c.angle;
+      inp[14] = Math.sin(a);
+      inp[15] = Math.cos(a);
+      inp[16] = 1 - Math.sqrt(pbest) / sense;
+    } else inp[14] = inp[15] = inp[16] = 0;
 
-    inp[14] = (c.energy / c.cap) * 2 - 1;
-    inp[15] = Math.hypot(c.vx, c.vy) / c.maxSpeed;
-    inp[16] = c.out[2];
-    inp[17] = c.out[3];
-    inp[18] = Math.sin(c.age * c.genome.osc);
-    inp[19] = 1;
+    inp[17] = (c.energy / c.cap) * 2 - 1;
+    inp[18] = Math.hypot(c.vx, c.vy) / c.maxSpeed;
+    inp[19] = c.out[2];
+    inp[20] = c.out[3];
+    inp[21] = Math.sin(c.age * c.genome.osc);
+    inp[22] = 1;
 
     think(c.genome.w, inp, c.hid, c.out);
     c.turn = c.out[0] * 0.16;
@@ -607,14 +639,15 @@ export class World {
         const dy = this.wrapDy(f.y - c.y);
         if (dx * dx + dy * dy < reach * reach) {
           f.alive = false;
-          c.energy = Math.min(c.cap, c.energy + f.e * (1 - diet * diet) * 1.1);
+          c.energy = Math.min(c.cap, c.energy + f.e * (1 - Math.pow(diet, this.opts.grazeExp)) * 1.1);
           c.eaten++;
         }
       });
     }
 
     // predation
-    if (diet > 0.3) {
+    // predation: a sated predator doesn't kill (no surplus killing)
+    if (diet > 0.3 && c.energy < c.cap * this.opts.satiety) {
       const cs = this.creatures;
       this.creatureGrid.query(c.x, c.y, c.radius + 10, (j) => {
         if (j === idx || !c.alive) return;
@@ -624,7 +657,7 @@ export class World {
         const dy = this.wrapDy(o.y - c.y);
         const r = c.radius + o.radius;
         if (dx * dx + dy * dy < r * r) {
-          const gain = (o.energy * 0.7 + o.size * o.size * 4) * diet;
+          const gain = (o.energy * 0.7 + o.size * o.size * 4) * diet * this.opts.meatGain;
           c.energy = Math.min(c.cap, c.energy + gain);
           c.kills++;
           this.stats.kills++;
@@ -923,7 +956,7 @@ export class World {
   }
 
   static deserialize(o) {
-    if (!o || o.v !== SAVE_VERSION) throw new Error('incompatible save');
+    if (!o || (o.v !== SAVE_VERSION && o.v !== 2)) throw new Error('incompatible save');
     const w = new World(o.seed, o.opts, { empty: true });
     w.rng.setState(o.rng);
     Object.assign(w, {

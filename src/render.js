@@ -316,6 +316,9 @@ export class Renderer {
     if (s.seePeer && s.seePeer.alive && s.seePeer !== s.seeThreat) {
       line(s.seePeer, s.seePeer.species === s.species ? 'rgba(140,190,255,0.5)' : 'rgba(255,220,150,0.45)');
     }
+    if (s.genome.diet > 0.3 && s.seePrey && s.seePrey.alive && s.seePrey !== s.seePeer) {
+      line(s.seePrey, 'rgba(255,170,80,0.7)');
+    }
     if (s.seeThreat && s.seeThreat.alive) {
       ctx.lineWidth = 1.5;
       ctx.setLineDash([3, 3]);

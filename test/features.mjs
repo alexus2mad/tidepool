@@ -1,6 +1,7 @@
 // Feature tests: persistence, determinism after load, DNA codes, interventions.
 // Usage: node test/features.mjs
 import { World, genomeToDNA, dnaToGenome } from '../src/sim.js';
+import { think, migrateWeights, N_IN, N_HID, N_OUT } from '../src/brain.js';
 
 let failed = 0;
 const check = (name, cond, info = '') => {
@@ -55,7 +56,7 @@ check('garbage DNA is rejected', threw);
 const before = w.creatures.length;
 const sp = w.introduce(back, 500, 500, 8);
 check('introduce adds creatures', w.creatures.length === before + 8 && sp.count === 8);
-const killed = w.cull(500, 500, 80);
+const killed = w.cull(500, 500, 160); // invaders scatter with sigma 30, so 160 covers them all
 check('meteor kills the invaders at ground zero', killed >= 8 && w.species.get(sp.id).extinct !== null, `${killed} killed`);
 for (let i = 0; i < 500; i++) w.step();
 check('world survives the meteor', w.creatures.length > 20);
@@ -64,6 +65,41 @@ check('world survives the meteor', w.creatures.length > 20);
 let orphans = 0;
 for (const s of w.species.values()) if (s.parent !== null && !w.species.has(s.parent)) orphans++;
 check('no dangling parent links in the tree', orphans === 0, `${orphans} orphans`);
+
+// 7. legacy (20-input) brains migrate with identical behaviour
+{
+  const L_IN = 20, AT = 14;
+  const legacy = new Float32Array(L_IN * N_HID + (N_HID + 1) * N_OUT).map(() => Math.random() * 2 - 1);
+  const legacyThink = (w, input, out) => {
+    const hid = new Float32Array(N_HID);
+    let k = 0;
+    for (let h = 0; h < N_HID; h++) {
+      let s = 0;
+      for (let i = 0; i < L_IN; i++) s += input[i] * w[k++];
+      hid[h] = Math.tanh(s);
+    }
+    for (let o = 0; o < N_OUT; o++) {
+      let s = w[k++];
+      for (let h = 0; h < N_HID; h++) s += hid[h] * w[k++];
+      out[o] = Math.tanh(s);
+    }
+  };
+  const mw = migrateWeights(legacy);
+  let maxErr = 0;
+  for (let trial = 0; trial < 50; trial++) {
+    const li = new Float32Array(L_IN).map(() => Math.random() * 2 - 1);
+    const ni = new Float32Array(N_IN);
+    for (let i = 0; i < L_IN; i++) ni[i < AT ? i : i + (N_IN - L_IN)] = li[i];
+    ni[AT] = Math.random(); // the new prey inputs must have no effect
+    ni[AT + 1] = Math.random();
+    ni[AT + 2] = Math.random();
+    const lo = new Float32Array(N_OUT), no = new Float32Array(N_OUT);
+    legacyThink(legacy, li, lo);
+    think(mw, ni, new Float32Array(N_HID), no);
+    for (let o = 0; o < N_OUT; o++) maxErr = Math.max(maxErr, Math.abs(lo[o] - no[o]));
+  }
+  check('legacy brains migrate with identical behaviour', maxErr < 1e-6, `max error ${maxErr.toExponential(1)}`);
+}
 
 console.log(failed ? `\n${failed} check(s) failed` : '\nall feature checks passed');
 process.exit(failed ? 1 : 0);

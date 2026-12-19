@@ -8,7 +8,7 @@ const hid = new Float32Array(N_HID);
 const out = new Float32Array(N_OUT);
 
 // input indices (see brain.js INPUT_LABELS)
-const FOOD = 0, DENSE = 3, PEER = 4, PSIZE = 7, PDIET = 8, PKIN = 9, THREAT = 11, ENERGY = 14, SPEED = 15, BIAS = 19;
+const FOOD = 0, DENSE = 3, PEER = 4, PKIN = 9, THREAT = 11, PREY = 14, ENERGY = 17, SPEED = 18, BIAS = 22;
 const SIN60 = Math.sin(Math.PI / 3);
 const COS60 = 0.5;
 
@@ -60,14 +60,9 @@ function probeUncached(genome) {
   const flee = clamp1((tR.turn - tL.turn) * 1.5);
   const bolt = clamp1(((tL.thrust + tR.thrust) / 2 - rest.thrust) * 3);
 
-  // hunting: turn toward a smaller, grazing, foreign peer
-  const prey = (x) => {
-    x[PSIZE] = -0.5;
-    x[PDIET] = -1;
-    x[PKIN] = -1;
-  };
-  const hL = side(w, PEER, 1, 0.6, prey);
-  const hR = side(w, PEER, -1, 0.6, prey);
+  // hunting: turn toward prey (something small enough to eat)
+  const hL = side(w, PREY, 1, 0.6);
+  const hR = side(w, PREY, -1, 0.6);
   const hunt = clamp1((hL.turn - hR.turn) * 1.5);
 
   // company: turn toward kin
