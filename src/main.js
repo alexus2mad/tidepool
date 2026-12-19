@@ -1,52 +1,39 @@
-import { World, genomeToDNA, dnaToGenome, dietWord, SCENARIOS } from './sim.js';
-import { Renderer } from './render.js';
-import { SpeciesRiver, TreeOfLife, TraitChart, InstinctChart, drawBrain, markAt } from './charts.js';
-import { probe, INSTINCTS, INSTINCT_THRESHOLD } from './probe.js';
-import { Soundscape } from './sound.js';
-import { hashString } from './rng.js';
+import { genomeToDNA, dnaToGenome, dietWord, SCENARIOS } from './sim.js?v=202612191834';
+import { Engine } from './view.js?v=202612191834';
+import { Renderer } from './render.js?v=202612191834';
+import { SpeciesRiver, TreeOfLife, TraitChart, InstinctChart, drawBrain, markAt } from './charts.js?v=202612191834';
+import { probe, INSTINCTS, INSTINCT_THRESHOLD } from './probe.js?v=202612191834';
+import { Soundscape } from './sound.js?v=202612191834';
+import { hashString } from './rng.js?v=202612191834';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('world');
-const SAVE_KEY = 'tidepool.save.v2';
+const SAVE_KEY = 'tidepool.save.v2'; // pools saved by older versions, in localStorage
+const celsius = (t) => Math.round(2 + t * 38);
 
 // ---------------------------------------------------------------- world setup
 const WORDS = ['kelp', 'brine', 'reef', 'coral', 'abyss', 'lagoon', 'shoal', 'tide', 'spray', 'drift', 'nacre', 'krill', 'salt', 'foam', 'deep', 'gyre'];
 const randomSeedName = () => `${WORDS[(Math.random() * WORDS.length) | 0]}-${(Math.random() * 9000 + 1000) | 0}`;
 const seedFromName = (name) => (/^\d+$/.test(name) ? Number(name) >>> 0 : hashString(name));
 
-function readSave() {
-  try {
-    const raw = localStorage.getItem(SAVE_KEY);
-    return raw ? JSON.parse(raw) : null;
-  } catch {
-    return null;
-  }
-}
-
 const params = new URLSearchParams(location.search);
 let seedName = params.get('seed');
-let world = null;
-const save = readSave();
-if (save && (!seedName || seedName === save.seedName)) {
-  try {
-    world = World.deserialize(save.world);
-    seedName = save.seedName;
-    setTimeout(() => toast(`Welcome back. Your pool kept evolving where you left it: year ${world.year()}, ${world.creatures.length} organisms.`), 400);
-  } catch (err) {
-    console.warn('Could not restore saved pool', err);
-  }
-}
-function makeWorld(name, scenarioKey, overrides = {}) {
-  const key = SCENARIOS[scenarioKey] ? scenarioKey : 'open';
-  const sc = SCENARIOS[key];
-  const w = new World(seedFromName(name), { ...overrides, ...sc.opts, scenario: key });
-  if (sc.setup) sc.setup(w);
-  return w;
-}
-if (!world) {
-  seedName = seedName || randomSeedName();
-  world = makeWorld(seedName, params.get('scenario'));
-}
+// The simulation runs in a Web Worker (see host.js); `world` is the page's
+// mirror of it, rebuilt from snapshots, with the same fields the UI reads.
+const engine = new Engine({
+  onReady: (m) => onReady(m),
+  onSnap: (m, sel) => onSnap(m, sel),
+  onSaved: (m) => onSaved(m),
+  onIntroduced: (m) => (pendingFollow = m.spId),
+  onWarn: (msg) => toast(msg),
+  onError: (msg) => onEngineError(msg),
+});
+const world = engine.view;
+let legacySave = null;
+try {
+  legacySave = localStorage.getItem(SAVE_KEY);
+} catch {}
+engine.send({ type: 'init', seedName, fallbackName: randomSeedName(), scenario: params.get('scenario'), legacy: legacySave });
 
 // on phones, start with the panel tucked away so the pool gets the screen
 if (window.matchMedia('(max-width: 760px)').matches) $('panel').classList.add('collapsed');
@@ -121,18 +108,66 @@ function resetWorld(name, scenarioKey = world.opts.scenario || 'open') {
     scenarioKey === 'open'
       ? { foodRate: Number($('foodRate').value), seasons: Number($('seasons').value), mutation: Number($('mutation').value), plagues: $('plagues').checked }
       : {};
-  world = makeWorld(seedName, scenarioKey, keep);
+  engine.send({ type: 'new', seedName, scenario: scenarioKey, keep });
   listHover = false; // never keep showing the old world's species
-  syncSliders();
-  renderer.setWorld(world);
-  renderer.cam.zoom = defaultZoom();
   select(null);
-  lastEventSeq = world.eventSeq;
   chartDirty = true;
   $('seed').value = seedName;
   updateEvents.key = null;
+}
+
+// The host has a world ready: a new one, or the saved pool resumed.
+let welcomed = false;
+let cameraOnLife = false;
+function onReady(m) {
+  seedName = m.seedName;
+  $('seed').value = seedName;
+  syncSliders();
   syncUrl();
-  saveNow();
+  lastEventSeq = 0;
+  chronicleKey = null;
+  updateEvents.key = null;
+  chartDirty = true;
+  renderer.cam.zoom = defaultZoom();
+  cameraOnLife = !m.resumed; // a new world: open on the first cell
+  if (m.resumed && !welcomed) {
+    welcomed = true;
+    setTimeout(() => toast(`Welcome back. Your pool kept evolving where you left it: year ${m.year}, ${m.pop} organisms.`), 400);
+  }
+}
+
+const CAUSES = { eaten: 'was eaten', 'old age': 'died of old age', meteor: 'was killed by the meteor', plague: 'died of the plague', poisoned: 'was poisoned', heat: 'died of the heat', cold: 'died of the cold' };
+const causeText = (c) => CAUSES[c] || 'starved';
+let pendingFollow = null;
+function onSnap(m, sel) {
+  if (cameraOnLife && world.creatures.length) {
+    // a new world: the story starts at the first cell, so start the camera there
+    cameraOnLife = false;
+    const c = world.creatures[0];
+    renderer.cam.x = c.x;
+    renderer.cam.y = c.y;
+    renderer.cam.zoom = renderer.clamp(Math.max(defaultZoom(), 2.2));
+  }
+  if (pendingFollow !== null && m.sum && world.species.has(pendingFollow)) {
+    followSpecies(pendingFollow);
+    pendingFollow = null;
+  }
+  if (!sel) return;
+  if (sel.gone) {
+    select(null);
+    toast(`The creature you followed ${causeText(sel.cause)}, and its species is gone.`);
+  } else if (selected && sel.creature !== selected) {
+    // the one we followed died; the host now follows its child, or its kin
+    const cause = causeText(sel.cause);
+    selected = sel.creature;
+    followNote = sel.heir === 'child' ? `parent ${cause}; following its child` : `previous one ${cause}; following kin`;
+  }
+}
+
+function onEngineError(msg) {
+  console.error('tidepool simulation error', msg);
+  setSpeed(0);
+  toast(`Something went wrong in the simulation (${msg}). It is paused. Press Space to try to continue.`);
 }
 
 // Start close enough that creatures read as creatures, even on huge screens.
@@ -146,16 +181,26 @@ syncSliders();
 renderer.cam.zoom = defaultZoom();
 
 // ---------------------------------------------------------------- persistence
+// The host saves the pool itself every 20 s (IndexedDB, compressed); the page
+// asks for an extra save when it is hidden or closed.
 function saveNow() {
-  try {
-    localStorage.setItem(SAVE_KEY, JSON.stringify({ seedName, savedAt: Date.now(), world: world.serialize() }));
-    $('saved').textContent = `pool saved · tick ${world.tick.toLocaleString()}`;
-  } catch (err) {
-    $('saved').textContent = 'could not save (storage full or disabled)';
-  }
+  engine.send({ type: 'save' });
 }
-setInterval(saveNow, 20000);
+function onSaved(m) {
+  if (m.ok) {
+    $('saved').textContent = `pool saved · tick ${m.tick.toLocaleString()}`;
+    $('saved').title = `${Math.round(m.bytes / 1024)} KB stored (${Math.round(m.raw / 1024)} KB uncompressed)`;
+    if (legacySave) {
+      // the pool now lives in IndexedDB; free the old localStorage copy
+      try {
+        localStorage.removeItem(SAVE_KEY);
+      } catch {}
+      legacySave = null;
+    }
+  } else $('saved').textContent = `could not save (${m.error})`;
+}
 document.addEventListener('visibilitychange', () => {
+  engine.send({ type: 'visible', visible: !document.hidden });
   if (document.visibilityState === 'hidden') saveNow();
 });
 window.addEventListener('pagehide', saveNow);
@@ -164,26 +209,9 @@ window.addEventListener('pagehide', saveNow);
 function select(c, note = '') {
   selected = c;
   followNote = note;
+  engine.send({ type: 'select', id: c ? c.id : null });
   $('inspector').classList.toggle('empty', !c);
   if (c) updateInspector();
-}
-
-function handleSelectedDeath() {
-  if (!selected || selected.alive) return;
-  const dead = selected;
-  const cause = { eaten: 'was eaten', 'old age': 'died of old age', meteor: 'was killed by the meteor', plague: 'died of the plague' }[dead.cause] || 'starved';
-  let heir = world.creatures.find((c) => c.parentId === dead.id);
-  let note = '';
-  if (heir) note = `parent ${cause}; following its child`;
-  else {
-    heir = world.creatures.find((c) => c.species === dead.species);
-    if (heir) note = `previous one ${cause}; following kin`;
-  }
-  if (heir) select(heir, note);
-  else {
-    select(null);
-    toast(`The creature you followed ${cause}, and its species is gone.`);
-  }
 }
 
 function followSpecies(id) {
@@ -204,27 +232,29 @@ let pinchDist = 0;
 function applyTool(sx, sy, dragging) {
   if (!renderer.insidePool(sx, sy)) return;
   const [wx, wy] = renderer.toWorld(sx, sy);
-  if (tool === 'feed') world.feed(wx, wy, dragging ? 3 : 12);
+  if (tool === 'feed') engine.cmd('feed', { x: wx, y: wy, n: dragging ? 3 : 12 });
   else if (tool === 'reef') {
-    if (reefErase) world.eraseRocks(wx, wy, 26 / Math.max(0.6, renderer.cam.zoom) + 10);
+    if (reefErase) engine.cmd('eraseRocks', { x: wx, y: wy, r: 26 / Math.max(0.6, renderer.cam.zoom) + 10 });
     else {
       // lay stones every 14 units along the path since the last one, so even a
       // fast flick of the mouse leaves a continuous, watertight reef
       const last = applyTool.lastRock;
       if (!dragging || !last) {
-        world.addRock(wx, wy, 16);
+        engine.cmd('addRocks', { list: [[wx, wy, 16]] });
         applyTool.lastRock = [wx, wy];
       } else {
         const dx = world.wrapDx(wx - last[0]);
         const dy = world.wrapDy(wy - last[1]);
         const steps = Math.floor(Math.hypot(dx, dy) / 14);
-        for (let i = 1; i <= steps; i++) world.addRock(last[0] + (dx * i) / steps, last[1] + (dy * i) / steps, 16);
+        const list = [];
+        for (let i = 1; i <= steps; i++) list.push([last[0] + (dx * i) / steps, last[1] + (dy * i) / steps, 16]);
+        if (list.length) engine.cmd('addRocks', { list });
         if (steps > 0) applyTool.lastRock = [world.wrapX(last[0] + dx), world.wrapY(last[1] + dy)];
       }
     }
   }
   else if (tool === 'meteor' && !dragging) {
-    world.cull(wx, wy, 70);
+    engine.cmd('cull', { x: wx, y: wy, r: 70 });
     renderer.addEffect('meteor', wx, wy, 70);
   }
 }
@@ -315,6 +345,7 @@ window.addEventListener('resize', () => {
 // ---------------------------------------------------------------- input: controls
 function setSpeed(s) {
   speed = s;
+  engine.send({ type: 'speed', speed: s });
   document.querySelectorAll('[data-speed]').forEach((b) => b.classList.toggle('on', Number(b.dataset.speed) === s));
 }
 function setTool(t) {
@@ -378,6 +409,7 @@ $('iClose').addEventListener('click', () => select(null));
 const slider = (id, key, fmt) =>
   $(id).addEventListener('input', (e) => {
     world.opts[key] = Number(e.target.value);
+    engine.cmd('setOpt', { key, value: Number(e.target.value) });
     $(id + 'Out').textContent = fmt(Number(e.target.value));
   });
 slider('foodRate', 'foodRate', (v) => v.toFixed(1));
@@ -387,6 +419,7 @@ slider('mutation', 'mutation', (v) => v.toFixed(1) + '×');
 $('tempMap').addEventListener('change', (e) => (renderer.showTemp = e.target.checked));
 $('plagues').addEventListener('change', (e) => {
   world.opts.plagues = e.target.checked;
+  engine.cmd('setOpt', { key: 'plagues', value: e.target.checked });
   toast(e.target.checked ? 'Plagues on: crowded, dominant species risk outbreaks.' : 'Plagues off.');
 });
 
@@ -406,13 +439,13 @@ $('snapshot').addEventListener('click', () => {
 });
 
 $('splitOcean').addEventListener('click', () => {
-  world.splitOcean();
+  engine.cmd('splitOcean');
   renderer.fit();
   toast('Two walls now divide the pool. Run it fast and watch the halves diverge in the tree of life.');
 });
 $('clearReefs').addEventListener('click', () => {
   if (!world.rocks.length) return toast('There are no reefs to clear.');
-  world.clearRocks();
+  engine.cmd('clearRocks');
   toast('The reefs crumble. The waters mix again.');
 });
 
@@ -465,7 +498,7 @@ $('sound').addEventListener('click', () => {
 
 // DNA sharing
 $('copyDna').addEventListener('click', async () => {
-  if (!selected) return;
+  if (!selected || !selected.genome.w) return;
   const code = genomeToDNA(selected.genome, world.species.get(selected.species));
   try {
     await navigator.clipboard.writeText(code);
@@ -483,12 +516,12 @@ $('releaseDna').addEventListener('click', () => {
 });
 $('dnaGo').addEventListener('click', (e) => {
   try {
-    const dna = dnaToGenome($('dnaInput').value);
+    const code = $('dnaInput').value.trim();
+    dnaToGenome(code); // check it here, so a bad code is reported in the dialog
     const [wx, wy] = renderer.toWorld(renderer.cx, renderer.cy);
-    const sp = world.introduce(dna, wx, wy, 8);
+    engine.cmd('introduce', { dna: code, x: wx, y: wy, n: 8 });
     renderer.addEffect('release', wx, wy, 60);
     $('dnaInput').value = '';
-    followSpecies(sp.id);
   } catch (err) {
     e.preventDefault();
     $('dnaError').textContent = err.message;
@@ -572,7 +605,7 @@ function updateStats() {
   $('sSpecies').textContent = established.length;
   $('sSpecies').parentElement.title = `${established.length} established species (3+ members) · ${live.length} lineages in total`;
   $('sGen').textContent = fmt(world.stats.maxGen);
-  $('sFood').textContent = fmt(world.food.length);
+  $('sFood').textContent = fmt(world.foodCount);
   $('sKills').textContent = fmt(world.stats.kills);
 
   $('seasonName').textContent = world.opts.seasons > 0 ? world.seasonName() : 'eternal spring';
@@ -607,23 +640,18 @@ function updateStats() {
 }
 
 function updateRecords() {
-  const R = world.records;
+  const R = world.records || {};
   // the living can hold records too
-  const live = { oldest: null, prolific: null, deadliest: null };
-  for (const c of world.creatures) {
-    if (!live.oldest || c.age > live.oldest.age) live.oldest = c;
-    if (!live.prolific || c.children > live.prolific.children) live.prolific = c;
-    if (!live.deadliest || c.kills > live.deadliest.kills) live.deadliest = c;
-  }
-  const fromLive = (c, value, label) => {
-    const sp = c && world.species.get(c.species);
-    return c && sp ? { value, name: sp.name, hue: sp.hue, label: label + ' · alive' } : null;
+  const L = world.liveRecords || {};
+  const fromLive = (r, label) => {
+    const sp = r && world.species.get(r.species);
+    return r && sp ? { value: r.value, name: sp.name, hue: sp.hue, label: label + ' · alive' } : null;
   };
   const best = (a, b) => (!a ? b : !b ? a : b.value > a.value ? b : a);
   const rows = [
-    ['oldest', best(R.oldest, fromLive(live.oldest, live.oldest?.age, `${fmt(live.oldest?.age ?? 0)} ticks`))],
-    ['most offspring', best(R.prolific, fromLive(live.prolific, live.prolific?.children, `${live.prolific?.children} children`))],
-    ['deadliest', best(R.deadliest, fromLive(live.deadliest, live.deadliest?.kills, `${live.deadliest?.kills} kills`))],
+    ['oldest', best(R.oldest, fromLive(L.oldest, `${fmt(L.oldest?.value ?? 0)} ticks`))],
+    ['most offspring', best(R.prolific, fromLive(L.prolific, `${L.prolific?.value} children`))],
+    ['deadliest', best(R.deadliest, fromLive(L.deadliest, `${L.deadliest?.value} kills`))],
   ];
   // longest-lived species: extinct record vs. the oldest living established species
   let dyn = R.dynasty;
@@ -641,7 +669,7 @@ function updateRecords() {
 
 function updateInspector() {
   const c = selected;
-  if (!c) return;
+  if (!c || !c.input) return; // its details arrive with the next snapshot
   const sp = world.species.get(c.species);
   const hue = sp ? sp.hue : 0;
   $('iSwatch').style.background = `hsl(${hue},70%,58%)`;
@@ -676,8 +704,8 @@ function updateInspector() {
     ['born of', c.mateId !== null ? 'two parents' : c.parentId !== null ? 'one parent' : 'the founding stock'],
     ['health', c.sick > 0 ? `sick ${c.sick}` : c.immune > 0 ? 'immune' : 'healthy'],
     ['parasites', c.parasites > 0.02 ? `${Math.round(c.parasites * 100)}% load` : 'none'],
-    ['water', `${World.celsius(c.temp)}°C` + (c.heatStress > 0.01 ? (c.temp > c.genome.tOpt ? ' · too hot' : ' · too cold') : ' · comfortable')],
-    ['likes', `${World.celsius(c.genome.tOpt - c.genome.tWidth)}–${World.celsius(c.genome.tOpt + c.genome.tWidth)}°C`],
+    ['water', `${celsius(c.temp)}°C` + (c.heatStress > 0.01 ? (c.temp > c.genome.tOpt ? ' · too hot' : ' · too cold') : ' · comfortable')],
+    ['likes', `${celsius(c.genome.tOpt - c.genome.tWidth)}–${celsius(c.genome.tOpt + c.genome.tWidth)}°C`],
     ['toxins', `${Math.round(c.toxHere * 100)}% here · resists ${Math.round(c.genome.tox * 100)}%`],
     ['learns', c.genome.learn < 0.02 ? 'no: pure instinct' : `${Math.round(c.genome.learn * 100)}% · rewired ${Math.round(world.learnedShift(c) * 100)}%`],
     ['in its body', c.burden > 0.03 ? `${Math.round(c.burden * 100)}% toxic` : 'clean'],
@@ -780,8 +808,6 @@ function toast(text) {
 let lastUi = 0;
 let lastChart = 0;
 let lastFrame = performance.now();
-let tickDebt = 0;
-const TICKS_PER_SEC = 60; // 1× is the same speed on every display, 60 Hz or 165 Hz
 // Error boundary: if anything throws, pause and explain instead of freezing.
 let crashed = false;
 function frame(now) {
@@ -799,29 +825,11 @@ function frame(now) {
   }
 }
 function frameInner(now) {
-  const dt = Math.min(100, now - lastFrame);
   lastFrame = now;
-  if (speed > 0 && !document.hidden) {
-    const t0 = performance.now();
-    if (speed === 64) {
-      // max: spend most of the frame simulating
-      while (performance.now() - t0 < 26) world.step();
-    } else {
-      tickDebt += (dt / 1000) * TICKS_PER_SEC * speed;
-      while (tickDebt >= 1) {
-        world.step();
-        tickDebt -= 1;
-        if (performance.now() - t0 > 14) {
-          tickDebt = 0; // can't keep up: run as fast as possible instead of spiralling
-          break;
-        }
-      }
-    }
-  }
-  handleSelectedDeath();
-  if (selected) renderer.follow(selected);
+  engine.requestFrame(); // the simulation runs in the worker; ask for its latest state
+  if (selected && selected.alive) renderer.follow(selected);
   renderer.draw(selected, hoverSpecies);
-  if (selected) {
+  if (selected && selected.input) {
     const sp = world.species.get(selected.species);
     drawBrain($('brain'), selected, sp ? sp.hue : 0);
   }
@@ -867,8 +875,9 @@ for (const id of ['recordsFold', 'worldFold']) {
 // A small console API for the curious: try tidepool.world.creatures in DevTools.
 window.tidepool = {
   get world() {
-    return world;
+    return world; // the page's mirror; the simulation itself runs in a worker
   },
+  engine,
   renderer,
   select: (c) => select(c),
 };

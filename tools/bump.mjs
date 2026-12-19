@@ -1,15 +1,22 @@
-// Gives every module a fresh versioned URL via the import map in index.html,
-// so visitors never run a mix of cached old and new modules after a deploy.
+// Gives every module a fresh versioned URL, so visitors never run a mix of
+// cached old and new modules after a deploy. The version is stamped onto each
+// relative import inside src/ (import maps don't reach into Web Workers), and
+// onto the entry script and stylesheet in index.html.
 // Usage: node tools/bump.mjs   (run before committing a release)
 import { readFileSync, writeFileSync, readdirSync } from 'node:fs';
 
-const html = readFileSync('index.html', 'utf8');
 const version = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
 const modules = readdirSync('src').filter((f) => f.endsWith('.js')).sort();
-const map = Object.fromEntries(modules.map((f) => [`./src/${f}`, `./src/${f}?v=${version}`]));
-const block = `<script type="importmap">\n${JSON.stringify({ imports: map }, null, 2)}\n  </script>`;
-let out = html.replace(/<script type="importmap">[\s\S]*?<\/script>/, block);
-if (out === html && !html.includes('type="importmap"')) out = html.replace('<script type="module"', `${block}\n  <script type="module"`);
-out = out.replace(/src="src\/main\.js(\?v=\w+)?"/, `src="src/main.js?v=${version}"`).replace(/href="style\.css(\?v=\w+)?"/, `href="style.css?v=${version}"`);
-writeFileSync('index.html', out);
+const spec = /(['"])(\.\/[\w-]+\.js)(?:\?v=\w+)?\1/g;
+for (const f of modules) {
+  const path = `src/${f}`;
+  const src = readFileSync(path, 'utf8');
+  const out = src.replace(spec, (_, q, p) => `${q}${p}?v=${version}${q}`);
+  if (out !== src) writeFileSync(path, out);
+}
+
+let html = readFileSync('index.html', 'utf8');
+html = html.replace(/\s*<script type="importmap">[\s\S]*?<\/script>/, ''); // superseded by versioned imports
+html = html.replace(/src="src\/main\.js(\?v=\w+)?"/, `src="src/main.js?v=${version}"`).replace(/href="style\.css(\?v=\w+)?"/, `href="style.css?v=${version}"`);
+writeFileSync('index.html', html);
 console.log(`modules versioned as v=${version} (${modules.length} files)`);

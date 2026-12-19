@@ -2,9 +2,9 @@
 // the page with compact snapshots, applies the page's commands, and saves the
 // pool. It runs inside a Web Worker (worker.js) so simulating never blocks the
 // page, or on the page itself where workers are unavailable.
-import { World, SCENARIOS, dnaToGenome } from './sim.js';
-import { saveRecord, loadRecord, storageAvailable } from './store.js';
-import { hashString } from './rng.js';
+import { World, SCENARIOS, dnaToGenome } from './sim.js?v=202612191834';
+import { saveRecord, loadRecord, storageAvailable } from './store.js?v=202612191834';
+import { hashString } from './rng.js?v=202612191834';
 
 // floats per creature in a snapshot:
 // id, x, y, angle, size, species, energy/cap, glow, thrust, phase, diet, flags (1 sick, 2 seeking), parasites, age
@@ -94,7 +94,9 @@ export class SimHost {
     this.post({ type: 'error', message: String((err && err.message) || err), stack: err && err.stack });
   }
 
-  async init({ seedName, scenario, legacy }) {
+  // Resume the saved pool unless the page asked for a different seed;
+  // otherwise start a new world (named by the page).
+  async init({ seedName, fallbackName, scenario, legacy }) {
     let rec = null;
     let migrated = false;
     if (storageAvailable()) {
@@ -121,7 +123,7 @@ export class SimHost {
         this.post({ type: 'warn', message: `Could not restore the saved pool (${err.message}).` });
       }
     }
-    this.newWorld(seedName, scenario, {});
+    this.newWorld(seedName || fallbackName || 'tide-1', scenario, {});
   }
 
   newWorld(seedName, scenarioKey, keep = {}) {

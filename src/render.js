@@ -244,12 +244,16 @@ export class Renderer {
       ctx.fillRect(sx, sy, s, s);
     }
 
-    // plankton
+    // plankton (packed x, y pairs from the simulation's snapshot)
     const fs = Math.max(1.1, 2.2 * z);
+    const fxy = w.foodXY;
+    const nFood = fxy ? fxy.length >> 1 : w.food.length;
+    const fX = (i) => (fxy ? fxy[2 * i] : w.food[i].x);
+    const fY = (i) => (fxy ? fxy[2 * i + 1] : w.food[i].y);
     ctx.fillStyle = 'rgba(120,255,170,0.85)';
-    for (const f of w.food) {
-      const sx = this.toScreenX(f.x);
-      const sy = this.toScreenY(f.y);
+    for (let i = 0; i < nFood; i++) {
+      const sx = this.toScreenX(fX(i));
+      const sy = this.toScreenY(fY(i));
       if (!visible(sx, sy, 4)) continue;
       ctx.fillRect(sx - fs / 2, sy - fs / 2, fs, fs);
     }
@@ -257,9 +261,9 @@ export class Renderer {
       ctx.fillStyle = 'rgba(120,255,170,0.10)';
       const gr = fs * 1.8;
       ctx.beginPath();
-      for (const f of w.food) {
-        const sx = this.toScreenX(f.x);
-        const sy = this.toScreenY(f.y);
+      for (let i = 0; i < nFood; i++) {
+        const sx = this.toScreenX(fX(i));
+        const sy = this.toScreenY(fY(i));
         if (!visible(sx, sy, 6)) continue;
         ctx.moveTo(sx + gr, sy);
         ctx.arc(sx, sy, gr, 0, TAU);
@@ -304,7 +308,7 @@ export class Renderer {
     ctx.globalCompositeOperation = 'source-over';
 
     // selected creature's senses
-    if (selected && selected.alive) this.drawSenses(selected);
+    if (selected && selected.alive && selected.genome.sense) this.drawSenses(selected);
 
     // creatures
     const lod = z < 0.55;
