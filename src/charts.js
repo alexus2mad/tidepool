@@ -542,6 +542,7 @@ const INSTINCT_COLORS = {
   school: '#c3a6ff',
   align: '#6fffd2',
   court: '#ff8fd0',
+  share: '#b7f07a',
   alarm: '#ffe17a',
   beacon: '#ffb86b',
 };

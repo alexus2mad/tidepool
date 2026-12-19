@@ -19,7 +19,7 @@ function baseline() {
 
 function run(w) {
   think(w, inp, hid, out);
-  return { turn: out[OUT.turn], thrust: (out[OUT.thrust] + 1) / 2, glow: Math.max(0, out[OUT.glow]) };
+  return { turn: out[OUT.turn], thrust: (out[OUT.thrust] + 1) / 2, glow: Math.max(0, out[OUT.glow]), give: out[OUT.give], clean: out[OUT.clean] };
 }
 
 // Place a stimulus (food / peer / threat / prey / mate) at ±60° and return the response.
@@ -93,7 +93,15 @@ function probeUncached(genome) {
   const alarm = clamp1(((tL.glow + tR.glow) / 2 - rest.glow) * 2);
   const beacon = clamp1(((kL.glow + kR.glow) / 2 - rest.glow) * 2);
 
-  return { forage, flee, bolt, hunt, school, align, court, alarm, beacon };
+  // sharing: well fed and touching a relative, does it choose to give?
+  baseline();
+  inp[IN.energy] = 0.6;
+  inp[IN.peer + 1] = 1;
+  inp[IN.peer + 2] = 0.95;
+  inp[IN.kinFlag] = 1;
+  const share = clamp1(run(w).give);
+
+  return { forage, flee, bolt, hunt, school, align, court, share, alarm, beacon };
 }
 
 export const INSTINCTS = [
@@ -104,6 +112,7 @@ export const INSTINCTS = [
   { key: 'school', label: 'seeks kin', anti: 'avoids kin', short: 'seek kin' },
   { key: 'align', label: 'swims in step with kin', anti: 'swims against the school', short: 'swim in step' },
   { key: 'court', label: 'courts mates', anti: 'shuns mates', short: 'court (sexual)' },
+  { key: 'share', label: 'shares food with kin', anti: 'keeps its food', short: 'share food' },
   { key: 'alarm', label: 'flashes at danger', anti: 'goes dark at danger', short: 'alarm flash' },
   { key: 'beacon', label: 'glows to kin', anti: 'goes dark near kin', short: 'glow to kin' },
 ];

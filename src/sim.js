@@ -27,6 +27,7 @@ export const DEFAULTS = {
   minPop: 20,
   vents: 4,
   sex: true, // creatures whose 'sexual' gene says so can mate (false = control: the gene drifts but does nothing)
+  coop: true, // schools confuse predators, wakes save energy, packs hunt big prey, relatives can share food
   parasites: true,
   parasiteTransmit: 0.3, // per touching contact, scaled by load and immune match
   parasiteGrowth: 0.004, // logistic growth of the load inside a host
@@ -53,6 +54,14 @@ const SPAWN_REACH = 70; // how far gametes carry beyond the two bodies (tested: 
 // Partners must be close relatives: crossing distant brains scrambles circuits
 // that work (tested: a looser limit selected the sexual gene down further).
 const COMPAT = 0.7;
+// Cooperation: what working together buys.
+const SCHOOL_R2 = 36 * 36; // kin this close count as "schooling" with you
+const CONFUSION = 0.6; // each schooling neighbour cuts a predator's strike chance: 1 / (1 + 0.6 n)
+const MISS_COOLDOWN = 25; // ticks a predator needs after a missed strike
+const DRAFT_SAVING = 0.5; // share of swimming cost saved in a relative's wake
+const PACK_REACH = 22; // packmates this close to the prey join the attack
+const PACK_MAX_PREY = 1.4; // a pack can take prey up to this many times a member's size
+const PACK_MASS = 2; // ...if together the pack outweighs it this many times (tested: looser packs halved species diversity)
 // Endemic parasites: each strain is adapted to one immune type and adapts to
 // the hosts it infects, so common types carry the heaviest burden.
 const PARASITE_CLEAR = 1 / 2500; // chance per tick that a host clears its infection
@@ -536,6 +545,9 @@ export class World {
       give: 0,
       clean: 0,
       kinN: 0,
+      kinClose: 0,
+      draft: 0,
+      strikeCool: 0,
     };
     c.hx = Math.cos(c.angle);
     c.hy = Math.sin(c.angle);
@@ -832,6 +844,9 @@ export class World {
     let tdx = 0, tdy = 0, qdx = 0, qdy = 0;
     // the kin around me: how many, where their centre is, which way they swim, how bright
     let kinN = 0, kx = 0, ky = 0, khx = 0, khy = 0, kglow = 0;
+    // kin packed close around me (a school confuses predators), and kin just
+    // ahead of me (swimming in their wake saves energy)
+    let kinClose = 0, draft = 0;
     // while I'm ready to breed: the nearest fertile, willing kin of a compatible sex
     let mbest = s2, mate = null, mdx = 0, mdy = 0;
     const seeking = c.seeking > 0;
@@ -879,6 +894,12 @@ export class World {
         khx += o.hx;
         khy += o.hy;
         kglow += o.glow;
+        if (d2 < SCHOOL_R2) {
+          kinClose++;
+          // in the wake: ahead of me, heading roughly my way
+          const along = dx * ch + dy * sh;
+          if (along > 0 && along * along > d2 * 0.7 && o.hx * ch + o.hy * sh > 0.7) draft = 1;
+        }
         if (
           seeking && d2 < mbest && o.mateOk && o.age > 150 && o.sick === 0 && o.energy > o.cap * 0.5 &&
           (mySex === 0 || o.sexSign !== mySex) && quickDistance(c.genome, o.genome) < COMPAT
@@ -938,6 +959,8 @@ export class World {
 
     // social senses
     c.kinN = kinN;
+    c.kinClose = kinClose;
+    c.draft = draft;
     inp[23] = kinN >= 6 ? 1 : kinN / 6;
     if (kinN > 0) {
       const kd = Math.sqrt(kx * kx + ky * ky);
@@ -1023,7 +1046,9 @@ export class World {
     }
     c.phase += 0.15 + c.thrust * 0.5;
 
-    c.energy -= c.basal + c.thrust * c.thrust * c.size * 0.012 + Math.abs(c.turn) * 0.02 + c.glow * 0.006;
+    // swimming in a relative's wake is cheaper
+    const swim = c.thrust * c.thrust * c.size * 0.012 * (this.opts.coop && this.opts.drafting !== false && c.draft ? 1 - DRAFT_SAVING : 1);
+    c.energy -= c.basal + swim + Math.abs(c.turn) * 0.02 + c.glow * 0.006;
     // parasites grow inside the host and drain it, until the host clears them
     if (c.parasites > 0) {
       const p = c.parasites;
@@ -1059,25 +1084,87 @@ export class World {
 
     // predation: only when the brain chooses to bite, and a sated predator
     // doesn't kill (no surplus killing)
-    if (diet > 0.3 && c.bite && c.energy < c.cap * this.opts.satiety) {
+    const coop = this.opts.coop;
+    if (c.strikeCool > 0) c.strikeCool--;
+    else if (diet > 0.3 && c.bite && c.energy < c.cap * this.opts.satiety) {
       const cs = this.creatures;
       this.creatureGrid.query(c.x, c.y, c.radius + 10, (j) => {
-        if (j === idx || !c.alive) return;
+        if (j === idx || !c.alive || c.strikeCool > 0) return;
         const o = cs[j];
-        if (!o.alive || o.species === c.species || o.size * 1.05 > c.size) return;
+        if (!o.alive || o.species === c.species) return;
+        const big = o.size * 1.05 > c.size;
+        if (big && (!coop || this.opts.packs === false || o.size > c.size * PACK_MAX_PREY)) return; // too big, even for a pack
         const dx = this.wrapDx(o.x - c.x);
         const dy = this.wrapDy(o.y - c.y);
         const r = c.radius + o.radius;
-        if (dx * dx + dy * dy < r * r) {
-          const gain = (o.energy * 0.7 + o.size * o.size * 4) * diet * this.opts.meatGain;
-          c.energy = Math.min(c.cap, c.energy + gain);
-          c.kills++;
-          this.stats.kills++;
-          this.die(o, 'eaten');
+        if (dx * dx + dy * dy >= r * r) return;
+        // prey too big for one predator can still fall to a pack
+        const pack = big ? this.packAround(c, o) : null;
+        if (big && !pack) return;
+        // a tight school confuses the attacker
+        if (coop && this.opts.confusion !== false && o.kinClose > 0 && this.rng() * (1 + CONFUSION * o.kinClose) > 1) {
+          c.strikeCool = MISS_COOLDOWN;
+          this.stats.misses = (this.stats.misses || 0) + 1;
+          return;
         }
+        const gain = (o.energy * 0.7 + o.size * o.size * 4) * diet * this.opts.meatGain;
+        if (pack) {
+          for (const m of pack) m.energy = Math.min(m.cap, m.energy + gain / pack.length);
+          this.stats.packKills = (this.stats.packKills || 0) + 1;
+          if (!this.flags.firstPack) {
+            this.flags.firstPack = true;
+            const sp = this.species.get(c.species);
+            this.mark('milestone', sp.hue, 'first pack hunt');
+            this.log(`🐺 <b>A milestone:</b> ${pack.length} <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> bring down prey bigger than any one of them, the first pack hunt.`, 'milestone', { hue: sp.hue, sp: sp.id });
+          }
+        } else c.energy = Math.min(c.cap, c.energy + gain);
+        c.kills++;
+        this.stats.kills++;
+        this.die(o, 'eaten');
       });
     }
 
+    // sharing: a well-fed creature that chooses to give feeds a hungry relative it touches
+    if (coop && this.opts.sharing !== false && c.give > 0.5 && c.energy > c.cap * 0.5) {
+      const o = c.seePeer;
+      if (o && o.alive && o.species === c.species && o.energy < o.cap * 0.4) {
+        const dx = this.wrapDx(o.x - c.x);
+        const dy = this.wrapDy(o.y - c.y);
+        const r = c.radius + o.radius + 4;
+        if (dx * dx + dy * dy < r * r) {
+          const amt = Math.min(c.cap * 0.015, c.energy - c.cap * 0.5);
+          c.energy -= amt;
+          o.energy = Math.min(o.cap, o.energy + amt * 0.8);
+          this.stats.shared = (this.stats.shared || 0) + amt;
+          if (!this.flags.firstShare && this.stats.shared > 200) {
+            this.flags.firstShare = true;
+            const sp = this.species.get(c.species);
+            this.mark('milestone', sp.hue, 'food sharing');
+            this.log(`🤝 <b>A milestone:</b> <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> feed their hungry relatives, the first sharing in the pool.`, 'milestone', { hue: sp.hue, sp: sp.id });
+          }
+        }
+      }
+    }
+  }
+
+  // Packmates (same species, meat-eaters) close to the prey join an attack
+  // when together they outweigh it.
+  packAround(c, o) {
+    const pack = [];
+    let mass = 0;
+    const cs = this.creatures;
+    this.creatureGrid.query(o.x, o.y, o.radius + PACK_REACH + 9, (j) => {
+      const m = cs[j];
+      if (!m.alive || m.species !== c.species || m.genome.diet <= 0.3) return;
+      const dx = this.wrapDx(m.x - o.x);
+      const dy = this.wrapDy(m.y - o.y);
+      const r = o.radius + m.radius + PACK_REACH;
+      if (dx * dx + dy * dy < r * r) {
+        pack.push(m);
+        mass += m.size;
+      }
+    });
+    return pack.length >= 2 && mass > o.size * PACK_MASS ? pack : null;
   }
 
   mark(kind, hue, text) {
@@ -1294,7 +1381,7 @@ export class World {
     let herb = 0, omni = 0, carn = 0;
     let size = 0, sense = 0, diet = 0, speed = 0, glow = 0;
     // instinct prevalence, from probing every brain (cached per genome)
-    const ins = { forage: 0, flee: 0, bolt: 0, hunt: 0, school: 0, align: 0, court: 0, alarm: 0, beacon: 0 };
+    const ins = { forage: 0, flee: 0, bolt: 0, hunt: 0, school: 0, align: 0, court: 0, share: 0, alarm: 0, beacon: 0 };
     let grazers = 0, hunters = 0, sexuals = 0;
     const T = INSTINCT_THRESHOLD;
     for (const c of this.creatures) {
@@ -1303,6 +1390,7 @@ export class World {
       if (p.bolt > T) ins.bolt++;
       if (p.school > T) ins.school++;
       if (p.align > T) ins.align++;
+      if (p.share > T) ins.share++;
       if (p.alarm > T) ins.alarm++;
       if (p.beacon > T) ins.beacon++;
       if (c.genome.sexual > 0.25) {
@@ -1327,7 +1415,7 @@ export class World {
       glow += c.glow;
     }
     const n = Math.max(1, this.creatures.length);
-    for (const k of ['forage', 'bolt', 'school', 'align', 'alarm', 'beacon']) ins[k] /= n;
+    for (const k of ['forage', 'bolt', 'school', 'align', 'share', 'alarm', 'beacon']) ins[k] /= n;
     ins.flee = grazers >= 5 ? ins.flee / grazers : null;
     ins.hunt = hunters >= 5 ? ins.hunt / hunters : null;
     ins.court = sexuals >= 5 ? ins.court / sexuals : null;
