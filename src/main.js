@@ -182,6 +182,7 @@ function followSpecies(id) {
 
 // ---------------------------------------------------------------- input: canvas
 const pointers = new Map();
+let reefErase = false;
 let dragMoved = 0;
 let pinchDist = 0;
 
@@ -189,6 +190,24 @@ function applyTool(sx, sy, dragging) {
   if (!renderer.insidePool(sx, sy)) return;
   const [wx, wy] = renderer.toWorld(sx, sy);
   if (tool === 'feed') world.feed(wx, wy, dragging ? 3 : 12);
+  else if (tool === 'reef') {
+    if (reefErase) world.eraseRocks(wx, wy, 26 / Math.max(0.6, renderer.cam.zoom) + 10);
+    else {
+      // lay stones every 14 units along the path since the last one, so even a
+      // fast flick of the mouse leaves a continuous, watertight reef
+      const last = applyTool.lastRock;
+      if (!dragging || !last) {
+        world.addRock(wx, wy, 16);
+        applyTool.lastRock = [wx, wy];
+      } else {
+        const dx = world.wrapDx(wx - last[0]);
+        const dy = world.wrapDy(wy - last[1]);
+        const steps = Math.floor(Math.hypot(dx, dy) / 14);
+        for (let i = 1; i <= steps; i++) world.addRock(last[0] + (dx * i) / steps, last[1] + (dy * i) / steps, 16);
+        if (steps > 0) applyTool.lastRock = [world.wrapX(last[0] + dx), world.wrapY(last[1] + dy)];
+      }
+    }
+  }
   else if (tool === 'meteor' && !dragging) {
     world.cull(wx, wy, 70);
     renderer.addEffect('meteor', wx, wy, 70);
@@ -205,6 +224,8 @@ canvas.addEventListener('pointerdown', (e) => {
     const [a, b] = [...pointers.values()];
     pinchDist = Math.hypot(a.x - b.x, a.y - b.y);
   }
+  reefErase = e.shiftKey;
+  applyTool.lastRock = null;
   if (tool !== 'inspect' && pointers.size === 1) applyTool(e.clientX, e.clientY, false);
   else canvas.classList.add('dragging');
 });
@@ -225,7 +246,7 @@ canvas.addEventListener('pointermove', (e) => {
     return;
   }
   dragMoved += Math.abs(dx) + Math.abs(dy);
-  if (tool === 'feed') applyTool(e.clientX, e.clientY, true);
+  if (tool === 'feed' || tool === 'reef') applyTool(e.clientX, e.clientY, true);
   else if (tool === 'inspect') {
     renderer.pan(dx, dy);
     if (dragMoved > 6 && selected) select(null);
@@ -286,6 +307,7 @@ function setTool(t) {
   document.querySelectorAll('[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === t));
   canvas.classList.toggle('feed', t === 'feed');
   canvas.classList.toggle('meteor', t === 'meteor');
+  canvas.classList.toggle('reef', t === 'reef');
 }
 function setView(v) {
   view = v;
@@ -319,6 +341,7 @@ window.addEventListener('keydown', (e) => {
   else if (k === 'i' || k === 'I') setTool('inspect');
   else if (k === 'f' || k === 'F') setTool(tool === 'feed' ? 'inspect' : 'feed');
   else if (k === 'm' || k === 'M') setTool(tool === 'meteor' ? 'inspect' : 'meteor');
+  else if (k === 'r' || k === 'R') setTool(tool === 'reef' ? 'inspect' : 'reef');
   else if (k === '+' || k === '=') renderer.zoomSmooth(renderer.cx, renderer.cy, 1.6);
   else if (k === '-' || k === '_') renderer.zoomSmooth(renderer.cx, renderer.cy, 1 / 1.6);
   else if (k === '0') {
@@ -357,6 +380,17 @@ $('snapshot').addEventListener('click', () => {
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
     toast('Snapshot saved.');
   }, 'image/png');
+});
+
+$('splitOcean').addEventListener('click', () => {
+  world.splitOcean();
+  renderer.fit();
+  toast('Two walls now divide the pool. Run it fast and watch the halves diverge in the tree of life.');
+});
+$('clearReefs').addEventListener('click', () => {
+  if (!world.rocks.length) return toast('There are no reefs to clear.');
+  world.clearRocks();
+  toast('The reefs crumble. The waters mix again.');
 });
 
 $('newWorld').addEventListener('click', () => resetWorld(randomSeedName()));

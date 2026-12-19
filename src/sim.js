@@ -22,7 +22,7 @@ export const DEFAULTS = {
   plagueWindow: 3000,
   seasons: 0.5, // amplitude of the seasonal plankton cycle, 0..1
   seasonLength: 9000, // ticks per year
-  initialPop: 160,
+  initialPop: 240, // tested: 160 founders let 2/10 seeds starve to the floor, 240 none
   minPop: 20,
   vents: 4,
 };
@@ -172,6 +172,9 @@ export class World {
     this.historyEvery = 25;
     this.archive = [];
     this.stats = { births: 0, deaths: 0, spawns: 0, kills: 0, maxGen: 0 };
+    this.rocks = []; // reefs: solid circles {x, y, r} that block movement
+    this.rockCells = new Map();
+    this.rockCols = Math.ceil(this.W / CELL);
     this.marks = []; // notable moments, drawn on the history charts
     this.flags = {}; // one-off milestones already announced
     this.records = {
@@ -281,7 +284,10 @@ export class World {
         y = this.rng() * this.H;
       }
     }
-    this.food.push({ x: this.wrapX(x), y: this.wrapY(y), e, alive: true });
+    x = this.wrapX(x);
+    y = this.wrapY(y);
+    if (this.rocks.length && this.insideRock(x, y, 1)) return; // nothing grows inside rock
+    this.food.push({ x, y, e, alive: true });
   }
 
   newSpecies(genome, parentId, hue, name) {
@@ -438,6 +444,7 @@ export class World {
       const [cx, cy] = this.current(f.x, f.y);
       f.x = (f.x + cx * 1.2 + W) % W;
       f.y = (f.y + cy * 1.2 + H) % H;
+      if (this.rocks.length) this.collideRocks(f, 1);
     }
 
     // rebuild spatial grids
@@ -631,6 +638,10 @@ export class World {
     const [cx, cy] = this.current(c.x, c.y);
     c.x = (c.x + c.vx + cx * 0.5 + W) % W;
     c.y = (c.y + c.vy + cy * 0.5 + H) % H;
+    if (this.rocks.length && this.collideRocks(c, c.radius)) {
+      c.vx *= 0.5; // scraping along rock bleeds off speed
+      c.vy *= 0.5;
+    }
     c.phase += 0.15 + c.thrust * 0.5;
 
     c.energy -= c.basal + c.thrust * c.thrust * c.size * 0.012 + Math.abs(c.turn) * 0.02 + c.glow * 0.006;
@@ -896,6 +907,105 @@ export class World {
     for (let i = 0; i < n; i++) this.spawnPellet(x + gauss(this.rng) * 18, y + gauss(this.rng) * 18);
   }
 
+  // ------------------------------------------------------------ reefs
+  rebuildRocks() {
+    const cells = new Map();
+    const cols = Math.ceil(this.W / CELL);
+    const rows = Math.ceil(this.H / CELL);
+    this.rocks.forEach((r, i) => {
+      const x0 = Math.floor((r.x - r.r - 10) / CELL);
+      const x1 = Math.floor((r.x + r.r + 10) / CELL);
+      const y0 = Math.floor((r.y - r.r - 10) / CELL);
+      const y1 = Math.floor((r.y + r.r + 10) / CELL);
+      for (let gy = y0; gy <= y1; gy++) {
+        for (let gx = x0; gx <= x1; gx++) {
+          const key = (((gy % rows) + rows) % rows) * cols + (((gx % cols) + cols) % cols);
+          if (!cells.has(key)) cells.set(key, []);
+          cells.get(key).push(i);
+        }
+      }
+    });
+    this.rockCells = cells;
+    this.rockCols = cols;
+  }
+  rocksNear(x, y) {
+    const key = Math.floor(y / CELL) * this.rockCols + Math.floor(x / CELL);
+    return this.rockCells.get(key);
+  }
+  insideRock(x, y, pad = 0) {
+    const list = this.rocksNear(x, y);
+    if (!list) return false;
+    for (const i of list) {
+      const r = this.rocks[i];
+      const dx = this.wrapDx(x - r.x);
+      const dy = this.wrapDy(y - r.y);
+      if (dx * dx + dy * dy < (r.r + pad) * (r.r + pad)) return true;
+    }
+    return false;
+  }
+  // push a body (anything with x, y) out of any rock it overlaps
+  collideRocks(o, radius) {
+    const list = this.rocksNear(o.x, o.y);
+    if (!list) return false;
+    let hit = false;
+    for (const i of list) {
+      const r = this.rocks[i];
+      const dx = this.wrapDx(o.x - r.x);
+      const dy = this.wrapDy(o.y - r.y);
+      const min = r.r + radius;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < min * min) {
+        const d = Math.sqrt(d2) || 0.01;
+        o.x = this.wrapX(r.x + (dx / d) * min);
+        o.y = this.wrapY(r.y + (dy / d) * min);
+        hit = true;
+      }
+    }
+    return hit;
+  }
+  addRock(x, y, r = 16) {
+    x = this.wrapX(x);
+    y = this.wrapY(y);
+    // don't stack rocks on top of each other
+    for (const k of this.rocks) {
+      if (Math.hypot(this.wrapDx(k.x - x), this.wrapDy(k.y - y)) < Math.min(k.r, r) * 0.7) return false;
+    }
+    if (this.rocks.length >= 1500) return false;
+    this.rocks.push({ x, y, r });
+    this.rebuildRocks();
+    this.settleIntoRocks();
+    return true;
+  }
+  eraseRocks(x, y, radius = 30) {
+    const before = this.rocks.length;
+    this.rocks = this.rocks.filter((k) => Math.hypot(this.wrapDx(k.x - x), this.wrapDy(k.y - y)) > radius + k.r * 0.5);
+    if (this.rocks.length !== before) this.rebuildRocks();
+    return before - this.rocks.length;
+  }
+  clearRocks() {
+    this.rocks = [];
+    this.rebuildRocks();
+  }
+  // Two walls, because on a torus one wall never divides anything.
+  splitOcean() {
+    // jittered stones look like reef, and still overlap enough to be watertight
+    for (const fx of [0.25, 0.75]) {
+      for (let y = 0; y < this.H; y += 20) {
+        this.rocks.push({ x: this.wrapX(this.W * fx + (this.rng() - 0.5) * 8), y, r: 15 + this.rng() * 7 });
+        if (this.rng() < 0.35) this.rocks.push({ x: this.wrapX(this.W * fx + (this.rng() < 0.5 ? -1 : 1) * (12 + this.rng() * 8)), y: y + 10, r: 7 + this.rng() * 6 });
+      }
+    }
+    this.rebuildRocks();
+    this.settleIntoRocks();
+    this.mark('milestone', 200, 'the ocean is divided');
+    this.log('🪨 The ocean is divided in two. Isolated populations may drift apart into new species.', 'milestone');
+  }
+  // anything caught inside new rock is pushed out; plankton is crushed
+  settleIntoRocks() {
+    for (const c of this.creatures) this.collideRocks(c, c.radius);
+    for (const f of this.food) if (f.alive && this.insideRock(f.x, f.y, 1)) f.alive = false;
+  }
+
   // A meteor: everything inside the blast radius dies and becomes detritus.
   cull(x, y, r = 70) {
     let n = 0;
@@ -957,6 +1067,7 @@ export class World {
       eventSeq: this.eventSeq,
       history: this.history,
       vents: this.vents,
+      rocks: this.rocks.flatMap((k) => [Math.round(k.x), Math.round(k.y), k.r]),
       food,
       species: [...this.species.values()].map(({ _n, rep, ...s }) => ({ ...s, rep: rep ? encodeGenome(rep) : null })),
       archive: this.archive.slice(0, 40).map((a) => ({ g: encodeGenome(a.genome), species: a.species, score: a.score })),
@@ -985,7 +1096,11 @@ export class World {
       eventSeq: o.eventSeq,
       history: o.history,
       vents: o.vents,
+      rocks: [],
     });
+    const rk = o.rocks || [];
+    for (let i = 0; i < rk.length; i += 3) w.rocks.push({ x: rk[i], y: rk[i + 1], r: rk[i + 2] });
+    w.rebuildRocks();
     for (let i = 0; i < o.food.length; i += 3) w.food.push({ x: o.food[i], y: o.food[i + 1], e: o.food[i + 2], alive: true });
     for (const s of o.species) w.species.set(s.id, { ...s, rep: s.rep ? decodeGenome(s.rep) : null });
     w.archive = o.archive.map((a) => ({ genome: decodeGenome(a.g), species: a.species, score: a.score }));

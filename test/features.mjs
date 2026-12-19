@@ -66,6 +66,23 @@ let orphans = 0;
 for (const s of w.species.values()) if (s.parent !== null && !w.species.has(s.parent)) orphans++;
 check('no dangling parent links in the tree', orphans === 0, `${orphans} orphans`);
 
+// 8. reefs: watertight, and saved with the world
+{
+  const r = new World(77);
+  r.splitOcean();
+  const n = r.rocks.length;
+  const side = (x) => x >= r.W * 0.25 && x < r.W * 0.75;
+  const startSide = new Map(r.creatures.map((c) => [c.id, side(c.x)]));
+  let crossed = 0;
+  for (let i = 0; i < 3000; i++) {
+    r.step();
+    for (const c of r.creatures) if (startSide.has(c.id) && startSide.get(c.id) !== side(c.x)) crossed++;
+  }
+  check('nothing crosses a reef wall', crossed === 0, `${crossed} crossings`);
+  const back = World.deserialize(JSON.parse(JSON.stringify(r.serialize())));
+  check('reefs survive save/load', back.rocks.length === n && back.insideRock(r.W * 0.25, 100), `${back.rocks.length} rocks`);
+}
+
 // 7. legacy (20-input) brains migrate with identical behaviour
 {
   const L_IN = 20, AT = 14;

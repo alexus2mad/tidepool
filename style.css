@@ -35,6 +35,7 @@ html, body {
 #world.dragging { cursor: grabbing; }
 #world.feed { cursor: crosshair; }
 #world.meteor { cursor: cell; }
+#world.reef { cursor: crosshair; }
 
 button {
   font: inherit;

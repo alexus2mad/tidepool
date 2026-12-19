@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,500;1,9..144,400&family=JetBrains+Mono:wght@400;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="style.css?v=202612190313" />
 </head>
 <body>
   <canvas id="world"></canvas>
@@ -42,6 +42,7 @@
         <button data-tool="inspect" class="on" title="Click a creature to follow it (I)">Inspect</button>
         <button data-tool="feed" title="Click & drag to sprinkle plankton (F)">Feed</button>
         <button data-tool="meteor" title="Click to drop a meteor (M)">Meteor</button>
+        <button data-tool="reef" title="Drag to build reef. Shift-drag erases (R)">Reef</button>
       </div>
     </section>
 
@@ -101,6 +102,10 @@
       <label>Plankton bloom <input type="range" id="foodRate" min="0.5" max="8" step="0.1" value="3" /><output id="foodRateOut">3.0</output></label>
       <label>Seasons <input type="range" id="seasons" min="0" max="1" step="0.05" value="0.5" /><output id="seasonsOut">50%</output></label>
       <label>Mutation <input type="range" id="mutation" min="0.1" max="3" step="0.1" value="1" /><output id="mutationOut">1.0×</output></label>
+      <div class="row reef-row">
+        <button id="splitOcean" title="Build two walls that divide the pool into isolated halves">🪨 Split the ocean</button>
+        <button id="clearReefs" title="Remove every reef">Clear reefs</button>
+      </div>
       <label class="toggle" title="Species that crowd the pool risk outbreaks of disease. Sick creatures can't breed. This keeps any one species from taking over.">
         <input type="checkbox" id="plagues" checked /> <span>Plagues on dominant species</span>
       </label>
@@ -166,19 +171,35 @@
       <ul>
         <li><b>Drag</b> to pan, <b>scroll</b> or pinch to zoom, <b>double-click</b> to dive in. Zoom all the way out to see the whole pool.</li>
         <li><b>Click</b> a creature to follow it and watch its brain fire. When it dies, the camera follows its child.</li>
-        <li><b>Feed</b> paints plankton. <b>Meteor</b> causes a local mass extinction.</li>
+        <li><b>Feed</b> paints plankton. <b>Meteor</b> causes a local mass extinction. <b>Reef</b> builds rock that nothing can cross (Shift-drag erases).</li>
+        <li><b>Split the ocean</b> walls the pool into two isolated halves. Cut off from each other, the populations drift apart into separate species, as happens on islands and across mountain ranges.</li>
         <li>When one species crowds the pool, a <b>plague</b> (✷) may break out. Sick creatures can't breed and slowly weaken. Survivors gain immunity.</li>
         <li>Marks along the top of the charts record history: ☄ meteors, ✷ plagues, ▼ crashes, ★ milestones.</li>
         <li><b>Copy DNA</b> from any creature, then <b>Release DNA</b> in another world to introduce an invasive species.</li>
         <li>Below the pool: the <b>river</b> (populations), the <b>tree</b> (who descended from whom), <b>trait drift</b> (how genes change) and <b>instincts</b> (how behaviour evolves).</li>
         <li>Instincts are found by <b>probing</b> each brain with test situations, such as food on the left or a predator on the right, and watching how it reacts. Nobody tells creatures to chase food or flee. Watch those instincts appear and fade.</li>
-        <li><b>Space</b> pause · <b>1–4</b> speed · <b>I / F / M</b> tools · <b>+ − 0</b> zoom · <b>Esc</b> stop following</li>
+        <li><b>Space</b> pause · <b>1–4</b> speed · <b>I / F / M / R</b> tools · <b>+ − 0</b> zoom · <b>Esc</b> stop following</li>
         <li>Your pool saves itself in this browser. The <b>seed</b> makes a fresh world reproducible.</li>
       </ul>
       <button class="close">Dive in</button>
     </form>
   </dialog>
 
-  <script type="module" src="src/main.js"></script>
+  <script type="importmap">
+{
+  "imports": {
+    "./src/brain.js": "./src/brain.js?v=202612190313",
+    "./src/charts.js": "./src/charts.js?v=202612190313",
+    "./src/main.js": "./src/main.js?v=202612190313",
+    "./src/names.js": "./src/names.js?v=202612190313",
+    "./src/probe.js": "./src/probe.js?v=202612190313",
+    "./src/render.js": "./src/render.js?v=202612190313",
+    "./src/rng.js": "./src/rng.js?v=202612190313",
+    "./src/sim.js": "./src/sim.js?v=202612190313",
+    "./src/sound.js": "./src/sound.js?v=202612190313"
+  }
+}
+  </script>
+  <script type="module" src="src/main.js?v=202612190313"></script>
 </body>
 </html>

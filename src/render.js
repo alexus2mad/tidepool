@@ -231,6 +231,10 @@ export class Renderer {
       ctx.fill();
     }
 
+    ctx.globalCompositeOperation = 'source-over';
+    this.drawRocks(visible);
+    ctx.globalCompositeOperation = 'lighter';
+
     // bioluminescence: creatures that signal glow in their species' colour
     for (const c of w.creatures) {
       if (c.glow < 0.08) continue;
@@ -291,6 +295,44 @@ export class Renderer {
       roundRect(ctx, px, py, poolW, poolH, 18);
       ctx.stroke();
       ctx.lineWidth = 1;
+    }
+  }
+
+  drawRocks(visible) {
+    const { ctx, world: w } = this;
+    if (!w.rocks.length) return;
+    const z = this.cam.zoom;
+    const pass = (dx, dy, shrink, color) => {
+      ctx.beginPath();
+      for (const k of w.rocks) {
+        const sx = this.toScreenX(k.x) + dx;
+        const sy = this.toScreenY(k.y) + dy;
+        const r = Math.max(0.5, k.r * z - shrink);
+        if (!visible(sx, sy, r + 4)) continue;
+        ctx.moveTo(sx + r, sy);
+        ctx.arc(sx, sy, r, 0, TAU);
+      }
+      ctx.fillStyle = color;
+      ctx.fill();
+    };
+    // Layered fills instead of per-stone outlines: each layer is the union of
+    // all stones, so neighbouring stones merge into one seamless reef with a
+    // lit rim only on its outer edge.
+    const rim = Math.max(1, 1.6 * z);
+    pass(2 * z, 2.5 * z, 0, 'rgba(0,0,0,0.35)'); // drop shadow
+    pass(0, 0, 0, '#3a5560'); // rim
+    pass(rim * 0.5, rim * 0.6, rim, '#1c2e37'); // body, nudged so the lit rim sits top-left
+    if (z > 1.3) {
+      ctx.fillStyle = 'rgba(140,190,200,0.07)';
+      for (const k of w.rocks) {
+        const sx = this.toScreenX(k.x);
+        const sy = this.toScreenY(k.y);
+        const r = k.r * z;
+        if (!visible(sx, sy, r)) continue;
+        ctx.beginPath();
+        ctx.arc(sx - r * 0.25, sy - r * 0.3, r * 0.3, 0, TAU);
+        ctx.fill();
+      }
     }
   }
 
