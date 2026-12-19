@@ -1,6 +1,6 @@
 // tidepool — simulation core. Pure logic, no DOM: runs in the browser and in Node.
 import { mulberry32, gauss, f32ToB64, b64ToF32 } from './rng.js';
-import { think, migrateWeights, N_IN, N_HID, N_OUT, N_WEIGHTS, IN, OUT, DEFAULT_BIAS, V2_INPUTS, V2_OUTPUTS, outputBiasIndex } from './brain.js';
+import { think, migrateWeights, N_IN, N_HID, N_OUT, N_WEIGHTS, IN, OUT, DEFAULT_BIAS, V2_INPUTS, V2_OUTPUTS, outputBiasIndex, N_BLOCKS, BLOCK_OF } from './brain.js';
 import { makeSpeciesName } from './names.js';
 import { probe, INSTINCT_THRESHOLD } from './probe.js';
 
@@ -10,7 +10,8 @@ export const DEFAULTS = {
   foodRate: 3.0, // pellets per tick (before seasons)
   maxFood: 2200,
   mutation: 1.0,
-  founders: 0, // 0 = every founder is unique (tested: founder variety keeps young pools viable)
+  origin: 'cell', // 'cell': life starts from one cell; 'soup': 240 random organisms at once
+  originCells: 1,
   ventBirth: false,
   satiety: 0.7, // predators only kill below this fraction of their capacity
   meatGain: 0.8,
@@ -22,9 +23,15 @@ export const DEFAULTS = {
   plagueWindow: 3000,
   seasons: 0.5, // amplitude of the seasonal plankton cycle, 0..1
   seasonLength: 9000, // ticks per year
-  initialPop: 240, // tested: 160 founders let 2/10 seeds starve to the floor, 240 none
+  initialPop: 240, // 'soup' origin only (tested: 160 founders let 2/10 seeds starve to the floor, 240 none)
   minPop: 20,
   vents: 4,
+  sex: true, // creatures whose 'sexual' gene says so can mate (false = control: the gene drifts but does nothing)
+  parasites: true,
+  parasiteTransmit: 0.3, // per touching contact, scaled by load and immune match
+  parasiteGrowth: 0.004, // logistic growth of the load inside a host
+  parasiteDrain: 0.025, // energy per tick at full load (basal metabolism is ~0.05)
+  parasiteSpawn: 0.00002, // new infections from the water, per creature per tick
 };
 
 const SPECIES_THRESHOLD = 1.35;
@@ -37,6 +44,18 @@ const PLAGUE_DURATION = 700;
 const IMMUNITY = 3000;
 // infection risk by number of immune loci that differ from the strain's target
 const IMM_RISK = [1, 0.4, 0.12, 0.04, 0.02];
+// Sex is broadcast spawning, as in most marine life: a ready creature that
+// "chooses" sex is fertilised by any willing, fertile relative close by.
+// Tested: requiring two seekers to meet made sex a dead end while rare
+// (a lone seeker just lost time), so the gene was selected away.
+const MATE_MOOD = 0.65; // energy (share of capacity) at which a sexual creature starts looking
+const SPAWN_REACH = 70; // how far gametes carry beyond the two bodies (tested: 30 left sex too rare to be selected)
+// Partners must be close relatives: crossing distant brains scrambles circuits
+// that work (tested: a looser limit selected the sexual gene down further).
+const COMPAT = 0.7;
+// Endemic parasites: each strain is adapted to one immune type and adapts to
+// the hosts it infects, so common types carry the heaviest burden.
+const PARASITE_CLEAR = 1 / 2500; // chance per tick that a host clears its infection
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 
@@ -66,6 +85,23 @@ export function randomGenome(rng) {
   };
 }
 
+// The first cell: faint random wiring for evolution to work with, and the one
+// instinct life starts with: steer toward food and keep moving.
+export function firstCellGenome(rng) {
+  const w = new Float32Array(N_WEIGHTS);
+  for (let h = 0; h < N_HID; h++) for (let i = 0; i < V2_INPUTS; i++) w[h * N_IN + i] = gauss(rng) * 0.06;
+  for (let o = 0; o < V2_OUTPUTS; o++) {
+    const base = outputBiasIndex(o);
+    for (let k = 0; k <= N_HID; k++) w[base + k] = gauss(rng) * 0.06;
+  }
+  for (let o = V2_OUTPUTS; o < N_OUT; o++) w[outputBiasIndex(o)] = DEFAULT_BIAS[o] ?? 0;
+  w[0 * N_IN + IN.food] = 2.2; // hidden neuron 0 reads the bearing of the nearest food
+  w[outputBiasIndex(OUT.turn) + 1 + 0] = 1.6; // and steers toward it
+  w[1 * N_IN + IN.bias] = 0.8; // hidden neuron 1 is always on
+  w[outputBiasIndex(OUT.thrust) + 1 + 1] = 0.9; // and keeps the cell swimming
+  return { w, size: 3.4, sense: 95, diet: 0.08, osc: 0.03 + rng() * 0.03, sexual: 0, imm: (rng() * 256) | 0 };
+}
+
 export function cloneGenome(g) {
   return { w: new Float32Array(g.w), size: g.size, sense: g.sense, diet: g.diet, osc: g.osc, sexual: g.sexual, imm: g.imm };
 }
@@ -90,10 +126,51 @@ export function mutate(g, rng, rate) {
   return c;
 }
 
+// Sexual offspring: each hidden neuron (with its incoming and outgoing
+// weights) comes whole from one parent, so working circuits stay intact;
+// each body trait and each immune locus also comes from one parent or the other.
+export function crossover(a, b, rng, mode = 'blocks') {
+  const w = new Float32Array(N_WEIGHTS);
+  const aw = a.w, bw = b.w;
+  if (mode === 'blend') {
+    // polygenic inheritance: each weight near the parents' midpoint, with
+    // scatter that grows with how much the parents differ
+    for (let i = 0; i < N_WEIGHTS; i++) {
+      const d = aw[i] - bw[i];
+      w[i] = (aw[i] + bw[i]) * 0.5 + (d === 0 ? 0 : gauss(rng) * Math.abs(d) * 0.25);
+    }
+  } else {
+    const pick = new Uint8Array(N_BLOCKS);
+    for (let k = 0; k < N_BLOCKS; k++) pick[k] = rng() < 0.5 ? 1 : 0;
+    for (let i = 0; i < N_WEIGHTS; i++) w[i] = pick[BLOCK_OF[i]] ? bw[i] : aw[i];
+  }
+  const either = (x, y) => (rng() < 0.5 ? x : y);
+  let imm = 0;
+  for (let k = 0; k < 8; k += 2) imm |= ((rng() < 0.5 ? a.imm : b.imm) >> k & 3) << k;
+  return {
+    w,
+    size: either(a.size, b.size),
+    sense: either(a.sense, b.sense),
+    diet: either(a.diet, b.diet),
+    osc: either(a.osc, b.osc),
+    sexual: either(a.sexual, b.sexual),
+    imm,
+  };
+}
+
 // immune loci that differ between two immune types (0..4)
 export function immMismatch(a, b) {
   const x = a ^ b;
   return (x & 3 ? 1 : 0) + (x & 12 ? 1 : 0) + (x & 48 ? 1 : 0) + (x & 192 ? 1 : 0);
+}
+
+// A cheaper estimate (every third weight) for comparing whole populations.
+function quickDistance(a, b) {
+  const aw = a.w, bw = b.w;
+  let s = 0;
+  let n = 0;
+  for (let i = 0; i < N_WEIGHTS; i += 3, n++) s += Math.abs(aw[i] - bw[i]);
+  return (s / n) * 2.2 + Math.abs(a.size - b.size) / 2.5 + Math.abs(a.sense - b.sense) / 70 + Math.abs(a.diet - b.diet) * 3;
 }
 
 export function geneticDistance(a, b) {
@@ -143,7 +220,12 @@ export function physiology(g) {
 // Curated starting conditions. `opts` override DEFAULTS; `setup` runs once
 // on a brand-new world (before the first tick).
 export const SCENARIOS = {
-  open: { name: 'Open ocean', blurb: 'The classic pool: wandering vents, seasons, plagues.', opts: {} },
+  open: { name: 'Open ocean', blurb: 'Life begins as a single cell by a vent, then spreads, diversifies and fights over the pool.', opts: {} },
+  soup: {
+    name: 'Primordial soup',
+    blurb: 'The old start: 240 random organisms at once, each the seed of its own lineage.',
+    opts: { origin: 'soup' },
+  },
   divided: {
     name: 'Divided ocean',
     blurb: 'Two reef walls split the pool. Watch isolated halves become different worlds.',
@@ -251,6 +333,7 @@ export class World {
     this.rockCols = Math.ceil(this.W / CELL);
     this.marks = []; // notable moments, drawn on the history charts
     this.flags = {}; // one-off milestones already announced
+    this.flashes = []; // recent matings, for the renderer (not saved)
     this.records = {
       oldest: null, // {value, name, hue, id}
       prolific: null,
@@ -270,20 +353,25 @@ export class World {
       });
     }
     for (let i = 0; i < 900; i++) this.spawnPellet();
-    const F = this.opts.founders | 0;
-    if (!F || F >= this.opts.initialPop) {
-      for (let i = 0; i < this.opts.initialPop; i++) this.spawnCreature(randomGenome(this.rng), this.ventSpot());
-    } else {
-      // a handful of founding lineages: small variations on random ancestral genomes
-      for (let f = 0; f < F; f++) {
-        const base = randomGenome(this.rng);
-        const sp = this.newSpecies(base, null, (f / F) * 360 + this.rng() * 25);
-        const n = Math.round(this.opts.initialPop / F);
-        for (let i = 0; i < n; i++) this.spawnCreature(mutate(base, this.rng, 0.5), { species: sp, ...this.ventSpot() });
-        this.stats.spawns += n;
+    if (this.opts.origin === 'cell') {
+      // Life begins once: a single cell by a vent. Everything descends from it.
+      this.firstCell = firstCellGenome(this.rng);
+      const v = this.vents[0];
+      const n = Math.max(1, this.opts.originCells | 0);
+      for (let i = 0; i < n; i++) {
+        const g = i === 0 ? cloneGenome(this.firstCell) : mutate(this.firstCell, this.rng, 1);
+        this.spawnCreature(g, { x: this.wrapX(v.x + gauss(this.rng) * 15), y: this.wrapY(v.y + gauss(this.rng) * 15), energy: physiology(g).cap * 0.6 });
       }
+      this.log(
+        n === 1
+          ? 'Life begins. A single cell drifts in the warm water by a vent. Everything that will ever live here descends from it.'
+          : `Life begins. ${n} cells drift in the warm water by a vent. Everything that will ever live here descends from them.`,
+        'milestone',
+      );
+    } else {
+      for (let i = 0; i < this.opts.initialPop; i++) this.spawnCreature(randomGenome(this.rng), this.ventSpot());
+      this.log(`A new tidepool forms. ${this.creatures.length} random organisms drift in the water, each the seed of its own lineage.`, 'info');
     }
-    this.log(`A new tidepool forms. ${this.creatures.length} random organisms drift in the water, each the seed of its own lineage.`, 'info');
   }
 
   log(text, kind = 'info', extra = {}) {
@@ -437,8 +525,10 @@ export class World {
       cause: null,
       hx: 1, // heading as a unit vector, kept in step with angle
       hy: 0,
-      seeking: opts.seeking ?? 0, // ticks left looking for a mate (0 = not looking)
-      parasites: opts.parasites ?? 0,
+      seeking: opts.seeking ?? 0, // 1 while looking for a partner this breeding cycle
+      moodFor: opts.moodFor ?? -1, // the breeding cycle (children count) the decision was made for
+      parasites: opts.parasites ?? 0, // parasite load, 0..1
+      pStrain: opts.pStrain ?? 0, // the immune type the infecting strain is adapted to
       sexSign: opts.sexSign ?? 0, // -1 male, +1 female, 0 neither
       mateId: opts.mateId ?? null, // second parent, for sexually conceived creatures
       bite: true,
@@ -453,27 +543,72 @@ export class World {
     return c;
   }
 
-  reproduce(p) {
-    const g = mutate(p.genome, this.rng, this.opts.mutation);
+  // One parent splits alone, or (with a mate) bears a recombinant child.
+  reproduce(p, mate = null) {
+    const g = mate
+      ? mutate(crossover(p.genome, mate.genome, this.rng, this.opts.inherit), this.rng, this.opts.mutation)
+      : mutate(p.genome, this.rng, this.opts.mutation);
     const parentSp = this.species.get(p.species);
     let sp = parentSp;
-    if (geneticDistance(g, parentSp.rep) > SPECIES_THRESHOLD) {
+    // a clone line that drifts far from its species founds a new one; sexual
+    // populations stay one species until they can no longer interbreed (splitSpecies)
+    if (!mate && geneticDistance(g, parentSp.rep) > SPECIES_THRESHOLD) {
       sp = this.newSpecies(g, parentSp.id, parentSp.hue + (this.rng() < 0.5 ? -1 : 1) * (40 + this.rng() * 80));
     }
-    const invest = p.energy * 0.5;
-    p.energy -= invest;
+    // Parents share the cost of the young equally, as with equal-sized gametes:
+    // each gives half as much as a lone parent, for half the child's genes.
+    // (Tested: when the partner gave its genes for free, the cost of sex fell
+    // entirely on the spawning parent and the sexual gene was selected away.)
+    let invest;
+    if (mate) {
+      const a = p.energy * 0.25;
+      const b = mate.energy * 0.25;
+      p.energy -= a;
+      mate.energy -= b;
+      mate.children++;
+      invest = a + b;
+    } else {
+      invest = p.energy * 0.5;
+      p.energy -= invest;
+    }
     const back = p.angle + Math.PI;
     p.children++;
     this.stats.births++;
+    parentSp.sexEma = (parentSp.sexEma || 0) * 0.97 + (mate ? 0.03 : 0);
+    if (mate) this.stats.sexBirths = (this.stats.sexBirths || 0) + 1;
     const child = this.spawnCreature(g, {
       species: sp,
       x: this.wrapX(p.x + Math.cos(back) * p.radius * 2),
       y: this.wrapY(p.y + Math.sin(back) * p.radius * 2),
       energy: invest * 0.8,
-      gen: p.gen + 1,
+      gen: Math.max(p.gen, mate ? mate.gen : 0) + 1,
       parentId: p.id,
+      mateId: mate ? mate.id : null,
     });
     if (child.gen > this.stats.maxGen) this.stats.maxGen = child.gen;
+  }
+
+  withinReach(a, b) {
+    const dx = this.wrapDx(b.x - a.x);
+    const dy = this.wrapDy(b.y - a.y);
+    const r = a.radius + b.radius + SPAWN_REACH;
+    return dx * dx + dy * dy < r * r;
+  }
+
+  // A ready creature spawns and a nearby relative fertilises the young. (Only
+  // relatives close enough to interbreed are sensed as mates at all.)
+  mate(a, b) {
+    this.stats.matings = (this.stats.matings || 0) + 1;
+    this.reproduce(a, b);
+    this.flashes.push({ x: a.x, y: a.y, tick: this.tick });
+    if (this.flashes.length > 80) this.flashes.shift();
+    if (!this.flags.firstMating) {
+      this.flags.firstMating = true;
+      const sp = this.species.get(a.species);
+      this.mark('milestone', sp.hue, 'first mating');
+      this.log(`💞 <b>A milestone:</b> two <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> mate, the first sexual reproduction in the pool. Their young mix both parents' genes.`, 'milestone', { hue: sp.hue, sp: sp.id });
+    }
+    return true;
   }
 
   die(c, cause) {
@@ -559,13 +694,34 @@ export class World {
       c.age++;
       if (c.energy <= 0) this.die(c, 'starved');
       else if (c.age > c.lifespan) this.die(c, 'old age');
-      else if (c.energy > c.cap * 0.8 && c.age > 150 && c.sick === 0) this.reproduce(c);
+      else if (c.age > 150 && c.sick === 0 && c.energy > c.cap * MATE_MOOD) {
+        // Once per breeding cycle, on the way to full, a creature decides
+        // whether to look for a partner. A willing, fertile relative within
+        // reach fertilises the young; without one it simply splits alone when
+        // full, so looking costs nothing. (Tested: when a failed search cost
+        // waiting time, sex could never get started while rare and was selected
+        // away, although sexually born young turned out slightly fitter than clones.)
+        if (c.moodFor !== c.children) {
+          c.moodFor = c.children;
+          c.seeking = this.opts.sex && c.genome.sexual > 0 && rng() < c.genome.sexual ? 1 : 0;
+        }
+        const m = c.seeMate;
+        if (c.seeking > 0 && m && m.alive && c.mateOk && this.withinReach(c, m) && this.mate(c, m)) c.seeking = 0;
+        else if (c.energy > c.cap * 0.8) {
+          c.seeking = 0;
+          this.reproduce(c);
+        }
+      } else if (c.seeking > 0 && (c.energy < c.cap * 0.55 || c.sick > 0)) c.seeking = 0;
     }
 
     this.compact();
 
     // keep life going: reseed from the archive of successful genomes
-    if (cs.length < this.opts.minPop) {
+    if (this.firstCell) {
+      // A single-origin world never invents new life: only if everything dies
+      // does life restart, from its own best descendant (or the first cell).
+      if (cs.length === 0) this.rekindle();
+    } else if (cs.length < this.opts.minPop) {
       if (this.archive.length > 0 && rng() < 0.7) {
         const a = this.archive[Math.floor(rng() * this.archive.length)];
         const sp = this.species.get(a.species);
@@ -578,11 +734,30 @@ export class World {
     }
 
     this.updateSpecies();
+    if (this.tick % 1000 === 0) this.splitSpecies();
     if (this.opts.plagues && this.tick % 250 === 0) this.maybeOutbreak();
     if (this.tick % this.historyEvery === 0) {
       this.recordHistory();
       this.detectCrash();
     }
+  }
+
+  rekindle() {
+    let g = this.firstCell;
+    let parent = null;
+    if (this.archive.length) {
+      const best = this.archive.reduce((a, b) => (b.score > a.score ? b : a));
+      g = best.genome;
+      parent = this.species.has(best.species) ? best.species : null;
+    }
+    const v = this.vents[Math.floor(this.rng() * this.vents.length)] || { x: this.W / 2, y: this.H / 2 };
+    const sp = this.newSpecies(g, parent, this.rng() * 360);
+    for (let i = 0; i < 3; i++) {
+      this.spawnCreature(mutate(g, this.rng, 0.5), { species: sp, x: this.wrapX(v.x + gauss(this.rng) * 15), y: this.wrapY(v.y + gauss(this.rng) * 15), energy: physiology(g).cap * 0.6 });
+    }
+    this.stats.spawns += 3;
+    this.mark('crash', 0, 'life rekindled');
+    this.log('💀 Every living thing has died. Life rekindles from the hardiest lineage on record.', 'death');
   }
 
   compact() {
@@ -657,13 +832,14 @@ export class World {
     let tdx = 0, tdy = 0, qdx = 0, qdy = 0;
     // the kin around me: how many, where their centre is, which way they swim, how bright
     let kinN = 0, kx = 0, ky = 0, khx = 0, khy = 0, kglow = 0;
-    // nearest kin that is also looking for a mate (and of a compatible sex)
+    // while I'm ready to breed: the nearest fertile, willing kin of a compatible sex
     let mbest = s2, mate = null, mdx = 0, mdy = 0;
     const seeking = c.seeking > 0;
     const mySex = c.sexSign;
     const mySp = c.species;
     const mySize = c.size;
     const spreading = c.sick > 0 && this.tick < (this.species.get(mySp).plagueUntil || 0);
+    const para = c.parasites;
     this.creatureGrid.query(x, y, sense, (j) => {
       if (j === idx) return;
       const o = cs[j];
@@ -676,6 +852,14 @@ export class World {
       else if (dy < -hH) dy += H;
       const d2 = dx * dx + dy * dy;
       if (d2 >= s2) return;
+      // parasites pass between touching bodies (less readily to other species)
+      if (para > 0.2 && o.parasites < 0.02) {
+        const r = c.radius + o.radius + 4;
+        if (d2 < r * r) {
+          const risk = IMM_RISK[immMismatch(o.genome.imm, c.pStrain)] * (o.species === mySp ? 1 : 0.25);
+          if (this.rng() < this.opts.parasiteTransmit * para * risk) this.infect(o, c.pStrain);
+        }
+      }
       if (d2 < best) {
         best = d2;
         peer = o;
@@ -695,7 +879,10 @@ export class World {
         khx += o.hx;
         khy += o.hy;
         kglow += o.glow;
-        if (seeking && o.seeking > 0 && d2 < mbest && (mySex === 0 || o.sexSign !== mySex)) {
+        if (
+          seeking && d2 < mbest && o.mateOk && o.age > 150 && o.sick === 0 && o.energy > o.cap * 0.5 &&
+          (mySex === 0 || o.sexSign !== mySex) && quickDistance(c.genome, o.genome) < COMPAT
+        ) {
           mbest = d2;
           mate = o;
           mdx = dx;
@@ -764,6 +951,7 @@ export class World {
       inp[28] = kglow / kinN;
     } else inp[24] = inp[25] = inp[26] = inp[27] = inp[28] = 0;
     c.seeMate = mate;
+    c.mateD2 = mbest;
     if (mate) {
       const d = Math.sqrt(mbest) || 1e-6;
       inp[29] = (mdy * ch - mdx * sh) / d;
@@ -785,6 +973,25 @@ export class World {
     c.mateOk = out[OUT.mate] > 0;
     c.give = out[OUT.give] > 0 ? out[OUT.give] : 0;
     c.clean = out[OUT.clean] > 0 ? out[OUT.clean] : 0;
+  }
+
+  // A new parasite infection. The strain often adapts to its new host (one
+  // mismatched immune locus shifts to match), and occasionally mutates.
+  infect(o, strain) {
+    let s = strain;
+    const imm = o.genome.imm;
+    if (this.rng() < 0.3 && s !== imm) {
+      const loci = [];
+      for (let k = 0; k < 8; k += 2) if (((s ^ imm) >> k) & 3) loci.push(k);
+      const k = loci[Math.floor(this.rng() * loci.length)];
+      s = (s & ~(3 << k)) | (imm & (3 << k));
+    }
+    if (this.rng() < 0.03) {
+      const k = ((this.rng() * 4) | 0) * 2;
+      s = (s & ~(3 << k)) | (((this.rng() * 4) | 0) << k);
+    }
+    o.parasites = 0.05;
+    o.pStrain = s;
   }
 
   // How likely a creature is to catch its species' current plague: the strain
@@ -817,6 +1024,15 @@ export class World {
     c.phase += 0.15 + c.thrust * 0.5;
 
     c.energy -= c.basal + c.thrust * c.thrust * c.size * 0.012 + Math.abs(c.turn) * 0.02 + c.glow * 0.006;
+    // parasites grow inside the host and drain it, until the host clears them
+    if (c.parasites > 0) {
+      const p = c.parasites;
+      c.energy -= p * this.opts.parasiteDrain;
+      c.parasites = p + this.opts.parasiteGrowth * p * (1 - p);
+      if (this.rng() < PARASITE_CLEAR) c.parasites = 0;
+    } else if (this.opts.parasites && this.rng() < this.opts.parasiteSpawn) {
+      this.infect(c, c.genome.imm); // picked up from the water, already adapted to this host
+    }
     if (c.sick > 0) {
       c.energy -= c.cap * this.opts.plagueDrain;
       if (--c.sick === 0) c.immune = IMMUNITY;
@@ -861,6 +1077,7 @@ export class World {
         }
       });
     }
+
   }
 
   mark(kind, hue, text) {
@@ -943,6 +1160,11 @@ export class World {
           this.log(`The plague among <i style="color:hsl(${sp.hue},60%,65%)">${sp.name}</i> has burned out. ${dead} died, ${sp.count} survive with immunity.`, 'info', { hue: sp.hue, sp: sp.id });
         }
       }
+      if (!sp.sexAnnounced && sp.sexEma > 0.5 && sp.count >= 15) {
+        sp.sexAnnounced = true;
+        this.mark('milestone', sp.hue, `${sp.name} takes to sex`);
+        this.log(`💞 <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> has taken to sex: most of its young now have two parents.`, 'birth', { hue: sp.hue, sp: sp.id });
+      }
       if (!sp.century && sp.count >= 100) {
         sp.century = true;
         this.mark('milestone', sp.hue, `${sp.name} reaches 100`);
@@ -977,6 +1199,64 @@ export class World {
       }
     }
     if (this.tick % 500 === 0) this.pruneSpecies();
+  }
+
+  // Sexual species split only when part of the population can no longer
+  // interbreed with the rest: separate groups in the "could mate" graph.
+  splitSpecies() {
+    const bySp = new Map();
+    for (const c of this.creatures) {
+      let list = bySp.get(c.species);
+      if (!list) bySp.set(c.species, (list = []));
+      list.push(c);
+    }
+    let changed = false;
+    for (const [id, members] of bySp) {
+      const sp = this.species.get(id);
+      if (!sp || !(sp.sexEma > 0.25)) continue;
+      // a sexual species drifts as a whole, so keep its reference genome current
+      sp.rep = cloneGenome(members[Math.floor(this.rng() * members.length)].genome);
+      const n = members.length;
+      if (n < 2 * TREE_WORTHY || n > 400) continue;
+      const comp = new Int32Array(n).fill(-1);
+      const sizes = [];
+      for (let i = 0; i < n; i++) {
+        if (comp[i] >= 0) continue;
+        const k = sizes.length;
+        comp[i] = k;
+        let size = 1;
+        const stack = [i];
+        while (stack.length) {
+          const gu = members[stack.pop()].genome;
+          for (let v = 0; v < n; v++) {
+            if (comp[v] < 0 && quickDistance(gu, members[v].genome) < COMPAT) {
+              comp[v] = k;
+              size++;
+              stack.push(v);
+            }
+          }
+        }
+        sizes.push(size);
+      }
+      if (sizes.length < 2) continue;
+      let main = 0;
+      for (let k = 1; k < sizes.length; k++) if (sizes[k] > sizes[main]) main = k;
+      for (let k = 0; k < sizes.length; k++) {
+        if (k === main || sizes[k] < TREE_WORTHY) continue;
+        const group = members.filter((_, i) => comp[i] === k);
+        const nsp = this.newSpecies(group[0].genome, sp.id, sp.hue + (this.rng() < 0.5 ? -1 : 1) * (40 + this.rng() * 80));
+        nsp.sexEma = sp.sexEma;
+        nsp.announced = true;
+        for (const c of group) c.species = nsp.id;
+        changed = true;
+        this.log(
+          `🧬 <b style="color:hsl(${nsp.hue},75%,68%)">${nsp.name}</b> splits from <i style="color:hsl(${sp.hue},60%,65%)">${sp.name}</i>: ${group.length} of them can no longer interbreed with the rest.`,
+          'birth',
+          { hue: nsp.hue, sp: nsp.id },
+        );
+      }
+    }
+    if (changed) this.updateSpecies();
   }
 
   // Forget tiny extinct lineages so memory stays bounded, re-parenting their
@@ -1053,12 +1333,19 @@ export class World {
     ins.court = sexuals >= 5 ? ins.court / sexuals : null;
     const sp = [];
     for (const s of this.species.values()) if (s.extinct === null && s.count > 0) sp.push(s.id, s.count);
+    // share of births since the last record that had two parents
+    const births = this.stats.births;
+    const sexB = this.stats.sexBirths || 0;
+    const dB = births - (this._lastBirths ?? births);
+    const dS = sexB - (this._lastSexBirths ?? sexB);
+    this._lastBirths = births;
+    this._lastSexBirths = sexB;
     this.history.push({
       tick: this.tick,
       pop: this.creatures.length,
       food: this.food.length,
       herb, omni, carn,
-      tr: { size: size / n, sense: sense / n, diet: diet / n, speed: speed / n, glow: glow / n },
+      tr: { size: size / n, sense: sense / n, diet: diet / n, speed: speed / n, glow: glow / n, sex: dB > 0 ? dS / dB : 0 },
       ins,
       sp,
     });
@@ -1286,6 +1573,7 @@ export class World {
       eventSeq: this.eventSeq,
       history: this.history,
       vents: this.vents,
+      firstCell: this.firstCell ? encodeGenome(this.firstCell) : null,
       rocks: this.rocks.flatMap((k) => [Math.round(k.x), Math.round(k.y), k.r]),
       food,
       species: [...this.species.values()].map(({ _n, rep, ...s }) => ({ ...s, rep: rep ? encodeGenome(rep) : null })),
@@ -1294,7 +1582,7 @@ export class World {
         g: encodeGenome(c.genome),
         id: c.id, x: r1(c.x), y: r1(c.y), angle: c.angle, energy: c.energy, age: c.age, lifespan: c.lifespan, sick: c.sick, immune: c.immune,
         gen: c.gen, species: c.species, parentId: c.parentId, children: c.children, kills: c.kills, eaten: c.eaten,
-        seeking: c.seeking, parasites: c.parasites, sexSign: c.sexSign, mateId: c.mateId,
+        seeking: c.seeking, moodFor: c.moodFor, parasites: c.parasites, pStrain: c.pStrain, sexSign: c.sexSign, mateId: c.mateId,
       })),
     };
   }
@@ -1318,6 +1606,7 @@ export class World {
       vents: o.vents,
       rocks: [],
     });
+    if (o.firstCell) w.firstCell = decodeGenome(o.firstCell);
     const rk = o.rocks || [];
     for (let i = 0; i < rk.length; i += 3) w.rocks.push({ x: rk[i], y: rk[i + 1], r: rk[i + 2] });
     w.rebuildRocks();

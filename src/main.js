@@ -656,7 +656,8 @@ function updateInspector() {
     if (sp.plagues) bits.push(`survived ${sp.plagues} plague${sp.plagues > 1 ? 's' : ''}`);
     $('iSpecies').innerHTML = bits.join(' · ') + (parent ? ` · from <i style="color:hsl(${parent.hue},60%,70%)">${parent.name}</i>` : '');
   }
-  const mood = c.sick > 0 ? '✷ sick' : c.seeThreat ? '😨 threatened' : c.glow > 0.3 ? '✨ signalling' : c.seeFood ? 'foraging' : 'wandering';
+  const mood = c.sick > 0 ? '✷ sick' : c.seeThreat ? '😨 threatened' : c.seeking > 0 ? '💞 looking for a mate' : c.glow > 0.3 ? '✨ signalling' : c.seeFood ? 'foraging' : 'wandering';
+  const sexual = c.genome.sexual;
   const traits = [
     ['size', c.size.toFixed(1)],
     ['sense', c.genome.sense.toFixed(0)],
@@ -666,7 +667,10 @@ function updateInspector() {
     ['meals', c.eaten + c.kills],
     ['kills', c.kills],
     ['glow', `${Math.round(c.glow * 100)}%`],
+    ['breeds', sexual < 0.05 ? 'alone (clones)' : sexual > 0.95 ? 'with a mate' : `with a mate ${Math.round(sexual * 100)}% of the time`],
+    ['born of', c.mateId !== null ? 'two parents' : c.parentId !== null ? 'one parent' : 'the founding stock'],
     ['health', c.sick > 0 ? `sick ${c.sick}` : c.immune > 0 ? 'immune' : 'healthy'],
+    ['parasites', c.parasites > 0.02 ? `${Math.round(c.parasites * 100)}% load` : 'none'],
     ['state', mood],
   ];
   $('iTraits').innerHTML = traits.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
@@ -866,7 +870,7 @@ requestAnimationFrame(frame);
 // visitor does the thing it suggests, or when they press Next.
 const COACH = [
   {
-    text: 'Every creature here is steered by a tiny neural network that began as random noise. <b>Click one</b> to look inside its head.',
+    text: 'Every creature here is steered by a tiny neural network. Life began as a single cell; everything since has evolved. <b>Click one</b> to look inside its head.',
     done: () => selected !== null,
   },
   {

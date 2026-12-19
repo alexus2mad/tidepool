@@ -432,6 +432,7 @@ export const TRAITS = [
   { key: 'diet', label: 'meat in diet', color: '#ff7a6b', fmt: (v) => `${Math.round(v * 100)}%` },
   { key: 'speed', label: 'top speed', color: '#c3a6ff', fmt: (v) => v.toFixed(2) },
   { key: 'glow', label: 'signalling', color: '#fff17a', fmt: (v) => `${Math.round(v * 100)}%` },
+  { key: 'sex', label: 'births by mating', color: '#ff8fd0', fmt: (v) => `${Math.round(v * 100)}%` },
 ];
 
 export class TraitChart {
@@ -487,11 +488,11 @@ export class TraitChart {
       let cnt = 0;
       for (let i = 0; i < N + win; i++) {
         if (i < N) {
-          acc += hist[i].tr[key];
+          acc += hist[i].tr[key] ?? 0; // older saves lack newer traits
           cnt++;
         }
         if (i - 2 * win - 1 >= 0) {
-          acc -= hist[i - 2 * win - 1].tr[key];
+          acc -= hist[i - 2 * win - 1].tr[key] ?? 0;
           cnt--;
         }
         const c = i - win;
@@ -524,7 +525,7 @@ export class TraitChart {
       ctx.fillText(tr.label, plotW + 28, ly);
       ctx.fillStyle = '#e8f6f8';
       ctx.textAlign = 'right';
-      ctx.fillText(tr.fmt(hist[N - 1].tr[tr.key]), w - 4, ly);
+      ctx.fillText(tr.fmt(hist[N - 1].tr[tr.key] ?? 0), w - 4, ly);
       ctx.textAlign = 'left';
     });
     ctx.lineWidth = 1;

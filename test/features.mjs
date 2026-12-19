@@ -127,13 +127,28 @@ for (const [L_IN, map, label] of [
 
 // 9. new abilities start switched off in a fresh world
 {
-  const f = new World(5);
+  const f = new World(5, { origin: 'soup' });
   const g = f.creatures[0].genome;
   let socialWeights = 0;
   for (let h = 0; h < N_HID; h++) for (let i = V2_INPUTS; i < N_IN; i++) socialWeights += Math.abs(g.w[h * N_IN + i]);
   check('fresh genomes start asexual with silent social senses', f.creatures.every((c) => c.genome.sexual === 0) && socialWeights === 0);
   const imms = new Set(f.creatures.map((c) => c.genome.imm));
-  check('immune types vary between founders', imms.size > 50, `${imms.size} types`);
+  check('immune types vary between soup founders', imms.size > 50, `${imms.size} types`);
+}
+
+// 10. single origin: one cell, and every species descends from it
+{
+  const o = new World(9);
+  const one = o.creatures.length === 1 && o.species.size === 1;
+  for (let i = 0; i < 15000; i++) o.step();
+  const roots = new Set();
+  for (const c of o.creatures) {
+    let sp = o.species.get(c.species);
+    while (sp && sp.parent !== null && o.species.has(sp.parent)) sp = o.species.get(sp.parent);
+    roots.add(sp ? sp.id : -1);
+  }
+  check('life starts from a single cell', one);
+  check('all life descends from the first cell', roots.size === 1 && roots.has(1) && o.stats.spawns === 1, `${o.creatures.length} alive, ${o.livingSpecies().length} species, roots ${[...roots]}`);
 }
 
 console.log(failed ? `\n${failed} check(s) failed` : '\nall feature checks passed');

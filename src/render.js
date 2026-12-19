@@ -250,6 +250,21 @@ export class Renderer {
       ctx.fillStyle = hg;
       ctx.fillRect(sx - r, sy - r, r * 2, r * 2);
     }
+    // spawning: a soft pink bloom where two creatures just mated
+    for (const f of w.flashes) {
+      const age = w.tick - f.tick;
+      if (age > 45 || age < 0) continue;
+      const sx = this.toScreenX(f.x);
+      const sy = this.toScreenY(f.y);
+      const r = Math.max(4, (10 + age * 0.5) * z);
+      if (!visible(sx, sy, r)) continue;
+      const a = 0.45 * (1 - age / 45);
+      const g = ctx.createRadialGradient(sx, sy, 0, sx, sy, r);
+      g.addColorStop(0, `rgba(255,150,210,${a})`);
+      g.addColorStop(1, 'rgba(255,150,210,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(sx - r, sy - r, r * 2, r * 2);
+    }
     ctx.globalCompositeOperation = 'source-over';
 
     // selected creature's senses
@@ -368,6 +383,11 @@ export class Renderer {
       ctx.setLineDash([]);
       ctx.lineWidth = 1;
     }
+    if (s.seeking > 0 && s.seeMate && s.seeMate.alive) {
+      ctx.setLineDash([2, 4]);
+      line(s.seeMate, 'rgba(255,150,210,0.75)');
+      ctx.setLineDash([]);
+    }
   }
 
   drawEffects() {
@@ -471,6 +491,28 @@ export class Renderer {
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.lineDashOffset = 0;
+    }
+
+    // parasites: dark specks that multiply with the load
+    if (c.parasites > 0.25 && r > 2.2) {
+      const n = c.parasites > 0.7 ? 3 : c.parasites > 0.45 ? 2 : 1;
+      ctx.fillStyle = 'rgba(30,20,10,0.75)';
+      for (let k = 0; k < n; k++) {
+        const ang = a + 2.1 + k * 1.9 + (c.id % 7);
+        const rr = r * 0.55;
+        ctx.beginPath();
+        ctx.arc(sx + Math.cos(ang) * rr * elong * 0.8, sy + Math.sin(ang) * rr, Math.max(0.6, r * 0.16), 0, TAU);
+        ctx.fill();
+      }
+    }
+
+    // looking for a partner: a faint pink halo
+    if (c.seeking > 0 && r > 2) {
+      ctx.strokeStyle = 'rgba(255,150,210,0.55)';
+      ctx.lineWidth = Math.max(0.8, r * 0.14);
+      ctx.beginPath();
+      ctx.arc(sx, sy, r * elong + Math.max(2.5, r * 0.8), 0, TAU);
+      ctx.stroke();
     }
 
     // eye

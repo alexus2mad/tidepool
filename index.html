@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,500;1,9..144,400&family=JetBrains+Mono:wght@400;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=202612190346" />
+  <link rel="stylesheet" href="style.css?v=202612191541" />
 </head>
 <body>
   <canvas id="world"></canvas>
@@ -169,7 +169,7 @@
     <form method="dialog">
       <h2>What am I looking at?</h2>
       <p>Every creature in this pool has a <b>genome</b>: its body size, how far it can sense, where it sits between grazer and predator, and the 255 weights of a small recurrent <b>neural network</b> that controls it.</p>
-      <p>Nobody programmed their behaviour. They start as random noise. Each tick a creature senses the nearest plankton and how dense it is, its nearest neighbour, and the nearest <b>threat</b>. Its brain decides how to turn, how hard to swim, and whether to <b>glow</b>. Glowing is a signal neighbours can see, so warning flashes or kin beacons can evolve. Swimming costs energy, and big bodies and keen senses cost more. A well-fed creature splits in two, and the child inherits a slightly <b>mutated</b> copy of its genome.</p>
+      <p>Nobody programmed their behaviour. Life begins as a single cell that can only steer toward food; everything else evolves. Each tick a creature senses the nearest plankton, its nearest neighbour, the nearest <b>threat</b> and <b>prey</b>, the kin around it, and (when it is ready to breed) the nearest willing mate. Its brain decides how to turn, how hard to swim, whether to <b>glow</b>, whether to bite and whether to mate. Glowing is a signal neighbours can see, so warning flashes or kin beacons can evolve. Swimming costs energy, and big bodies and keen senses cost more. A well-fed creature splits in two, or, if its genes incline it to sex, spawns with a nearby relative so its young mix both parents' genes. Every child carries a few <b>mutations</b>. Parasites spread by touch and adapt to the commonest immune types, one reason sex can pay off.</p>
       <p>When a lineage drifts far enough from its ancestor it becomes a <b>new species</b>, with a new colour and a new name. Predators can't eat their own kind, only smaller creatures of other species. Plankton blooms in summer and dwindles in winter, around vents that slowly wander.</p>
       <h3>Controls</h3>
       <ul>
@@ -192,18 +192,18 @@
   <script type="importmap">
 {
   "imports": {
-    "./src/brain.js": "./src/brain.js?v=202612190346",
-    "./src/charts.js": "./src/charts.js?v=202612190346",
-    "./src/main.js": "./src/main.js?v=202612190346",
-    "./src/names.js": "./src/names.js?v=202612190346",
-    "./src/probe.js": "./src/probe.js?v=202612190346",
-    "./src/render.js": "./src/render.js?v=202612190346",
-    "./src/rng.js": "./src/rng.js?v=202612190346",
-    "./src/sim.js": "./src/sim.js?v=202612190346",
-    "./src/sound.js": "./src/sound.js?v=202612190346"
+    "./src/brain.js": "./src/brain.js?v=202612191541",
+    "./src/charts.js": "./src/charts.js?v=202612191541",
+    "./src/main.js": "./src/main.js?v=202612191541",
+    "./src/names.js": "./src/names.js?v=202612191541",
+    "./src/probe.js": "./src/probe.js?v=202612191541",
+    "./src/render.js": "./src/render.js?v=202612191541",
+    "./src/rng.js": "./src/rng.js?v=202612191541",
+    "./src/sim.js": "./src/sim.js?v=202612191541",
+    "./src/sound.js": "./src/sound.js?v=202612191541"
   }
 }
   </script>
-  <script type="module" src="src/main.js?v=202612190346"></script>
+  <script type="module" src="src/main.js?v=202612191541"></script>
 </body>
 </html>
