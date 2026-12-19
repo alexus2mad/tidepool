@@ -1,5 +1,5 @@
 // Canvas renderer for the world. The world is a torus: zoomed in, the camera
-// pans forever; zoomed far out, the whole pool is shown as one bounded tank.
+// pans forever; zoomed out past the pool, the ocean continues around it, dimmed.
 const TAU = Math.PI * 2;
 const MAX_ZOOM = 8;
 
@@ -62,7 +62,7 @@ export class Renderer {
     return Math.max((2 * hx) / this.world.W, (2 * hy) / this.world.H);
   }
   minZoom() {
-    return this.fitZoom() * 0.9;
+    return this.fitZoom() * 0.8;
   }
   clamp(z) {
     return Math.min(MAX_ZOOM, Math.max(this.minZoom(), z));
@@ -83,11 +83,8 @@ export class Renderer {
     return [w.wrapX(x), w.wrapY(y)];
   }
   // is a screen point inside the drawn pool? (always true once the world covers the screen)
-  insidePool(sx, sy) {
-    const z = this.cam.zoom;
-    const hw = (this.world.W * z) / 2;
-    const hh = (this.world.H * z) / 2;
-    return Math.abs(sx - this.cx) <= hw && Math.abs(sy - this.cy) <= hh;
+  insidePool() {
+    return true; // the wrapping ocean fills the screen at any zoom
   }
 
   pan(dxScreen, dyScreen) {
@@ -96,12 +93,10 @@ export class Renderer {
     this.cam.y = w.wrapY(this.cam.y - dyScreen / this.cam.zoom);
   }
 
-  // Zooming by hand (wheel, pinch, buttons) stops once the water fills the
-  // view; only "show the whole pool" (fit) shrinks it into a tank, and from
-  // there you can zoom freely back in.
+  // Zooming by hand (wheel, pinch, buttons) goes as far out as the whole pool
+  // and a little beyond; the wrapping ocean fills the rest of the screen.
   userClamp(z) {
-    const inTank = this.cam.zoom < this.coverZoom() - 1e-6;
-    return Math.min(MAX_ZOOM, Math.max(inTank ? this.minZoom() : this.coverZoom(), z));
+    return this.clamp(z);
   }
 
   // instant zoom keeping the world point under (sx, sy) fixed
@@ -163,46 +158,114 @@ export class Renderer {
     const z = cam.zoom;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    const bounded = z < this.coverZoom() - 1e-6;
+    // The pool is centred on the camera. Zoomed out past its size, the ocean
+    // wraps, so it continues around the pool: one copy per tile that shows on
+    // screen (zoomed in there is just the one).
     const poolW = w.W * z;
     const poolH = w.H * z;
     const px = this.cx - poolW / 2;
     const py = this.cy - poolH / 2;
-
-    // abyss around the pool when zoomed out
-    if (bounded) {
-      ctx.fillStyle = '#01050a';
-      ctx.fillRect(0, 0, vw, vh);
-      ctx.save();
-      ctx.beginPath();
-      roundRect(ctx, px, py, poolW, poolH, 18);
-      ctx.clip();
+    const tiles = [];
+    for (let ky = -2; ky <= 2; ky++) {
+      for (let kx = -2; kx <= 2; kx++) {
+        const x0 = px + kx * poolW, y0 = py + ky * poolH;
+        if (x0 >= vw || y0 >= vh || x0 + poolW <= 0 || y0 + poolH <= 0) continue;
+        tiles.push([kx, ky, x0, y0]);
+      }
     }
 
-    // deep water
+    // the current carries the motes (moved once a frame)
+    for (const m of this.motes) {
+      const [cx, cy] = w.current(m.x, m.y);
+      m.x = (m.x + cx * 2 * m.z + w.W) % w.W;
+      m.y = (m.y + cy * 2 * m.z + w.H) % w.H;
+    }
+
+    if (tiles.length === 1) {
+      this.drawWater(ctx, 0, 0, vw, vh);
+      this.drawScene(selected, hoverSpecies, (sx, sy, m) => sx > -m && sx < vw + m && sy > -m && sy < vh + m, true);
+    } else {
+      // Zoomed out: draw the pool once into an offscreen canvas and stamp it
+      // into every tile, the copies dimmed (drawing the scene 4-9 times over
+      // cost several milliseconds a frame in a full pool)
+      const off = this.poolCanvas || (this.poolCanvas = document.createElement('canvas'));
+      const cw = Math.max(1, Math.ceil(poolW * dpr)), ch = Math.max(1, Math.ceil(poolH * dpr));
+      if (off.width !== cw || off.height !== ch) {
+        off.width = cw;
+        off.height = ch;
+      }
+      const octx = off.getContext('2d');
+      octx.setTransform(dpr, 0, 0, dpr, -px * dpr, -py * dpr);
+      this.ctx = octx;
+      try {
+        this.drawWater(octx, px, py, poolW, poolH);
+        this.drawScene(selected, hoverSpecies, (sx, sy, m) => sx > px - m && sx < px + poolW + m && sy > py - m && sy < py + poolH + m, false);
+      } finally {
+        this.ctx = ctx;
+      }
+      for (const [, , x0, y0] of tiles) ctx.drawImage(off, x0, y0, poolW, poolH);
+      ctx.fillStyle = 'rgba(2,8,14,0.5)';
+      for (const [kx, ky, x0, y0] of tiles) if (kx || ky) ctx.fillRect(x0, y0, poolW, poolH);
+      ctx.strokeStyle = 'rgba(140,220,230,0.25)';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(px, py, poolW, poolH);
+      ctx.lineWidth = 1;
+      // the selected creature, on top, in the pool itself
+      if (selected && selected.alive) {
+        if (selected.genome.sense) this.drawSenses(selected);
+        this.drawRing(selected);
+      }
+    }
+
+    this.drawEffects();
+  }
+
+  // Deep water, and the temperature map when it is on, over a screen rectangle.
+  drawWater(ctx, x, y, width, height) {
+    const { vw, vh, world: w } = this;
     const g = ctx.createRadialGradient(vw * 0.5, vh * 0.35, 0, vw * 0.5, vh * 0.5, Math.max(vw, vh) * 0.8);
     g.addColorStop(0, '#0b2a3c');
     g.addColorStop(1, '#030b14');
     ctx.fillStyle = g;
-    ctx.fillRect(0, 0, vw, vh);
-
-    const visible = (sx, sy, m) => sx > -m && sx < vw + m && sy > -m && sy < vh + m;
-
-    // temperature map (optional): cold water blue, mild water clear, hot water red.
-    // Drawn as one tiny image scaled up smoothly, tiled across the wrap.
+    ctx.fillRect(x, y, width, height);
+    // temperature map: cold water blue, mild water clear, hot water red, drawn
+    // as one tiny image scaled up smoothly, tiled across the wrap
     if (this.showTemp && w.envT) {
       const img = this.tempImage();
-      const sw = w.W * z, sh = w.H * z;
+      const z = this.cam.zoom, sw = w.W * z, sh = w.H * z;
       const ox = this.toScreenX(0), oy = this.toScreenY(0);
       ctx.imageSmoothingEnabled = true;
-      for (let kx = -1; kx <= 1; kx++) {
-        for (let ky = -1; ky <= 1; ky++) {
+      for (let kx = -2; kx <= 2; kx++) {
+        for (let ky = -2; ky <= 2; ky++) {
           const x0 = ox + kx * sw, y0 = oy + ky * sh;
-          if (x0 > vw || y0 > vh || x0 + sw < 0 || y0 + sh < 0) continue;
+          if (x0 > x + width || y0 > y + height || x0 + sw < x || y0 + sh < y) continue;
           ctx.drawImage(img, x0, y0, sw, sh);
         }
       }
     }
+  }
+
+  // the pulsing ring around the selected creature
+  drawRing(selected) {
+    const { ctx } = this;
+    const z = this.cam.zoom;
+    const sx = this.toScreenX(selected.x);
+    const sy = this.toScreenY(selected.y);
+    const t = performance.now() / 400;
+    ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(sx, sy, selected.radius * z + 6 + Math.sin(t) * 1.5, 0, TAU);
+    ctx.stroke();
+    ctx.lineWidth = 1;
+  }
+
+  // Everything in the pool, where the camera puts it. The last argument says
+  // whether this is the screen itself (then the selected creature's senses and
+  // ring are drawn here too).
+  drawScene(selected, hoverSpecies, visible, main) {
+    const { ctx, world: w, cam } = this;
+    const z = cam.zoom;
 
     // toxic seeps: murky clouds
     if (w.opts.environment !== false) {
@@ -243,9 +306,6 @@ export class Renderer {
     // drifting motes show the current
     ctx.fillStyle = 'rgba(160,210,230,0.18)';
     for (const m of this.motes) {
-      const [cx, cy] = w.current(m.x, m.y);
-      m.x = (m.x + cx * 2 * m.z + w.W) % w.W;
-      m.y = (m.y + cy * 2 * m.z + w.H) % w.H;
       const sx = this.toScreenX(m.x);
       const sy = this.toScreenY(m.y);
       if (!visible(sx, sy, 2)) continue;
@@ -337,25 +397,11 @@ export class Renderer {
       ctx.fillStyle = g;
       ctx.fillRect(sx - r, sy - r, r * 2, r * 2);
     }
-    // alarm scent: a fading ring where a creature was wounded or killed
-    for (const sc of w.scents || []) {
-      const t = sc.age / 150;
-      if (t >= 1) continue;
-      const sx = this.toScreenX(sc.x);
-      const sy = this.toScreenY(sc.y);
-      const r = (12 + t * 60) * z;
-      if (!visible(sx, sy, r)) continue;
-      ctx.strokeStyle = `rgba(255,170,90,${0.35 * (1 - t)})`;
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      ctx.arc(sx, sy, r, 0, TAU);
-      ctx.stroke();
-    }
     ctx.lineWidth = 1;
     ctx.globalCompositeOperation = 'source-over';
 
     // selected creature's senses
-    if (selected && selected.alive && selected.genome.sense) this.drawSenses(selected);
+    if (main && selected && selected.alive && selected.genome.sense) this.drawSenses(selected);
 
     // creatures
     // too small on screen for any detail: dots, one path per colour
@@ -399,29 +445,7 @@ export class Renderer {
 
     this.drawKelp(visible);
 
-    if (selected && selected.alive) {
-      const sx = this.toScreenX(selected.x);
-      const sy = this.toScreenY(selected.y);
-      const t = performance.now() / 400;
-      ctx.strokeStyle = 'rgba(255,255,255,0.85)';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.arc(sx, sy, selected.radius * z + 6 + Math.sin(t) * 1.5, 0, TAU);
-      ctx.stroke();
-      ctx.lineWidth = 1;
-    }
-
-    this.drawEffects();
-
-    if (bounded) {
-      ctx.restore();
-      ctx.strokeStyle = 'rgba(140,220,230,0.25)';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      roundRect(ctx, px, py, poolW, poolH, 18);
-      ctx.stroke();
-      ctx.lineWidth = 1;
-    }
+    if (main && selected && selected.alive) this.drawRing(selected);
   }
 
   // The temperature map as a small canvas (one pixel per map cell), rebuilt

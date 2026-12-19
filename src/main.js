@@ -1,10 +1,10 @@
-import { genomeToDNA, dnaToGenome, dietWord, SCENARIOS } from './sim.js?v=202612192325';
-import { Engine } from './view.js?v=202612192325';
-import { Renderer } from './render.js?v=202612192325';
-import { SpeciesRiver, TreeOfLife, TraitChart, InstinctChart, drawBrain, markAt } from './charts.js?v=202612192325';
-import { probe, INSTINCTS, INSTINCT_THRESHOLD } from './probe.js?v=202612192325';
-import { Soundscape } from './sound.js?v=202612192325';
-import { hashString } from './rng.js?v=202612192325';
+import { genomeToDNA, dnaToGenome, dietWord, SCENARIOS } from './sim.js?v=202612192354';
+import { Engine } from './view.js?v=202612192354';
+import { Renderer } from './render.js?v=202612192354';
+import { SpeciesRiver, TreeOfLife, TraitChart, InstinctChart, drawBrain, markAt } from './charts.js?v=202612192354';
+import { probe, INSTINCTS, INSTINCT_THRESHOLD } from './probe.js?v=202612192354';
+import { Soundscape } from './sound.js?v=202612192354';
+import { hashString } from './rng.js?v=202612192354';
 
 const $ = (id) => document.getElementById(id);
 // The app never scrolls as a page; if focus or anything else nudges it sideways, snap back.
