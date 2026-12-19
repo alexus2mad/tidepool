@@ -91,12 +91,13 @@
       <ul id="speciesList"></ul>
     </section>
 
-    <section class="records">
-      <h2>Hall of fame</h2>
+    <details class="records fold" id="recordsFold">
+      <summary>Hall of fame</summary>
       <dl id="records"></dl>
-    </section>
+    </details>
 
-    <section class="world-controls">
+    <details class="world-controls fold" id="worldFold" open>
+      <summary>World</summary>
       <label>Plankton bloom <input type="range" id="foodRate" min="0.5" max="8" step="0.1" value="3" /><output id="foodRateOut">3.0</output></label>
       <label>Seasons <input type="range" id="seasons" min="0" max="1" step="0.05" value="0.5" /><output id="seasonsOut">50%</output></label>
       <label>Mutation <input type="range" id="mutation" min="0.1" max="3" step="0.1" value="1" /><output id="mutationOut">1.0×</output></label>
@@ -114,7 +115,7 @@
         <button id="about" title="How it works (?)">?</button>
       </div>
       <div class="saved" id="saved"></div>
-    </section>
+    </details>
   </aside>
 
   <footer class="river">
@@ -132,6 +133,15 @@
   </footer>
 
   <div class="toast" id="toast"></div>
+
+  <div class="coach" id="coach" role="status" hidden>
+    <span class="coach-step" id="coachStep"></span>
+    <div class="coach-text" id="coachText"></div>
+    <div class="coach-actions">
+      <button id="coachNext">Next</button>
+      <button id="coachSkip" title="Skip the tour">Skip tour</button>
+    </div>
+  </div>
 
   <dialog id="dnaDialog">
     <form method="dialog">

@@ -10,6 +10,7 @@ export const DEFAULTS = {
   foodRate: 3.0, // pellets per tick (before seasons)
   maxFood: 2200,
   mutation: 1.0,
+  founders: 0, // 0 = every founder is unique (tested: founder variety keeps young pools viable)
   ventBirth: false,
   satiety: 0.7, // predators only kill below this fraction of their capacity
   meatGain: 0.8,
@@ -192,8 +193,20 @@ export class World {
       });
     }
     for (let i = 0; i < 900; i++) this.spawnPellet();
-    for (let i = 0; i < this.opts.initialPop; i++) this.spawnCreature(randomGenome(this.rng), this.ventSpot());
-    this.log('A new tidepool forms. ' + this.opts.initialPop + ' random organisms drift in the water.', 'info');
+    const F = this.opts.founders | 0;
+    if (!F || F >= this.opts.initialPop) {
+      for (let i = 0; i < this.opts.initialPop; i++) this.spawnCreature(randomGenome(this.rng), this.ventSpot());
+    } else {
+      // a handful of founding lineages: small variations on random ancestral genomes
+      for (let f = 0; f < F; f++) {
+        const base = randomGenome(this.rng);
+        const sp = this.newSpecies(base, null, (f / F) * 360 + this.rng() * 25);
+        const n = Math.round(this.opts.initialPop / F);
+        for (let i = 0; i < n; i++) this.spawnCreature(mutate(base, this.rng, 0.5), { species: sp, ...this.ventSpot() });
+        this.stats.spawns += n;
+      }
+    }
+    this.log(`A new tidepool forms. ${this.creatures.length} random organisms drift in the water, each the seed of its own lineage.`, 'info');
   }
 
   log(text, kind = 'info', extra = {}) {

@@ -483,7 +483,10 @@ function updateStats() {
   $('sTick').textContent = fmt(world.tick);
   $('sPop').textContent = fmt(world.creatures.length);
   const live = world.livingSpecies();
-  $('sSpecies').textContent = live.length;
+  // species with only one or two members are mostly fleeting singletons
+  const established = live.filter((s) => s.count >= 3);
+  $('sSpecies').textContent = established.length;
+  $('sSpecies').parentElement.title = `${established.length} established species (3+ members) · ${live.length} lineages in total`;
   $('sGen').textContent = fmt(world.stats.maxGen);
   $('sFood').textContent = fmt(world.food.length);
   $('sKills').textContent = fmt(world.stats.kills);
@@ -505,14 +508,16 @@ function updateStats() {
   $('dCarn').style.width = `${(c / n) * 100}%`;
 
   if (!listHover) {
-    list.innerHTML = live
-      .slice(0, 8)
+    const tiny = live.length - established.length;
+    list.innerHTML = established
+      .slice(0, window.innerHeight < 900 ? 5 : 8)
       .map(
         (s) =>
           `<li data-id="${s.id}"><span class="dot" style="background:hsl(${s.hue},70%,58%);box-shadow:0 0 8px hsl(${s.hue},70%,50%)"></span>` +
           `<span class="nm">${s.name}<small>${s.invader ? '🧬 ' : ''}${s.plagueActive ? '<b class="ill" title="plague outbreak">✷ plague</b> ' : ''}${dietWord(s.diet)}</small></span><span class="ct">${s.count}</span></li>`,
       )
-      .join('');
+      .join('') +
+      (tiny > 0 ? `<li class="tiny">+ ${tiny} tiny lineage${tiny > 1 ? 's' : ''} of 1–2 organisms</li>` : '');
   }
   updateRecords();
 }
@@ -691,6 +696,20 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
+// remember which panel sections the viewer folded
+for (const id of ['recordsFold', 'worldFold']) {
+  const el = $(id);
+  try {
+    const v = localStorage.getItem('tidepool.fold.' + id);
+    if (v !== null) el.open = v === '1';
+  } catch {}
+  el.addEventListener('toggle', () => {
+    try {
+      localStorage.setItem('tidepool.fold.' + id, el.open ? '1' : '0');
+    } catch {}
+  });
+}
+
 // A small console API for the curious: try tidepool.world.creatures in DevTools.
 window.tidepool = {
   get world() {
@@ -703,10 +722,60 @@ window.tidepool = {
 updateStats();
 requestAnimationFrame(frame);
 
-// first-visit hint
-try {
-  if (!localStorage.getItem('tidepool.seenAbout')) {
-    localStorage.setItem('tidepool.seenAbout', '1');
-    setTimeout(() => $('aboutDialog').showModal(), 600);
+// ---------------------------------------------------------------- coach
+// A short guided tour for first-time visitors. Each step advances when the
+// visitor does the thing it suggests, or when they press Next.
+const COACH = [
+  {
+    text: 'Every creature here is steered by a tiny neural network that began as random noise. <b>Click one</b> to look inside its head.',
+    done: () => selected !== null,
+  },
+  {
+    text: 'That is its brain thinking, live. The chips under its stats are <b>instincts</b> found by testing its brain. Nobody programmed them.',
+    minMs: 9000,
+  },
+  {
+    text: 'Evolution takes time. Try <b>16×</b> or <b>max</b> speed and watch new species rise, spread and die out.',
+    done: () => speed >= 16,
+  },
+  {
+    text: 'The strip below is the history of life. Open the <b>Tree of life</b> to see who descended from whom.',
+    done: () => view === 'tree',
+  },
+  {
+    text: 'Scroll to zoom, drag to pan, press <b>?</b> for the full story. Your pool saves itself, so come back tomorrow and see what evolved.',
+    minMs: 12000,
+  },
+];
+let coachStep = -1;
+let coachShownAt = 0;
+function coachShow(i) {
+  coachStep = i;
+  try {
+    localStorage.setItem('tidepool.coach', String(i));
+  } catch {}
+  if (i >= COACH.length) {
+    $('coach').hidden = true;
+    return;
   }
+  coachShownAt = performance.now();
+  $('coachStep').textContent = `${i + 1} / ${COACH.length}`;
+  $('coachText').innerHTML = COACH[i].text;
+  $('coachNext').textContent = i === COACH.length - 1 ? 'Done' : 'Next';
+  $('coach').hidden = false;
+}
+function coachTick() {
+  if (coachStep < 0 || coachStep >= COACH.length) return;
+  const st = COACH[coachStep];
+  if (st.done && st.done()) setTimeout(() => coachStep >= 0 && COACH[coachStep] === st && coachShow(coachStep + 1), 900);
+  else if (st.minMs && performance.now() - coachShownAt > st.minMs * 3) coachShow(coachStep + 1);
+}
+$('coachNext').addEventListener('click', () => coachShow(coachStep + 1));
+$('coachSkip').addEventListener('click', () => coachShow(COACH.length));
+setInterval(coachTick, 500);
+try {
+  const saved = localStorage.getItem('tidepool.coach');
+  const veteran = localStorage.getItem('tidepool.seenAbout'); // visited before the tour existed
+  if (saved === null && !veteran) setTimeout(() => coachShow(0), 1200);
+  else if (saved !== null && +saved < COACH.length) setTimeout(() => coachShow(+saved), 1200);
 } catch {}
