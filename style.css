@@ -34,6 +34,7 @@ html, body {
 }
 #world.dragging { cursor: grabbing; }
 #world.feed { cursor: crosshair; }
+#world.meteor { cursor: cell; }
 
 button {
   font: inherit;
@@ -114,6 +115,8 @@ button.on { background: rgba(102, 224, 192, 0.18); border-color: rgba(102, 224, 
   scrollbar-color: rgba(255, 255, 255, 0.15) transparent;
 }
 .panel-toggle { display: none; }
+body.tall-chart { --river-h: 230px; }
+.panel, .river, .zoom { transition: bottom 0.3s, height 0.3s; }
 
 .controls { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; }
 .seg { display: inline-flex; }
@@ -153,12 +156,12 @@ button.on { background: rgba(102, 224, 192, 0.18); border-color: rgba(102, 224, 
 .traits div { display: flex; flex-direction: column; }
 .traits dt { font-size: 10px; color: var(--ink-dim); text-transform: uppercase; letter-spacing: 0.05em; }
 .traits dd { margin: 0; font: 12px var(--mono); }
-.brain { width: 100%; height: 250px; display: block; }
+.brain { width: 100%; height: 300px; display: block; }
 .legend { font-size: 10.5px; color: var(--ink-dim); text-align: center; }
 .legend .pos { color: #78e6ff; }
 .legend .neg { color: #ff8c6e; }
 
-.species h2, .world-controls h2 {
+.species h2, .records h2, .world-controls h2 {
   margin: 0 0 6px;
   font: 600 10.5px Inter, sans-serif;
   text-transform: uppercase;
@@ -211,8 +214,20 @@ input[type='range'] { accent-color: var(--accent); width: 100%; }
   display: flex;
   flex-direction: column;
 }
-.river-label { font: 600 10.5px Inter, sans-serif; text-transform: uppercase; letter-spacing: 0.08em; color: var(--ink-dim); }
-.river-label span { text-transform: none; letter-spacing: 0; font-weight: 400; opacity: 0.8; }
+.river-head { display: flex; align-items: center; gap: 12px; margin-bottom: 2px; }
+.tabs { display: flex; gap: 2px; }
+.tabs button {
+  border: 0;
+  background: none;
+  padding: 2px 8px;
+  border-radius: 5px;
+  font: 600 10.5px Inter, sans-serif;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--ink-dim);
+}
+.tabs button.on { background: rgba(102, 224, 192, 0.14); color: #e9fffa; }
+.river-hint { font-size: 11px; color: var(--ink-dim); opacity: 0.8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #river { flex: 1; width: 100%; min-height: 0; cursor: pointer; }
 .river-tip {
   position: absolute;
@@ -246,9 +261,93 @@ dialog h3 { margin: 16px 0 6px; font: 600 11px Inter, sans-serif; text-transform
 dialog p { margin: 0 0 10px; color: #c2dbe1; }
 dialog ul { margin: 0; padding-left: 18px; color: #c2dbe1; }
 dialog .close { margin-top: 16px; float: right; }
+dialog textarea {
+  width: 100%;
+  font: 11px var(--mono);
+  color: var(--ink);
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid var(--glass-edge);
+  border-radius: 8px;
+  padding: 8px;
+  resize: vertical;
+  word-break: break-all;
+}
+.dna-error { color: var(--carn); font-size: 12px; min-height: 18px; margin-top: 4px; }
+.dlg-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+
+.zoom {
+  position: fixed;
+  left: 14px;
+  bottom: calc(var(--river-h) + 26px);
+  display: flex;
+  flex-direction: column;
+  background: var(--glass);
+  border: 1px solid var(--glass-edge);
+  border-radius: 10px;
+  backdrop-filter: blur(10px);
+  overflow: hidden;
+}
+.zoom button { border: 0; border-radius: 0; width: 34px; height: 32px; padding: 0; font-size: 17px; background: none; }
+.zoom button + button { border-top: 1px solid var(--glass-edge); }
+.zoom button:hover { background: rgba(255, 255, 255, 0.08); }
+
+.season-head { display: flex; justify-content: space-between; font-size: 11.5px; margin-bottom: 5px; }
+#seasonName { font: italic 14px Fraunces, Georgia, serif; text-transform: capitalize; }
+#seasonYear { font: 11px var(--mono); color: var(--ink-dim); }
+.season-track {
+  position: relative;
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, #7be38f 0%, #ffe17a 25%, #ffb86b 50%, #8fb6ff 75%, #7be38f 100%);
+  opacity: 0.75;
+}
+.season-track i {
+  position: absolute;
+  top: 50%;
+  width: 11px;
+  height: 11px;
+  margin: -5.5px 0 0 -5.5px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.8);
+}
+
+button.wide { width: 100%; margin-top: 8px; }
+.world-controls .row button { flex: 1; white-space: nowrap; }
+.world-controls .row #about { flex: none; }
+.saved { font-size: 10.5px; color: var(--ink-dim); text-align: right; min-height: 14px; }
+
+.records dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; font-size: 12px; }
+.records dt { color: var(--ink-dim); }
+.records dd { margin: 0; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.records dd i { font-family: Fraunces, Georgia, serif; }
+.records dd small { color: var(--ink-dim); font: 10.5px var(--mono); margin-left: 4px; }
+.records .none { color: var(--ink-dim); font-style: italic; grid-column: 1 / -1; }
+
+.toast {
+  position: fixed;
+  left: 50%;
+  top: 18px;
+  transform: translate(-50%, -20px);
+  background: rgba(8, 30, 40, 0.95);
+  border: 1px solid rgba(102, 224, 192, 0.4);
+  border-radius: 10px;
+  padding: 8px 14px;
+  font-size: 13px;
+  max-width: calc(100vw - 32px);
+  width: max-content;
+  text-align: center;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s, transform 0.25s;
+  z-index: 10;
+}
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+.events li.meteor { border-left-color: #ffb86b; }
 
 @media (max-width: 760px) {
   :root { --river-h: 96px; }
+  body.tall-chart { --river-h: 170px; }
   .brand h1 { font-size: 28px; }
   .brand p { font-size: 12px; }
   .events { top: 70px; width: calc(100vw - 32px); left: 16px; }
@@ -267,4 +366,6 @@ dialog .close { margin-top: 16px; float: right; }
   .panel.collapsed .panel-toggle { transform: rotate(180deg); }
   .controls { padding-right: 40px; }
   .river { left: 16px; right: 16px; }
+  .river-hint { display: none; }
+  .zoom { left: auto; right: 16px; top: 16px; bottom: auto; }
 }

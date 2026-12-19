@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>tidepool: evolution in a drop of water</title>
-  <meta name="description" content="An artificial-life ecosystem in your browser. Creatures with tiny neural-network brains graze, hunt, reproduce, mutate and split into new species in real time." />
+  <meta name="description" content="An artificial-life ecosystem in your browser. Creatures with tiny neural-network brains graze, hunt, signal, reproduce, mutate and split into new species in real time." />
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='15' fill='%23071a26'/><ellipse cx='17' cy='16' rx='7' ry='5' fill='%2366e0c0'/><path d='M10 16 Q6 12 3 15' stroke='%2366e0c0' stroke-width='2' fill='none'/><circle cx='20' cy='15' r='1.4' fill='%23071a26'/></svg>" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -21,6 +21,12 @@
 
   <ol id="events" class="events" aria-live="polite"></ol>
 
+  <div class="zoom" role="group" aria-label="Zoom">
+    <button id="zoomIn" title="Zoom in (+)">+</button>
+    <button id="zoomOut" title="Zoom out (−)">−</button>
+    <button id="zoomFit" title="See the whole pool (0)">⤢</button>
+  </div>
+
   <aside class="panel" id="panel">
     <button class="panel-toggle" id="panelToggle" aria-label="Toggle panel">⌃</button>
 
@@ -30,11 +36,12 @@
         <button data-speed="1" class="on" title="1× (1)">1×</button>
         <button data-speed="4" title="4× (2)">4×</button>
         <button data-speed="16" title="16× (3)">16×</button>
-        <button data-speed="64" title="Max (4)">max</button>
+        <button data-speed="64" title="As fast as possible (4)">max</button>
       </div>
       <div class="seg" role="group" aria-label="Tool">
-        <button data-tool="inspect" class="on" title="Click a creature to follow it">Inspect</button>
-        <button data-tool="feed" title="Click & drag to sprinkle plankton">Feed</button>
+        <button data-tool="inspect" class="on" title="Click a creature to follow it (I)">Inspect</button>
+        <button data-tool="feed" title="Click & drag to sprinkle plankton (F)">Feed</button>
+        <button data-tool="meteor" title="Click to drop a meteor (M)">Meteor</button>
       </div>
     </section>
 
@@ -45,6 +52,11 @@
       <div><span id="sGen">0</span><label>generations</label></div>
       <div><span id="sFood">0</span><label>plankton</label></div>
       <div><span id="sKills">0</span><label>predations</label></div>
+    </section>
+
+    <section class="season" title="Plankton blooms in summer and dwindles in winter">
+      <div class="season-head"><span id="seasonName">spring</span><span id="seasonYear">year 1</span></div>
+      <div class="season-track"><i id="seasonDot"></i></div>
     </section>
 
     <section class="diet">
@@ -66,7 +78,8 @@
         <div class="energy"><i id="iEnergy"></i></div>
         <dl class="traits" id="iTraits"></dl>
         <canvas id="brain" class="brain"></canvas>
-        <div class="legend"><span class="pos">excitatory</span> <span class="neg">inhibitory</span> signals, live</div>
+        <div class="legend"><span class="pos">excitatory</span> · <span class="neg">inhibitory</span> signals, live</div>
+        <button id="copyDna" class="wide" title="Copy this creature's genome as a shareable code">🧬 Copy DNA</button>
       </div>
     </section>
 
@@ -75,39 +88,73 @@
       <ul id="speciesList"></ul>
     </section>
 
+    <section class="records">
+      <h2>Hall of fame</h2>
+      <dl id="records"></dl>
+    </section>
+
     <section class="world-controls">
       <label>Plankton bloom <input type="range" id="foodRate" min="0.5" max="8" step="0.1" value="3" /><output id="foodRateOut">3.0</output></label>
+      <label>Seasons <input type="range" id="seasons" min="0" max="1" step="0.05" value="0.5" /><output id="seasonsOut">50%</output></label>
       <label>Mutation <input type="range" id="mutation" min="0.1" max="3" step="0.1" value="1" /><output id="mutationOut">1.0×</output></label>
       <div class="row">
-        <input id="seed" spellcheck="false" aria-label="World seed" />
-        <button id="newWorld" title="Start a fresh world">New world</button>
-        <button id="about" title="How it works">?</button>
+        <button id="releaseDna" title="Release creatures from a DNA code">🧬 Release DNA</button>
+        <button id="sound" title="Generative soundscape">🔇 Sound</button>
       </div>
+      <div class="row">
+        <input id="seed" spellcheck="false" aria-label="World seed" title="World seed. Press Enter to start this world" />
+        <button id="newWorld" title="Start a fresh world">New world</button>
+        <button id="about" title="How it works (?)">?</button>
+      </div>
+      <div class="saved" id="saved"></div>
     </section>
   </aside>
 
   <footer class="river">
-    <div class="river-label">River of life <span>· every band is a species, thickness is population</span></div>
+    <div class="river-head">
+      <div class="tabs" role="tablist">
+        <button data-view="river" class="on" role="tab">River of life</button>
+        <button data-view="tree" role="tab">Tree of life</button>
+        <button data-view="traits" role="tab">Trait drift</button>
+      </div>
+      <span class="river-hint" id="viewHint">every band is a species, thickness is population</span>
+    </div>
     <canvas id="river"></canvas>
     <div class="river-tip" id="riverTip"></div>
   </footer>
 
+  <div class="toast" id="toast"></div>
+
+  <dialog id="dnaDialog">
+    <form method="dialog">
+      <h2>Release DNA</h2>
+      <p>Paste a <b>tidepool DNA</b> code (copied from any creature's inspector, maybe from a friend's world). Eight individuals will be released at the centre of your view as an invasive species. See if they can make it.</p>
+      <textarea id="dnaInput" rows="4" spellcheck="false" placeholder="TIDEPOOL-DNA:…"></textarea>
+      <div class="dna-error" id="dnaError"></div>
+      <div class="dlg-actions">
+        <button value="cancel" formnovalidate>Cancel</button>
+        <button id="dnaGo" value="go" class="on">Release</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="aboutDialog">
     <form method="dialog">
       <h2>What am I looking at?</h2>
-      <p>Every creature in this pool has a <b>genome</b>: its body size, how far it can sense, where it sits between grazer and predator, and the 194 weights of a small recurrent <b>neural network</b> that steers it.</p>
-      <p>Nobody programmed their behaviour. They start as random noise. Each tick a creature senses the nearest plankton and the nearest neighbour, and its brain decides how to turn and how hard to swim. Swimming costs energy, and big bodies and keen senses cost more. Eating plankton or other creatures restores energy. A well-fed creature splits in two, and the child inherits a slightly <b>mutated</b> copy of its genome.</p>
-      <p>When a lineage drifts far enough from its ancestor it becomes a <b>new species</b>, with a new colour and a new name. Predators can't eat their own kind, only smaller creatures of other species. Watch for arms races, population crashes, and grazers that learn to flee.</p>
-      <p>Glowing patches are nutrient vents. They wander slowly and the plankton follows them. The faint motes show the ocean current.</p>
+      <p>Every creature in this pool has a <b>genome</b>: its body size, how far it can sense, where it sits between grazer and predator, and the 255 weights of a small recurrent <b>neural network</b> that controls it.</p>
+      <p>Nobody programmed their behaviour. They start as random noise. Each tick a creature senses the nearest plankton and how dense it is, its nearest neighbour, and the nearest <b>threat</b>. Its brain decides how to turn, how hard to swim, and whether to <b>glow</b>. Glowing is a signal neighbours can see, so warning flashes or kin beacons can evolve. Swimming costs energy, and big bodies and keen senses cost more. A well-fed creature splits in two, and the child inherits a slightly <b>mutated</b> copy of its genome.</p>
+      <p>When a lineage drifts far enough from its ancestor it becomes a <b>new species</b>, with a new colour and a new name. Predators can't eat their own kind, only smaller creatures of other species. Plankton blooms in summer and dwindles in winter, around vents that slowly wander.</p>
       <h3>Controls</h3>
       <ul>
-        <li><b>Drag</b> to pan (the world wraps around), <b>scroll</b> or pinch to zoom</li>
-        <li><b>Click</b> a creature to follow it and see its brain fire</li>
-        <li><b>Space</b> pause · <b>1–4</b> speed · <b>F</b> feed tool · <b>Esc</b> stop following</li>
-        <li>Hover the river of life to highlight a species. Click a band to follow one of its members.</li>
-        <li>The <b>seed</b> makes a world reproducible. Share the URL.</li>
+        <li><b>Drag</b> to pan, <b>scroll</b> or pinch to zoom, <b>double-click</b> to dive in. Zoom all the way out to see the whole pool.</li>
+        <li><b>Click</b> a creature to follow it and watch its brain fire. When it dies, the camera follows its child.</li>
+        <li><b>Feed</b> paints plankton. <b>Meteor</b> causes a local mass extinction.</li>
+        <li><b>Copy DNA</b> from any creature, then <b>Release DNA</b> in another world to introduce an invasive species.</li>
+        <li>Below the pool: the <b>river</b> (populations), the <b>tree</b> (who descended from whom) and <b>trait drift</b> (how genes change).</li>
+        <li><b>Space</b> pause · <b>1–4</b> speed · <b>I / F / M</b> tools · <b>+ − 0</b> zoom · <b>Esc</b> stop following</li>
+        <li>Your pool saves itself in this browser. The <b>seed</b> makes a fresh world reproducible.</li>
       </ul>
-      <button class="close">Dive back in</button>
+      <button class="close">Dive in</button>
     </form>
   </dialog>
 

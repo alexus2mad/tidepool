@@ -1,5 +1,7 @@
-// Canvas renderer for the world. The world is a torus; the camera can pan forever.
+// Canvas renderer for the world. The world is a torus: zoomed in, the camera
+// pans forever; zoomed far out, the whole pool is shown as one bounded tank.
 const TAU = Math.PI * 2;
+const MAX_ZOOM = 8;
 
 export class Renderer {
   constructor(canvas, world) {
@@ -7,6 +9,9 @@ export class Renderer {
     this.ctx = canvas.getContext('2d');
     this.world = world;
     this.cam = { x: world.W / 2, y: world.H / 2, zoom: 1 };
+    this.zoomTarget = null; // {zoom, sx, sy} for smooth zooming around an anchor
+    this.effects = [];
+    this.insets = { left: 0, top: 0, right: 0, bottom: 0 };
     this.motes = [];
     for (let i = 0; i < 260; i++) this.motes.push({ x: Math.random() * world.W, y: Math.random() * world.H, z: 0.3 + Math.random() * 0.7 });
     this.resize();
@@ -16,6 +21,7 @@ export class Renderer {
     this.world = world;
     this.cam.x = world.W / 2;
     this.cam.y = world.H / 2;
+    this.effects.length = 0;
   }
 
   resize() {
@@ -26,60 +32,143 @@ export class Renderer {
     this.vh = r.height;
     this.canvas.width = Math.round(r.width * dpr);
     this.canvas.height = Math.round(r.height * dpr);
-    this.clampZoom();
+    this.updateCentre();
+    this.cam.zoom = this.clamp(this.cam.zoom);
   }
 
+  // Screen area not covered by UI panels. The camera centres on it, so a
+  // followed creature never hides behind the panel and the whole pool fits.
+  setInsets(insets) {
+    this.insets = insets;
+    this.updateCentre();
+  }
+  updateCentre() {
+    const i = this.insets;
+    this.safeW = Math.max(100, this.vw - i.left - i.right);
+    this.safeH = Math.max(100, this.vh - i.top - i.bottom);
+    this.cx = i.left + this.safeW / 2;
+    this.cy = i.top + this.safeH / 2;
+  }
+
+  // zoom at which the whole pool fits in the safe area (with a margin)
+  fitZoom() {
+    return Math.min(this.safeW / this.world.W, this.safeH / this.world.H) * 0.94;
+  }
+  // zoom at which the whole screen is covered by the (wrapping) world
+  coverZoom() {
+    const hx = Math.max(this.cx, this.vw - this.cx);
+    const hy = Math.max(this.cy, this.vh - this.cy);
+    return Math.max((2 * hx) / this.world.W, (2 * hy) / this.world.H);
+  }
   minZoom() {
-    // never show more than one world-width, so the torus stays seamless
-    return Math.max(this.vw / this.world.W, this.vh / this.world.H);
+    return this.fitZoom() * 0.9;
   }
-  clampZoom() {
-    this.cam.zoom = Math.min(6, Math.max(this.minZoom(), this.cam.zoom));
+  clamp(z) {
+    return Math.min(MAX_ZOOM, Math.max(this.minZoom(), z));
   }
 
-  // world <-> screen with wrap around camera
+  // world <-> screen. wrapDx picks the copy of a point nearest the camera, so
+  // zoomed out the pool is drawn exactly once, centred on the camera.
   toScreenX(x) {
-    return this.world.wrapDx(x - this.cam.x) * this.cam.zoom + this.vw / 2;
+    return this.world.wrapDx(x - this.cam.x) * this.cam.zoom + this.cx;
   }
   toScreenY(y) {
-    return this.world.wrapDy(y - this.cam.y) * this.cam.zoom + this.vh / 2;
+    return this.world.wrapDy(y - this.cam.y) * this.cam.zoom + this.cy;
   }
   toWorld(sx, sy) {
     const w = this.world;
-    const x = (sx - this.vw / 2) / this.cam.zoom + this.cam.x;
-    const y = (sy - this.vh / 2) / this.cam.zoom + this.cam.y;
-    return [((x % w.W) + w.W) % w.W, ((y % w.H) + w.H) % w.H];
+    const x = (sx - this.cx) / this.cam.zoom + this.cam.x;
+    const y = (sy - this.cy) / this.cam.zoom + this.cam.y;
+    return [w.wrapX(x), w.wrapY(y)];
+  }
+  // is a screen point inside the drawn pool? (always true once the world covers the screen)
+  insidePool(sx, sy) {
+    const z = this.cam.zoom;
+    const hw = (this.world.W * z) / 2;
+    const hh = (this.world.H * z) / 2;
+    return Math.abs(sx - this.cx) <= hw && Math.abs(sy - this.cy) <= hh;
   }
 
   pan(dxScreen, dyScreen) {
     const w = this.world;
-    this.cam.x = (((this.cam.x - dxScreen / this.cam.zoom) % w.W) + w.W) % w.W;
-    this.cam.y = (((this.cam.y - dyScreen / this.cam.zoom) % w.H) + w.H) % w.H;
+    this.cam.x = w.wrapX(this.cam.x - dxScreen / this.cam.zoom);
+    this.cam.y = w.wrapY(this.cam.y - dyScreen / this.cam.zoom);
   }
 
+  // instant zoom keeping the world point under (sx, sy) fixed
   zoomAt(sx, sy, factor) {
-    const [wx, wy] = this.toWorld(sx, sy);
-    this.cam.zoom *= factor;
-    this.clampZoom();
-    // keep the point under the cursor fixed
+    this.setZoomAround(sx, sy, this.clamp(this.cam.zoom * factor));
+    this.zoomTarget = null;
+  }
+  setZoomAround(sx, sy, z) {
     const w = this.world;
-    this.cam.x = (((wx - (sx - this.vw / 2) / this.cam.zoom) % w.W) + w.W) % w.W;
-    this.cam.y = (((wy - (sy - this.vh / 2) / this.cam.zoom) % w.H) + w.H) % w.H;
+    const [wx, wy] = this.toWorldUnwrapped(sx, sy);
+    this.cam.zoom = z;
+    this.cam.x = w.wrapX(wx - (sx - this.cx) / z);
+    this.cam.y = w.wrapY(wy - (sy - this.cy) / z);
+  }
+  toWorldUnwrapped(sx, sy) {
+    return [(sx - this.cx) / this.cam.zoom + this.cam.x, (sy - this.cy) / this.cam.zoom + this.cam.y];
+  }
+
+  // smooth zoom: accumulate into a target that the frame loop eases toward
+  zoomSmooth(sx, sy, factor) {
+    const base = this.zoomTarget ? this.zoomTarget.zoom : this.cam.zoom;
+    this.zoomTarget = { zoom: this.clamp(base * factor), sx, sy };
+  }
+  zoomTo(z, sx = this.cx, sy = this.cy) {
+    this.zoomTarget = { zoom: this.clamp(z), sx, sy };
+  }
+  fit() {
+    this.zoomTo(this.fitZoom());
+  }
+
+  update() {
+    const t = this.zoomTarget;
+    if (!t) return;
+    const z = this.cam.zoom;
+    const next = Math.abs(t.zoom - z) / t.zoom < 0.002 ? t.zoom : z * Math.pow(t.zoom / z, 0.25);
+    this.setZoomAround(t.sx, t.sy, next);
+    if (next === t.zoom) this.zoomTarget = null;
   }
 
   follow(c) {
     if (!c) return;
     const w = this.world;
-    this.cam.x += w.wrapDx(c.x - this.cam.x) * 0.12;
-    this.cam.y += w.wrapDy(c.y - this.cam.y) * 0.12;
-    this.cam.x = ((this.cam.x % w.W) + w.W) % w.W;
-    this.cam.y = ((this.cam.y % w.H) + w.H) % w.H;
+    this.cam.x = w.wrapX(this.cam.x + w.wrapDx(c.x - this.cam.x) * 0.12);
+    this.cam.y = w.wrapY(this.cam.y + w.wrapDy(c.y - this.cam.y) * 0.12);
+    // while following, always zoom around the creature (screen centre)
+    if (this.zoomTarget) {
+      this.zoomTarget.sx = this.cx;
+      this.zoomTarget.sy = this.cy;
+    }
+  }
+
+  addEffect(kind, x, y, r) {
+    this.effects.push({ kind, x, y, r, t0: performance.now() });
   }
 
   draw(selected, hoverSpecies) {
+    this.update();
     const { ctx, world: w, cam, vw, vh, dpr } = this;
     const z = cam.zoom;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const bounded = z < this.coverZoom() - 1e-6;
+    const poolW = w.W * z;
+    const poolH = w.H * z;
+    const px = this.cx - poolW / 2;
+    const py = this.cy - poolH / 2;
+
+    // abyss around the pool when zoomed out
+    if (bounded) {
+      ctx.fillStyle = '#01050a';
+      ctx.fillRect(0, 0, vw, vh);
+      ctx.save();
+      ctx.beginPath();
+      roundRect(ctx, px, py, poolW, poolH, 18);
+      ctx.clip();
+    }
 
     // deep water
     const g = ctx.createRadialGradient(vw * 0.5, vh * 0.35, 0, vw * 0.5, vh * 0.5, Math.max(vw, vh) * 0.8);
@@ -120,7 +209,7 @@ export class Renderer {
     }
 
     // plankton
-    const fs = Math.max(1.2, 2.2 * z);
+    const fs = Math.max(1.1, 2.2 * z);
     ctx.fillStyle = 'rgba(120,255,170,0.85)';
     for (const f of w.food) {
       const sx = this.toScreenX(f.x);
@@ -141,45 +230,43 @@ export class Renderer {
       }
       ctx.fill();
     }
+
+    // bioluminescence: creatures that signal glow in their species' colour
+    for (const c of w.creatures) {
+      if (c.glow < 0.08) continue;
+      const sx = this.toScreenX(c.x);
+      const sy = this.toScreenY(c.y);
+      const r = Math.max(3, c.radius * z * 3.2);
+      if (!visible(sx, sy, r)) continue;
+      const sp = w.species.get(c.species);
+      const dim = hoverSpecies !== null && hoverSpecies !== c.species ? 0.2 : 1;
+      const hg = ctx.createRadialGradient(sx, sy, 0, sx, sy, r);
+      hg.addColorStop(0, `hsla(${sp ? sp.hue : 0},95%,70%,${0.42 * c.glow * dim})`);
+      hg.addColorStop(1, `hsla(${sp ? sp.hue : 0},95%,60%,0)`);
+      ctx.fillStyle = hg;
+      ctx.fillRect(sx - r, sy - r, r * 2, r * 2);
+    }
     ctx.globalCompositeOperation = 'source-over';
 
     // selected creature's senses
-    if (selected && selected.alive) {
-      const sx = this.toScreenX(selected.x);
-      const sy = this.toScreenY(selected.y);
-      ctx.strokeStyle = 'rgba(255,255,255,0.12)';
-      ctx.setLineDash([4, 6]);
-      ctx.beginPath();
-      ctx.arc(sx, sy, selected.genome.sense * z, 0, TAU);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      const f = selected.seeFood;
-      if (f && f.alive) {
-        ctx.strokeStyle = 'rgba(120,255,170,0.5)';
-        ctx.beginPath();
-        ctx.moveTo(sx, sy);
-        ctx.lineTo(sx + w.wrapDx(f.x - selected.x) * z, sy + w.wrapDy(f.y - selected.y) * z);
-        ctx.stroke();
-      }
-      const p = selected.seePeer;
-      if (p && p.alive) {
-        ctx.strokeStyle = p.species === selected.species ? 'rgba(140,190,255,0.5)' : 'rgba(255,120,120,0.55)';
-        ctx.beginPath();
-        ctx.moveTo(sx, sy);
-        ctx.lineTo(sx + w.wrapDx(p.x - selected.x) * z, sy + w.wrapDy(p.y - selected.y) * z);
-        ctx.stroke();
-      }
-    }
+    if (selected && selected.alive) this.drawSenses(selected);
 
     // creatures
+    const lod = z < 0.55;
     for (const c of w.creatures) {
       const sx = this.toScreenX(c.x);
       const sy = this.toScreenY(c.y);
       const r = c.radius * z;
       if (!visible(sx, sy, r * 4 + 4)) continue;
       const sp = w.species.get(c.species);
-      const dim = hoverSpecies !== null && hoverSpecies !== c.species;
-      this.drawCreature(c, sp, sx, sy, r, dim);
+      const dim = hoverSpecies !== null && hoverSpecies !== c.species && c !== selected;
+      if (lod) {
+        ctx.fillStyle = `hsla(${sp ? sp.hue : 0},70%,60%,${dim ? 0.2 : 1})`;
+        const s = Math.max(1.6, r * 1.5);
+        ctx.beginPath();
+        ctx.arc(sx, sy, s, 0, TAU);
+        ctx.fill();
+      } else this.drawCreature(c, sp, sx, sy, r, dim);
     }
 
     if (selected && selected.alive) {
@@ -193,6 +280,90 @@ export class Renderer {
       ctx.stroke();
       ctx.lineWidth = 1;
     }
+
+    this.drawEffects();
+
+    if (bounded) {
+      ctx.restore();
+      ctx.strokeStyle = 'rgba(140,220,230,0.25)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      roundRect(ctx, px, py, poolW, poolH, 18);
+      ctx.stroke();
+      ctx.lineWidth = 1;
+    }
+  }
+
+  drawSenses(s) {
+    const { ctx, world: w } = this;
+    const z = this.cam.zoom;
+    const sx = this.toScreenX(s.x);
+    const sy = this.toScreenY(s.y);
+    ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+    ctx.setLineDash([4, 6]);
+    ctx.beginPath();
+    ctx.arc(sx, sy, s.genome.sense * z, 0, TAU);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    const line = (o, color) => {
+      ctx.strokeStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(sx + w.wrapDx(o.x - s.x) * z, sy + w.wrapDy(o.y - s.y) * z);
+      ctx.stroke();
+    };
+    if (s.seeFood && s.seeFood.alive) line(s.seeFood, 'rgba(120,255,170,0.5)');
+    if (s.seePeer && s.seePeer.alive && s.seePeer !== s.seeThreat) {
+      line(s.seePeer, s.seePeer.species === s.species ? 'rgba(140,190,255,0.5)' : 'rgba(255,220,150,0.45)');
+    }
+    if (s.seeThreat && s.seeThreat.alive) {
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([3, 3]);
+      line(s.seeThreat, 'rgba(255,90,90,0.8)');
+      ctx.setLineDash([]);
+      ctx.lineWidth = 1;
+    }
+  }
+
+  drawEffects() {
+    const { ctx } = this;
+    const z = this.cam.zoom;
+    const now = performance.now();
+    this.effects = this.effects.filter((e) => now - e.t0 < 1400);
+    for (const e of this.effects) {
+      const t = (now - e.t0) / 1400;
+      const sx = this.toScreenX(e.x);
+      const sy = this.toScreenY(e.y);
+      if (e.kind === 'meteor') {
+        const r = e.r * z * (0.3 + t * 1.2);
+        ctx.globalCompositeOperation = 'lighter';
+        const g = ctx.createRadialGradient(sx, sy, 0, sx, sy, r);
+        g.addColorStop(0, `rgba(255,220,160,${0.5 * (1 - t) ** 2})`);
+        g.addColorStop(0.7, `rgba(255,120,60,${0.25 * (1 - t)})`);
+        g.addColorStop(1, 'rgba(255,80,40,0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(sx, sy, r, 0, TAU);
+        ctx.fill();
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.strokeStyle = `rgba(255,200,150,${0.8 * (1 - t)})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(sx, sy, r, 0, TAU);
+        ctx.stroke();
+        ctx.lineWidth = 1;
+      } else if (e.kind === 'release') {
+        const r = e.r * z * (0.2 + t);
+        ctx.strokeStyle = `rgba(180,255,230,${0.7 * (1 - t)})`;
+        ctx.lineWidth = 2;
+        for (let k = 0; k < 2; k++) {
+          ctx.beginPath();
+          ctx.arc(sx, sy, r * (1 - k * 0.35), 0, TAU);
+          ctx.stroke();
+        }
+        ctx.lineWidth = 1;
+      }
+    }
   }
 
   drawCreature(c, sp, sx, sy, r, dim) {
@@ -200,13 +371,12 @@ export class Renderer {
     const hue = sp ? sp.hue : 0;
     const e = Math.max(0, Math.min(1, c.energy / c.cap));
     const light = 42 + e * 26;
-    const alpha = dim ? 0.18 : 1;
     const diet = c.genome.diet;
     const a = c.angle;
     const ca = Math.cos(a);
     const sa = Math.sin(a);
 
-    ctx.globalAlpha = alpha;
+    ctx.globalAlpha = dim ? 0.18 : 1;
 
     // tail: a wiggling filament whose beat follows thrust
     const tailLen = r * (1.6 + c.thrust * 1.2);
@@ -218,15 +388,13 @@ export class Renderer {
     for (let i = 1; i <= segs; i++) {
       const t = i / segs;
       const wig = Math.sin(c.phase - t * 3) * r * 0.5 * t;
-      const bx = sx - ca * (r * 0.8 + tailLen * t) - sa * wig;
-      const by = sy - sa * (r * 0.8 + tailLen * t) + ca * wig;
-      ctx.lineTo(bx, by);
+      ctx.lineTo(sx - ca * (r * 0.8 + tailLen * t) - sa * wig, sy - sa * (r * 0.8 + tailLen * t) + ca * wig);
     }
     ctx.stroke();
 
     // body: elongated for carnivores, round for grazers
     const elong = 1 + diet * 0.6;
-    ctx.fillStyle = `hsl(${hue},${55 + diet * 25}%,${light}%)`;
+    ctx.fillStyle = `hsl(${hue},${55 + diet * 25}%,${light + c.glow * 12}%)`;
     ctx.beginPath();
     ctx.ellipse(sx, sy, r * elong, r / Math.sqrt(elong), a, 0, TAU);
     ctx.fill();
@@ -257,4 +425,13 @@ export class Renderer {
     ctx.globalAlpha = 1;
     ctx.lineWidth = 1;
   }
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
 }

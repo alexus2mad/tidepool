@@ -1,1 +1,1 @@
-{"name":"tidepool","private":true,"type":"module","scripts":{"test":"node test/headless.mjs 30000 42"}}
+{"name":"tidepool","private":true,"type":"module","scripts":{"test":"node test/headless.mjs 30000 42 && node test/features.mjs"}}

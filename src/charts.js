@@ -213,3 +213,254 @@ export function sparkline(canvas, values, color) {
   });
   ctx.stroke();
 }
+
+// Phylogenetic tree: each species is a horizontal line from its birth to its
+// extinction (or now); a vertical tick joins it to the species it split from.
+export class TreeOfLife {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.layout = null;
+  }
+
+  draw(world, hoverSpecies) {
+    const { ctx, w, h } = fit(this.canvas);
+    ctx.clearRect(0, 0, w, h);
+    let nodes = [...world.species.values()].filter((s) => s.peak >= 6);
+    // Too many rows to read? Keep every living lineage plus its ancestry,
+    // then fill the remaining rows with the most successful extinct species.
+    const maxRows = Math.max(8, Math.floor((h - 12) / 3.5));
+    if (nodes.length > maxRows) {
+      const all = new Map(nodes.map((s) => [s.id, s]));
+      const keep = new Set();
+      for (const s of nodes) {
+        if (s.extinct !== null) continue;
+        let cur = s;
+        while (cur && !keep.has(cur.id)) {
+          keep.add(cur.id);
+          let p = cur.parent;
+          while (p !== null && !all.has(p)) p = world.species.get(p)?.parent ?? null;
+          cur = p !== null ? all.get(p) : null;
+        }
+      }
+      const rest = nodes.filter((s) => !keep.has(s.id)).sort((a, b) => b.peak - a.peak);
+      for (const s of rest) {
+        if (keep.size >= maxRows) break;
+        keep.add(s.id);
+      }
+      nodes = nodes.filter((s) => keep.has(s.id));
+    }
+    if (!nodes.length) {
+      ctx.fillStyle = 'rgba(200,230,240,0.35)';
+      ctx.font = '12px system-ui, sans-serif';
+      ctx.fillText('The tree of life grows as species establish themselves…', 12, h / 2 + 4);
+      this.layout = null;
+      return;
+    }
+    const byId = new Map(nodes.map((s) => [s.id, s]));
+    const parentOf = (s) => {
+      let p = s.parent;
+      while (p !== null && !byId.has(p)) {
+        const ps = world.species.get(p);
+        p = ps ? ps.parent : null;
+      }
+      return p;
+    };
+    const kids = new Map();
+    const roots = [];
+    for (const s of nodes) {
+      const p = parentOf(s);
+      if (p === null) roots.push(s);
+      else {
+        if (!kids.has(p)) kids.set(p, []);
+        kids.get(p).push(s);
+      }
+    }
+    const order = [];
+    const parentRow = new Map();
+    const visit = (s, depth) => {
+      order.push(s);
+      const ch = (kids.get(s.id) || []).sort((a, b) => a.born - b.born);
+      for (const c of ch) {
+        parentRow.set(c.id, s.id);
+        visit(c, depth + 1);
+      }
+    };
+    roots.sort((a, b) => a.born - b.born).forEach((r) => visit(r, 0));
+
+    const labelW = Math.min(150, w * 0.18);
+    const t1 = Math.max(1, world.tick);
+    const x = (t) => 6 + (t / t1) * (w - labelW - 12);
+    const rowH = Math.min(9, (h - 12) / order.length);
+    const rowOf = new Map();
+    order.forEach((s, i) => rowOf.set(s.id, 6 + rowH * (i + 0.5)));
+    const rows = [];
+
+    // connectors first
+    ctx.lineWidth = 1;
+    for (const s of order) {
+      const pid = parentRow.get(s.id);
+      if (pid === undefined) continue;
+      const dim = hoverSpecies !== null && hoverSpecies !== s.id && hoverSpecies !== pid;
+      ctx.strokeStyle = `hsla(${s.hue},50%,60%,${dim ? 0.12 : 0.45})`;
+      ctx.beginPath();
+      ctx.moveTo(x(s.born), rowOf.get(pid));
+      ctx.lineTo(x(s.born), rowOf.get(s.id));
+      ctx.stroke();
+    }
+    for (const s of order) {
+      const y = rowOf.get(s.id);
+      const alive = s.extinct === null;
+      const x0 = x(s.born);
+      const x1 = x(alive ? world.tick : s.extinct);
+      const dim = hoverSpecies !== null && hoverSpecies !== s.id;
+      ctx.strokeStyle = `hsla(${s.hue},${alive ? 75 : 40}%,${alive ? 62 : 48}%,${dim ? 0.2 : alive ? 1 : 0.7})`;
+      ctx.lineWidth = Math.max(1, Math.min(rowH * 0.8, alive ? 1.5 + s.count / 25 : 1 + s.peak / 60));
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(x0, y);
+      ctx.lineTo(Math.max(x0 + 1, x1), y);
+      ctx.stroke();
+      if (alive) {
+        ctx.fillStyle = `hsl(${s.hue},80%,70%)`;
+        ctx.beginPath();
+        ctx.arc(x1, y, Math.min(3, rowH * 0.5 + 1), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      rows.push({ id: s.id, y, x0, x1 });
+    }
+    ctx.lineCap = 'butt';
+    ctx.lineWidth = 1;
+
+    // labels for the living, where there is room
+    ctx.font = 'italic 10.5px Fraunces, Georgia, serif';
+    ctx.textBaseline = 'middle';
+    let lastY = -99;
+    const living = order.filter((s) => s.extinct === null).sort((a, b) => rowOf.get(a.id) - rowOf.get(b.id));
+    for (const s of living) {
+      const y = rowOf.get(s.id);
+      if (y - lastY < 11) continue;
+      lastY = y;
+      ctx.fillStyle = `hsla(${s.hue},75%,72%,${hoverSpecies !== null && hoverSpecies !== s.id ? 0.3 : 0.95})`;
+      ctx.fillText(s.name, x(world.tick) + 8, y);
+    }
+    this.layout = { rows, rowH };
+  }
+
+  speciesAt(px, py) {
+    const L = this.layout;
+    if (!L) return null;
+    let best = null;
+    let bd = Math.max(4, L.rowH / 2 + 1);
+    for (const r of L.rows) {
+      const d = Math.abs(py - r.y);
+      if (d < bd && px >= r.x0 - 6 && px <= r.x1 + 140) {
+        bd = d;
+        best = r.id;
+      }
+    }
+    return best;
+  }
+}
+
+// Trait drift: population means of key genes over time, each on its own scale.
+export const TRAITS = [
+  { key: 'size', label: 'body size', color: '#ffb86b', fmt: (v) => v.toFixed(2) },
+  { key: 'sense', label: 'sense range', color: '#78e6ff', fmt: (v) => v.toFixed(0) },
+  { key: 'diet', label: 'meat in diet', color: '#ff7a6b', fmt: (v) => `${Math.round(v * 100)}%` },
+  { key: 'speed', label: 'top speed', color: '#c3a6ff', fmt: (v) => v.toFixed(2) },
+  { key: 'glow', label: 'signalling', color: '#fff17a', fmt: (v) => `${Math.round(v * 100)}%` },
+];
+
+export class TraitChart {
+  constructor(canvas) {
+    this.canvas = canvas;
+  }
+  draw(world) {
+    const { ctx, w, h } = fit(this.canvas);
+    ctx.clearRect(0, 0, w, h);
+    const hist = world.history.filter((s) => s.tr);
+    if (hist.length < 2) {
+      ctx.fillStyle = 'rgba(200,230,240,0.35)';
+      ctx.font = '12px system-ui, sans-serif';
+      ctx.fillText('Trait drift appears after a few hundred ticks…', 12, h / 2 + 4);
+      return;
+    }
+    const N = hist.length;
+    const t0 = hist[0].tick;
+    const t1 = hist[N - 1].tick;
+    const legendW = 150;
+    const plotW = w - legendW - 8;
+    const xT = (t) => ((t - t0) / Math.max(1, t1 - t0)) * plotW;
+
+    // winters shaded
+    const L = world.opts.seasonLength;
+    ctx.fillStyle = 'rgba(120,170,255,0.1)';
+    for (let y0 = Math.floor(t0 / L) * L; y0 < t1; y0 += L) {
+      const a = Math.max(t0, y0 + L * 0.5);
+      const b = Math.min(t1, y0 + L);
+      if (b > a) ctx.fillRect(xT(a), 0, xT(b) - xT(a), h);
+    }
+
+    // population as a soft area
+    let maxPop = 1;
+    for (const s of hist) maxPop = Math.max(maxPop, s.pop);
+    ctx.fillStyle = 'rgba(200,230,240,0.06)';
+    ctx.beginPath();
+    ctx.moveTo(0, h);
+    hist.forEach((s) => ctx.lineTo(xT(s.tick), h - (s.pop / maxPop) * (h - 8)));
+    ctx.lineTo(plotW, h);
+    ctx.fill();
+
+    ctx.font = '10.5px Inter, system-ui, sans-serif';
+    ctx.textBaseline = 'middle';
+    // centred moving average: instantaneous behaviours like glow are noisy
+    const win = Math.max(1, Math.round(N / 80));
+    const smooth = (key) => {
+      const out = new Float32Array(N);
+      let acc = 0;
+      let cnt = 0;
+      for (let i = 0; i < N + win; i++) {
+        if (i < N) {
+          acc += hist[i].tr[key];
+          cnt++;
+        }
+        if (i - 2 * win - 1 >= 0) {
+          acc -= hist[i - 2 * win - 1].tr[key];
+          cnt--;
+        }
+        const c = i - win;
+        if (c >= 0 && c < N) out[c] = acc / cnt;
+      }
+      return out;
+    };
+    TRAITS.forEach((tr, k) => {
+      const vals = smooth(tr.key);
+      let lo = Infinity;
+      let hi = -Infinity;
+      for (const v of vals) {
+        if (v < lo) lo = v;
+        if (v > hi) hi = v;
+      }
+      const span = Math.max(hi - lo, Math.abs(hi) * 0.15, 1e-3);
+      const mid = (hi + lo) / 2;
+      const y = (v) => h / 2 - ((v - mid) / span) * (h - 14);
+      ctx.strokeStyle = tr.color;
+      ctx.globalAlpha = 0.9;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      hist.forEach((s, i) => (i ? ctx.lineTo(xT(s.tick), y(vals[i])) : ctx.moveTo(xT(s.tick), y(vals[i]))));
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      const ly = 8 + k * ((h - 12) / TRAITS.length);
+      ctx.fillStyle = tr.color;
+      ctx.fillRect(plotW + 12, ly - 1, 10, 2.5);
+      ctx.fillStyle = 'rgba(200,230,240,0.7)';
+      ctx.fillText(tr.label, plotW + 28, ly);
+      ctx.fillStyle = '#e8f6f8';
+      ctx.textAlign = 'right';
+      ctx.fillText(tr.fmt(hist[N - 1].tr[tr.key]), w - 4, ly);
+      ctx.textAlign = 'left';
+    });
+    ctx.lineWidth = 1;
+  }
+}

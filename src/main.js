@@ -1,32 +1,85 @@
-import { World } from './sim.js';
+import { World, genomeToDNA, dnaToGenome, dietWord } from './sim.js';
 import { Renderer } from './render.js';
-import { SpeciesRiver, drawBrain } from './charts.js';
+import { SpeciesRiver, TreeOfLife, TraitChart, drawBrain } from './charts.js';
+import { Soundscape } from './sound.js';
 import { hashString } from './rng.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('world');
+const SAVE_KEY = 'tidepool.save.v2';
 
 // ---------------------------------------------------------------- world setup
 const WORDS = ['kelp', 'brine', 'reef', 'coral', 'abyss', 'lagoon', 'shoal', 'tide', 'spray', 'drift', 'nacre', 'krill', 'salt', 'foam', 'deep', 'gyre'];
 const randomSeedName = () => `${WORDS[(Math.random() * WORDS.length) | 0]}-${(Math.random() * 9000 + 1000) | 0}`;
+const seedFromName = (name) => (/^\d+$/.test(name) ? Number(name) >>> 0 : hashString(name));
 
-function seedFromName(name) {
-  return /^\d+$/.test(name) ? Number(name) >>> 0 : hashString(name);
+function readSave() {
+  try {
+    const raw = localStorage.getItem(SAVE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
 }
 
 const params = new URLSearchParams(location.search);
-let seedName = params.get('seed') || randomSeedName();
-let world = new World(seedFromName(seedName));
-const renderer = new Renderer(canvas, world);
-const river = new SpeciesRiver($('river'));
+let seedName = params.get('seed');
+let world = null;
+const save = readSave();
+if (save && (!seedName || seedName === save.seedName)) {
+  try {
+    world = World.deserialize(save.world);
+    seedName = save.seedName;
+    setTimeout(() => toast(`Welcome back. Your pool kept evolving where you left it: year ${world.year()}, ${world.creatures.length} organisms.`), 400);
+  } catch (err) {
+    console.warn('Could not restore saved pool', err);
+  }
+}
+if (!world) {
+  seedName = seedName || randomSeedName();
+  world = new World(seedFromName(seedName));
+}
 
+// on phones, start with the panel tucked away so the pool gets the screen
+if (window.matchMedia('(max-width: 760px)').matches) $('panel').classList.add('collapsed');
+
+const renderer = new Renderer(canvas, world);
+
+// keep the camera centred on the part of the screen the panels don't cover
+function updateInsets() {
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const p = $('panel').getBoundingClientRect();
+  const r = document.querySelector('.river').getBoundingClientRect();
+  let right = 0;
+  let bottom = vh - r.top;
+  if (p.width < vw * 0.6) right = vw - p.left;
+  else bottom = vh - p.top;
+  renderer.setInsets({ left: 0, top: 0, right, bottom });
+}
+updateInsets();
+const charts = {
+  river: new SpeciesRiver($('river')),
+  tree: new TreeOfLife($('river')),
+  traits: new TraitChart($('river')),
+};
+const VIEW_HINTS = {
+  river: 'every band is a species, thickness is population',
+  tree: 'who descended from whom: lines run from birth to extinction',
+  traits: 'population averages over time · shaded = winter',
+};
+const sound = new Soundscape();
+
+let view = 'river';
 let speed = 1;
 let tool = 'inspect';
 let selected = null;
 let followNote = '';
 let hoverSpecies = null;
+let chartDirty = true;
 let lastHistoryLen = -1;
-let lastRiverHover = null;
+let lastChartHover = null;
+let lastEventSeq = world.eventSeq;
 
 function syncUrl() {
   const u = new URL(location.href);
@@ -34,43 +87,66 @@ function syncUrl() {
   history.replaceState(null, '', u);
 }
 
+function syncSliders() {
+  const o = world.opts;
+  $('foodRate').value = o.foodRate;
+  $('foodRateOut').textContent = Number(o.foodRate).toFixed(1);
+  $('seasons').value = o.seasons;
+  $('seasonsOut').textContent = `${Math.round(o.seasons * 100)}%`;
+  $('mutation').value = o.mutation;
+  $('mutationOut').textContent = Number(o.mutation).toFixed(1) + '×';
+}
+
 function resetWorld(name) {
   seedName = name;
   world = new World(seedFromName(seedName), {
     foodRate: Number($('foodRate').value),
+    seasons: Number($('seasons').value),
     mutation: Number($('mutation').value),
   });
   renderer.setWorld(world);
-  renderer.cam.zoom = 0;
-  renderer.clampZoom();
+  renderer.cam.zoom = renderer.clamp(renderer.coverZoom());
   select(null);
-  lastHistoryLen = -1;
+  lastEventSeq = world.eventSeq;
+  chartDirty = true;
   $('seed').value = seedName;
-  $('events').innerHTML = '';
+  updateEvents.key = null;
   syncUrl();
+  saveNow();
 }
 
 $('seed').value = seedName;
 syncUrl();
+syncSliders();
+renderer.cam.zoom = renderer.clamp(renderer.coverZoom());
 
-// start zoomed so the pool fills the screen nicely
-renderer.cam.zoom = 0;
-renderer.clampZoom();
+// ---------------------------------------------------------------- persistence
+function saveNow() {
+  try {
+    localStorage.setItem(SAVE_KEY, JSON.stringify({ seedName, savedAt: Date.now(), world: world.serialize() }));
+    $('saved').textContent = `pool saved · tick ${world.tick.toLocaleString()}`;
+  } catch (err) {
+    $('saved').textContent = 'could not save (storage full or disabled)';
+  }
+}
+setInterval(saveNow, 20000);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') saveNow();
+});
+window.addEventListener('pagehide', saveNow);
 
 // ---------------------------------------------------------------- selection
 function select(c, note = '') {
   selected = c;
   followNote = note;
   $('inspector').classList.toggle('empty', !c);
-  if (!c) return;
-  updateInspector();
+  if (c) updateInspector();
 }
 
 function handleSelectedDeath() {
   if (!selected || selected.alive) return;
   const dead = selected;
-  const cause = dead.cause === 'eaten' ? 'was eaten' : dead.cause === 'old age' ? 'died of old age' : 'starved';
-  // follow the lineage: a living child first, then any kin
+  const cause = { eaten: 'was eaten', 'old age': 'died of old age', meteor: 'was killed by the meteor' }[dead.cause] || 'starved';
   let heir = world.creatures.find((c) => c.parentId === dead.id);
   let note = '';
   if (heir) note = `parent ${cause}; following its child`;
@@ -81,27 +157,46 @@ function handleSelectedDeath() {
   if (heir) select(heir, note);
   else {
     select(null);
-    pushToast(`The creature you followed ${cause}. Its species is gone.`);
+    toast(`The creature you followed ${cause}, and its species is gone.`);
   }
 }
 
-// ---------------------------------------------------------------- input
+function followSpecies(id) {
+  let best = null;
+  for (const c of world.creatures) if (c.species === id && (!best || c.age > best.age)) best = c;
+  if (best) {
+    select(best, 'eldest of its species');
+    if (renderer.cam.zoom < 1) renderer.zoomTo(1.4);
+  } else toast('That species is extinct.');
+}
+
+// ---------------------------------------------------------------- input: canvas
 const pointers = new Map();
 let dragMoved = 0;
 let pinchDist = 0;
 
+function applyTool(sx, sy, dragging) {
+  if (!renderer.insidePool(sx, sy)) return;
+  const [wx, wy] = renderer.toWorld(sx, sy);
+  if (tool === 'feed') world.feed(wx, wy, dragging ? 3 : 12);
+  else if (tool === 'meteor' && !dragging) {
+    world.cull(wx, wy, 70);
+    renderer.addEffect('meteor', wx, wy, 70);
+  }
+}
+
 canvas.addEventListener('pointerdown', (e) => {
-  canvas.setPointerCapture(e.pointerId);
+  try {
+    canvas.setPointerCapture(e.pointerId);
+  } catch {}
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   dragMoved = 0;
   if (pointers.size === 2) {
     const [a, b] = [...pointers.values()];
     pinchDist = Math.hypot(a.x - b.x, a.y - b.y);
   }
-  if (tool === 'feed' && pointers.size === 1) {
-    const [wx, wy] = renderer.toWorld(e.clientX, e.clientY);
-    world.feed(wx, wy);
-  } else canvas.classList.add('dragging');
+  if (tool !== 'inspect' && pointers.size === 1) applyTool(e.clientX, e.clientY, false);
+  else canvas.classList.add('dragging');
 });
 
 canvas.addEventListener('pointermove', (e) => {
@@ -120,24 +215,21 @@ canvas.addEventListener('pointermove', (e) => {
     return;
   }
   dragMoved += Math.abs(dx) + Math.abs(dy);
-  if (tool === 'feed') {
-    const [wx, wy] = renderer.toWorld(e.clientX, e.clientY);
-    world.feed(wx, wy, 3);
-  } else {
+  if (tool === 'feed') applyTool(e.clientX, e.clientY, true);
+  else if (tool === 'inspect') {
     renderer.pan(dx, dy);
     if (dragMoved > 6 && selected) select(null);
   }
 });
 
-function endPointer(e) {
+canvas.addEventListener('pointerup', (e) => {
   const had = pointers.delete(e.pointerId);
   canvas.classList.remove('dragging');
   if (!had || tool !== 'inspect' || dragMoved > 6 || pointers.size > 0) return;
+  if (!renderer.insidePool(e.clientX, e.clientY)) return select(null);
   const [wx, wy] = renderer.toWorld(e.clientX, e.clientY);
-  const c = world.creatureAt(wx, wy, 10 / renderer.cam.zoom + 4);
-  select(c);
-}
-canvas.addEventListener('pointerup', endPointer);
+  select(world.creatureAt(wx, wy, 10 / renderer.cam.zoom + 4));
+});
 canvas.addEventListener('pointercancel', (e) => {
   pointers.delete(e.pointerId);
   canvas.classList.remove('dragging');
@@ -147,13 +239,34 @@ canvas.addEventListener(
   'wheel',
   (e) => {
     e.preventDefault();
-    renderer.zoomAt(e.clientX, e.clientY, Math.exp(-e.deltaY * 0.0015));
+    // trackpads send many small deltas, mouse wheels a few large ones
+    const dy = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
+    const factor = Math.exp(-Math.max(-300, Math.min(300, dy)) * 0.0022);
+    const sx = selected ? renderer.cx : e.clientX;
+    const sy = selected ? renderer.cy : e.clientY;
+    renderer.zoomSmooth(sx, sy, factor);
   },
   { passive: false },
 );
+canvas.addEventListener('dblclick', (e) => {
+  if (tool !== 'inspect') return;
+  renderer.zoomSmooth(e.clientX, e.clientY, 2);
+});
 
-window.addEventListener('resize', () => renderer.resize());
+$('zoomIn').addEventListener('click', () => renderer.zoomSmooth(renderer.cx, renderer.cy, 1.6));
+$('zoomOut').addEventListener('click', () => renderer.zoomSmooth(renderer.cx, renderer.cy, 1 / 1.6));
+$('zoomFit').addEventListener('click', () => {
+  select(null);
+  renderer.fit();
+});
 
+window.addEventListener('resize', () => {
+  renderer.resize();
+  updateInsets();
+  chartDirty = true;
+});
+
+// ---------------------------------------------------------------- input: controls
 function setSpeed(s) {
   speed = s;
   document.querySelectorAll('[data-speed]').forEach((b) => b.classList.toggle('on', Number(b.dataset.speed) === s));
@@ -162,13 +275,29 @@ function setTool(t) {
   tool = t;
   document.querySelectorAll('[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === t));
   canvas.classList.toggle('feed', t === 'feed');
+  canvas.classList.toggle('meteor', t === 'meteor');
+}
+function setView(v) {
+  view = v;
+  document.querySelectorAll('[data-view]').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
+  $('viewHint').textContent = VIEW_HINTS[v];
+  document.body.classList.toggle('tall-chart', v !== 'river');
+  chartDirty = true;
+  // the panels animate to their new size; re-measure once they settle
+  setTimeout(() => {
+    updateInsets();
+    chartDirty = true;
+  }, 320);
 }
 document.querySelectorAll('[data-speed]').forEach((b) => b.addEventListener('click', () => setSpeed(Number(b.dataset.speed))));
 document.querySelectorAll('[data-tool]').forEach((b) => b.addEventListener('click', () => setTool(b.dataset.tool)));
+document.querySelectorAll('[data-view]').forEach((b) => b.addEventListener('click', () => setView(b.dataset.view)));
 
 let speedBeforePause = 1;
 window.addEventListener('keydown', (e) => {
-  if (e.target.tagName === 'INPUT' || $('aboutDialog').open) return;
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || document.querySelector('dialog[open]')) return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const k = e.key;
   if (e.code === 'Space') {
     e.preventDefault();
     if (speed === 0) setSpeed(speedBeforePause || 1);
@@ -176,22 +305,29 @@ window.addEventListener('keydown', (e) => {
       speedBeforePause = speed;
       setSpeed(0);
     }
-  } else if (e.key >= '1' && e.key <= '4') setSpeed([1, 4, 16, 64][Number(e.key) - 1]);
-  else if (e.key === 'f' || e.key === 'F') setTool(tool === 'feed' ? 'inspect' : 'feed');
-  else if (e.key === 'Escape') select(null);
-  else if (e.key === '?') $('aboutDialog').showModal();
+  } else if (k >= '1' && k <= '4') setSpeed([1, 4, 16, 64][Number(k) - 1]);
+  else if (k === 'i' || k === 'I') setTool('inspect');
+  else if (k === 'f' || k === 'F') setTool(tool === 'feed' ? 'inspect' : 'feed');
+  else if (k === 'm' || k === 'M') setTool(tool === 'meteor' ? 'inspect' : 'meteor');
+  else if (k === '+' || k === '=') renderer.zoomSmooth(renderer.cx, renderer.cy, 1.6);
+  else if (k === '-' || k === '_') renderer.zoomSmooth(renderer.cx, renderer.cy, 1 / 1.6);
+  else if (k === '0') {
+    select(null);
+    renderer.fit();
+  } else if (k === 'Escape') select(null);
+  else if (k === '?') $('aboutDialog').showModal();
 });
 
 $('iClose').addEventListener('click', () => select(null));
 
-$('foodRate').addEventListener('input', (e) => {
-  world.opts.foodRate = Number(e.target.value);
-  $('foodRateOut').textContent = Number(e.target.value).toFixed(1);
-});
-$('mutation').addEventListener('input', (e) => {
-  world.opts.mutation = Number(e.target.value);
-  $('mutationOut').textContent = Number(e.target.value).toFixed(1) + '×';
-});
+const slider = (id, key, fmt) =>
+  $(id).addEventListener('input', (e) => {
+    world.opts[key] = Number(e.target.value);
+    $(id + 'Out').textContent = fmt(Number(e.target.value));
+  });
+slider('foodRate', 'foodRate', (v) => v.toFixed(1));
+slider('seasons', 'seasons', (v) => `${Math.round(v * 100)}%`);
+slider('mutation', 'mutation', (v) => v.toFixed(1) + '×');
 
 $('newWorld').addEventListener('click', () => resetWorld(randomSeedName()));
 $('seed').addEventListener('keydown', (e) => {
@@ -201,57 +337,99 @@ $('seed').addEventListener('keydown', (e) => {
   }
 });
 $('about').addEventListener('click', () => $('aboutDialog').showModal());
-$('panelToggle').addEventListener('click', () => $('panel').classList.toggle('collapsed'));
-
-$('speciesList').addEventListener('click', (e) => {
-  const li = e.target.closest('li[data-id]');
-  if (!li) return;
-  followSpecies(Number(li.dataset.id));
+$('panelToggle').addEventListener('click', () => {
+  $('panel').classList.toggle('collapsed');
+  setTimeout(updateInsets, 350);
 });
-$('speciesList').addEventListener('mouseover', (e) => {
+
+$('sound').addEventListener('click', () => {
+  const on = sound.toggle();
+  $('sound').textContent = on ? '🔊 Sound' : '🔇 Sound';
+  $('sound').classList.toggle('on', on);
+});
+
+// DNA sharing
+$('copyDna').addEventListener('click', async () => {
+  if (!selected) return;
+  const code = genomeToDNA(selected.genome, world.species.get(selected.species));
+  try {
+    await navigator.clipboard.writeText(code);
+    toast('DNA copied. Paste it into "Release DNA" in any tidepool.');
+  } catch {
+    $('dnaInput').value = code;
+    $('dnaError').textContent = 'Clipboard unavailable: copy the code above by hand.';
+    $('dnaDialog').showModal();
+  }
+});
+$('releaseDna').addEventListener('click', () => {
+  $('dnaError').textContent = '';
+  $('dnaDialog').showModal();
+  $('dnaInput').focus();
+});
+$('dnaGo').addEventListener('click', (e) => {
+  try {
+    const dna = dnaToGenome($('dnaInput').value);
+    const [wx, wy] = renderer.toWorld(renderer.cx, renderer.cy);
+    const sp = world.introduce(dna, wx, wy, 8);
+    renderer.addEffect('release', wx, wy, 60);
+    $('dnaInput').value = '';
+    followSpecies(sp.id);
+  } catch (err) {
+    e.preventDefault();
+    $('dnaError').textContent = err.message;
+  }
+});
+
+// species list
+let listHover = false;
+const list = $('speciesList');
+list.addEventListener('click', (e) => {
+  const li = e.target.closest('li[data-id]');
+  if (li) followSpecies(Number(li.dataset.id));
+});
+list.addEventListener('mouseover', (e) => {
   const li = e.target.closest('li[data-id]');
   hoverSpecies = li ? Number(li.dataset.id) : null;
 });
-let listHover = false;
-$('speciesList').addEventListener('mouseenter', () => (listHover = true));
-$('speciesList').addEventListener('mouseleave', () => {
+list.addEventListener('mouseenter', () => (listHover = true));
+list.addEventListener('mouseleave', () => {
   listHover = false;
   hoverSpecies = null;
 });
 
-function followSpecies(id) {
-  let best = null;
-  for (const c of world.creatures) if (c.species === id && (!best || c.age > best.age)) best = c;
-  if (best) select(best, 'eldest of its species');
-}
-
-const riverCanvas = $('river');
+// chart hover / click
+const chartCanvas = $('river');
 const tip = $('riverTip');
-riverCanvas.addEventListener('mousemove', (e) => {
-  const r = riverCanvas.getBoundingClientRect();
-  const id = river.speciesAt(e.clientX - r.left, e.clientY - r.top);
+chartCanvas.addEventListener('mousemove', (e) => {
+  const chart = charts[view];
+  if (!chart.speciesAt) return;
+  const r = chartCanvas.getBoundingClientRect();
+  const id = chart.speciesAt(e.clientX - r.left, e.clientY - r.top);
   hoverSpecies = id;
   const sp = id !== null ? world.species.get(id) : null;
   if (sp) {
-    const fr = riverCanvas.parentElement.getBoundingClientRect();
+    const fr = chartCanvas.parentElement.getBoundingClientRect();
     const status = sp.extinct === null ? `${sp.count} alive` : `extinct at t=${sp.extinct.toLocaleString()}`;
-    tip.innerHTML = `<i style="color:hsl(${sp.hue},75%,70%)">${sp.name}</i> · ${status} · peak ${sp.peak}`;
-    tip.style.left = `${e.clientX - fr.left}px`;
+    const parent = sp.parent !== null ? world.species.get(sp.parent) : null;
+    tip.innerHTML =
+      `<i style="color:hsl(${sp.hue},75%,70%)">${sp.name}</i> · ${dietWord(sp.diet)} · ${status} · peak ${sp.peak}` +
+      (parent ? ` · from <i>${parent.name}</i>` : '') +
+      (sp.invader ? ' · 🧬 invader' : '');
+    tip.style.left = `${Math.min(fr.width - 160, Math.max(160, e.clientX - fr.left))}px`;
     tip.style.top = `${e.clientY - fr.top}px`;
     tip.classList.add('show');
   } else tip.classList.remove('show');
 });
-riverCanvas.addEventListener('mouseleave', () => {
+chartCanvas.addEventListener('mouseleave', () => {
   hoverSpecies = null;
   tip.classList.remove('show');
 });
-riverCanvas.addEventListener('click', () => {
+chartCanvas.addEventListener('click', () => {
   if (hoverSpecies !== null) followSpecies(hoverSpecies);
 });
 
 // ---------------------------------------------------------------- UI updates
 const fmt = (n) => n.toLocaleString();
-const dietWord = (d) => (d > 0.6 ? 'predator' : d > 0.3 ? 'omnivore' : 'grazer');
 
 function updateStats() {
   $('sTick').textContent = fmt(world.tick);
@@ -261,6 +439,10 @@ function updateStats() {
   $('sGen').textContent = fmt(world.stats.maxGen);
   $('sFood').textContent = fmt(world.food.length);
   $('sKills').textContent = fmt(world.stats.kills);
+
+  $('seasonName').textContent = world.opts.seasons > 0 ? world.seasonName() : 'eternal spring';
+  $('seasonYear').textContent = `year ${world.year()}`;
+  $('seasonDot').style.left = `${world.seasonPhase() * 100}%`;
 
   let h = 0, o = 0, c = 0;
   for (const cr of world.creatures) {
@@ -274,15 +456,50 @@ function updateStats() {
   $('dOmni').style.width = `${(o / n) * 100}%`;
   $('dCarn').style.width = `${(c / n) * 100}%`;
 
-  if (listHover) return;
-  const list = live.slice(0, 8);
-  $('speciesList').innerHTML = list
-    .map(
-      (s) =>
-        `<li data-id="${s.id}"><span class="dot" style="background:hsl(${s.hue},70%,58%);box-shadow:0 0 8px hsl(${s.hue},70%,50%)"></span>` +
-        `<span class="nm">${s.name}<small>${dietWord(s.diet)}</small></span><span class="ct">${s.count}</span></li>`,
-    )
+  if (!listHover) {
+    list.innerHTML = live
+      .slice(0, 8)
+      .map(
+        (s) =>
+          `<li data-id="${s.id}"><span class="dot" style="background:hsl(${s.hue},70%,58%);box-shadow:0 0 8px hsl(${s.hue},70%,50%)"></span>` +
+          `<span class="nm">${s.name}<small>${s.invader ? '🧬 ' : ''}${dietWord(s.diet)}</small></span><span class="ct">${s.count}</span></li>`,
+      )
+      .join('');
+  }
+  updateRecords();
+}
+
+function updateRecords() {
+  const R = world.records;
+  // the living can hold records too
+  const live = { oldest: null, prolific: null, deadliest: null };
+  for (const c of world.creatures) {
+    if (!live.oldest || c.age > live.oldest.age) live.oldest = c;
+    if (!live.prolific || c.children > live.prolific.children) live.prolific = c;
+    if (!live.deadliest || c.kills > live.deadliest.kills) live.deadliest = c;
+  }
+  const fromLive = (c, value, label) => {
+    const sp = c && world.species.get(c.species);
+    return c && sp ? { value, name: sp.name, hue: sp.hue, label: label + ' · alive' } : null;
+  };
+  const best = (a, b) => (!a ? b : !b ? a : b.value > a.value ? b : a);
+  const rows = [
+    ['oldest', best(R.oldest, fromLive(live.oldest, live.oldest?.age, `${fmt(live.oldest?.age ?? 0)} ticks`))],
+    ['most offspring', best(R.prolific, fromLive(live.prolific, live.prolific?.children, `${live.prolific?.children} children`))],
+    ['deadliest', best(R.deadliest, fromLive(live.deadliest, live.deadliest?.kills, `${live.deadliest?.kills} kills`))],
+  ];
+  // longest-lived species: extinct record vs. the oldest living established species
+  let dyn = R.dynasty;
+  for (const s of world.livingSpecies()) {
+    const span = world.tick - s.born;
+    if (s.peak >= 6 && (!dyn || span > dyn.value)) dyn = { value: span, name: s.name, hue: s.hue, label: `${fmt(span)} ticks · alive` };
+  }
+  rows.push(['longest dynasty', dyn]);
+  const html = rows
+    .filter(([, r]) => r && r.value > 0)
+    .map(([k, r]) => `<dt>${k}</dt><dd title="${r.name}: ${r.label}"><i style="color:hsl(${r.hue},70%,70%)">${r.name}</i><small>${r.label}</small></dd>`)
     .join('');
+  $('records').innerHTML = html || '<span class="none">Legends are still being written…</span>';
 }
 
 function updateInspector() {
@@ -295,6 +512,7 @@ function updateInspector() {
   $('iName').textContent = sp ? sp.name : '—';
   $('iSub').textContent = `#${c.id} · generation ${c.gen} · ${dietWord(c.genome.diet)}` + (followNote ? ` · ${followNote}` : '');
   $('iEnergy').style.width = `${Math.max(0, Math.min(100, (c.energy / c.cap) * 100))}%`;
+  const mood = c.seeThreat ? '😨 threatened' : c.glow > 0.3 ? '✨ signalling' : c.seeFood ? 'foraging' : 'wandering';
   const traits = [
     ['size', c.size.toFixed(1)],
     ['sense', c.genome.sense.toFixed(0)],
@@ -302,6 +520,9 @@ function updateInspector() {
     ['age', `${fmt(c.age)}/${fmt(Math.round(c.lifespan))}`],
     ['children', c.children],
     ['meals', c.eaten + c.kills],
+    ['kills', c.kills],
+    ['glow', `${Math.round(c.glow * 100)}%`],
+    ['state', mood],
   ];
   $('iTraits').innerHTML = traits.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
 }
@@ -309,23 +530,37 @@ function updateInspector() {
 function updateEvents() {
   const evs = world.events;
   const last = evs.length ? evs[evs.length - 1] : null;
-  const key = last ? last.tick + last.text : '';
+  const key = last ? last.seq : 0;
   if (key === updateEvents.key) return;
   updateEvents.key = key;
-  const recent = evs.slice(-6).reverse();
-  $('events').innerHTML = recent
+  $('events').innerHTML = evs
+    .slice(-6)
+    .reverse()
     .map((e, i) => `<li class="${e.kind}" style="opacity:${1 - i * 0.14}"><time>t${fmt(e.tick)}</time>${e.text}</li>`)
     .join('');
 }
 
-function pushToast(text) {
-  world.log(text, 'death');
+function pumpSounds() {
+  for (const e of world.events) {
+    if (e.seq > lastEventSeq) sound.event(e);
+  }
+  lastEventSeq = world.eventSeq;
+}
+
+let toastTimer = 0;
+function toast(text) {
+  const t = $('toast');
+  t.textContent = text;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 3200);
 }
 
 // ---------------------------------------------------------------- main loop
 let lastUi = 0;
+let lastChart = 0;
 function frame(now) {
-  if (speed > 0) {
+  if (speed > 0 && !document.hidden) {
     const budget = performance.now() + 14;
     for (let i = 0; i < speed; i++) {
       world.step();
@@ -339,6 +574,7 @@ function frame(now) {
     const sp = world.species.get(selected.species);
     drawBrain($('brain'), selected, sp ? sp.hue : 0);
   }
+  pumpSounds();
 
   if (now - lastUi > 200) {
     lastUi = now;
@@ -346,17 +582,17 @@ function frame(now) {
     updateInspector();
     updateEvents();
   }
-  if (world.history.length !== lastHistoryLen || hoverSpecies !== lastRiverHover) {
+  const histChanged = world.history.length !== lastHistoryLen || (world.history.length && world.history.at(-1).tick !== lastChart);
+  if (chartDirty || hoverSpecies !== lastChartHover || (histChanged && now - (frame.lastChartAt || 0) > 250)) {
+    frame.lastChartAt = now;
+    chartDirty = false;
     lastHistoryLen = world.history.length;
-    lastRiverHover = hoverSpecies;
-    river.draw(world, hoverSpecies);
+    lastChart = world.history.length ? world.history.at(-1).tick : 0;
+    lastChartHover = hoverSpecies;
+    charts[view].draw(world, hoverSpecies);
   }
   requestAnimationFrame(frame);
 }
-
-window.addEventListener('resize', () => {
-  lastHistoryLen = -1;
-});
 
 updateStats();
 requestAnimationFrame(frame);

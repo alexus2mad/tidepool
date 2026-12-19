@@ -1,23 +1,29 @@
 // tidepool — simulation core. Pure logic, no DOM: runs in the browser and in Node.
-import { mulberry32, gauss } from './rng.js';
+import { mulberry32, gauss, f32ToB64, b64ToF32 } from './rng.js';
 import { think, N_IN, N_HID, N_OUT, N_WEIGHTS } from './brain.js';
 import { makeSpeciesName } from './names.js';
 
 export const DEFAULTS = {
   width: 2400,
   height: 1500,
-  foodRate: 3.0, // pellets per tick
+  foodRate: 3.0, // pellets per tick (before seasons)
   maxFood: 2200,
   mutation: 1.0,
+  seasons: 0.5, // amplitude of the seasonal plankton cycle, 0..1
+  seasonLength: 9000, // ticks per year
   initialPop: 160,
   minPop: 20,
   vents: 4,
 };
 
 const SPECIES_THRESHOLD = 1.35;
+const TREE_WORTHY = 6; // species reaching this population are kept forever for the tree of life
 const PELLET_ENERGY = 9;
 const CELL = 64;
 const TAU = Math.PI * 2;
+const SAVE_VERSION = 2;
+
+const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 
 // ---------------------------------------------------------------- genomes
 
@@ -33,11 +39,9 @@ export function randomGenome(rng) {
   };
 }
 
-function cloneGenome(g) {
+export function cloneGenome(g) {
   return { w: new Float32Array(g.w), size: g.size, sense: g.sense, diet: g.diet, osc: g.osc };
 }
-
-const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 
 export function mutate(g, rng, rate) {
   const c = cloneGenome(g);
@@ -60,6 +64,33 @@ export function geneticDistance(a, b) {
   return (s / N_WEIGHTS) * 2.2 + Math.abs(a.size - b.size) / 2.5 + Math.abs(a.sense - b.sense) / 70 + Math.abs(a.diet - b.diet) * 3;
 }
 
+export function encodeGenome(g) {
+  return { w: f32ToB64(g.w), size: g.size, sense: g.sense, diet: g.diet, osc: g.osc };
+}
+export function decodeGenome(o) {
+  const w = b64ToF32(o.w);
+  if (w.length !== N_WEIGHTS) throw new Error('incompatible genome');
+  return { w, size: +o.size, sense: +o.sense, diet: +o.diet, osc: +o.osc };
+}
+
+// Shareable DNA codes: a creature's genome plus its species' name and colour.
+export function genomeToDNA(g, sp) {
+  const payload = JSON.stringify({ v: 2, n: sp?.name, h: sp?.hue, g: encodeGenome(g) });
+  return 'TIDEPOOL-DNA:' + btoa(unescape(encodeURIComponent(payload)));
+}
+export function dnaToGenome(code) {
+  const m = String(code).trim().match(/^TIDEPOOL-DNA:([A-Za-z0-9+/=]+)$/);
+  if (!m) throw new Error('That does not look like a tidepool DNA code.');
+  let o;
+  try {
+    o = JSON.parse(decodeURIComponent(escape(atob(m[1]))));
+  } catch {
+    throw new Error('That DNA code is damaged.');
+  }
+  if (o.v !== 2) throw new Error('That DNA comes from an older version of tidepool.');
+  return { genome: decodeGenome(o.g), name: o.n, hue: o.h };
+}
+
 // Derived physiology — the trade-offs that make evolution interesting.
 export function physiology(g) {
   const s = g.size;
@@ -71,6 +102,8 @@ export function physiology(g) {
     lifespan: 2600 + s * 320,
   };
 }
+
+export const dietWord = (d) => (d > 0.6 ? 'predator' : d > 0.3 ? 'omnivore' : 'grazer');
 
 // ---------------------------------------------------------------- spatial hash
 
@@ -108,7 +141,7 @@ class Grid {
 // ---------------------------------------------------------------- world
 
 export class World {
-  constructor(seed = 1, opts = {}) {
+  constructor(seed = 1, opts = {}, { empty = false } = {}) {
     this.opts = { ...DEFAULTS, ...opts };
     this.seed = seed >>> 0;
     this.rng = mulberry32(this.seed);
@@ -122,20 +155,27 @@ export class World {
     this.foodAcc = 0;
     this.species = new Map();
     this.events = [];
+    this.eventSeq = 0;
     this.history = [];
     this.historyEvery = 25;
     this.archive = [];
     this.stats = { births: 0, deaths: 0, spawns: 0, kills: 0, maxGen: 0 };
+    this.records = {
+      oldest: null, // {value, name, hue, id}
+      prolific: null,
+      deadliest: null,
+      dynasty: null, // longest-lived species
+    };
     this.creatureGrid = new Grid(this.W, this.H);
     this.foodGrid = new Grid(this.W, this.H);
     this.vents = [];
+    if (empty) return;
     for (let i = 0; i < this.opts.vents; i++) {
       this.vents.push({
         x: this.rng() * this.W,
         y: this.rng() * this.H,
         a: this.rng() * TAU,
         r: 90 + this.rng() * 90,
-        strength: 0.6 + this.rng() * 0.8,
       });
     }
     for (let i = 0; i < 900; i++) this.spawnPellet();
@@ -143,8 +183,8 @@ export class World {
     this.log('A new tidepool forms. ' + this.opts.initialPop + ' random organisms drift in the water.', 'info');
   }
 
-  log(text, kind = 'info') {
-    this.events.push({ tick: this.tick, text, kind });
+  log(text, kind = 'info', extra = {}) {
+    this.events.push({ seq: ++this.eventSeq, tick: this.tick, text, kind, ...extra });
     if (this.events.length > 80) this.events.shift();
   }
 
@@ -155,6 +195,12 @@ export class World {
   wrapDy(d) {
     const H = this.H;
     return d > H / 2 ? d - H : d < -H / 2 ? d + H : d;
+  }
+  wrapX(x) {
+    return ((x % this.W) + this.W) % this.W;
+  }
+  wrapY(y) {
+    return ((y % this.H) + this.H) % this.H;
   }
 
   // Ocean current: smooth, slowly evolving vector field built from sinusoids.
@@ -168,9 +214,27 @@ export class World {
     ];
   }
 
+  // Seasons: -1 (deep winter) .. +1 (high summer). Year starts in spring.
+  seasonPhase() {
+    return (this.tick % this.opts.seasonLength) / this.opts.seasonLength;
+  }
+  seasonValue() {
+    return Math.sin(this.seasonPhase() * TAU);
+  }
+  seasonName() {
+    const p = this.seasonPhase();
+    return p < 0.25 ? 'spring' : p < 0.5 ? 'summer' : p < 0.75 ? 'autumn' : 'winter';
+  }
+  year() {
+    return Math.floor(this.tick / this.opts.seasonLength) + 1;
+  }
+  effectiveFoodRate() {
+    return Math.max(0, this.opts.foodRate * (1 + this.opts.seasons * 0.8 * this.seasonValue()));
+  }
+
   spawnPellet(x, y, e = PELLET_ENERGY) {
     if (x === undefined) {
-      if (this.rng() < 0.78) {
+      if (this.rng() < 0.78 && this.vents.length) {
         const v = this.vents[Math.floor(this.rng() * this.vents.length)];
         const rr = v.r * Math.abs(gauss(this.rng)) * 0.8;
         const aa = this.rng() * TAU;
@@ -181,16 +245,14 @@ export class World {
         y = this.rng() * this.H;
       }
     }
-    x = ((x % this.W) + this.W) % this.W;
-    y = ((y % this.H) + this.H) % this.H;
-    this.food.push({ x, y, e, alive: true });
+    this.food.push({ x: this.wrapX(x), y: this.wrapY(y), e, alive: true });
   }
 
-  newSpecies(genome, parentId, hue) {
+  newSpecies(genome, parentId, hue, name) {
     const id = this.nextSpeciesId++;
     const sp = {
       id,
-      name: makeSpeciesName(this.rng, genome),
+      name: name || makeSpeciesName(this.rng, genome),
       hue: ((hue % 360) + 360) % 360,
       rep: cloneGenome(genome),
       parent: parentId,
@@ -200,6 +262,8 @@ export class World {
       peak: 0,
       diet: genome.diet,
       size: genome.size,
+      announced: false,
+      invader: false,
     };
     this.species.set(id, sp);
     return sp;
@@ -216,30 +280,32 @@ export class World {
       id: this.nextId++,
       x: opts.x ?? this.rng() * this.W,
       y: opts.y ?? this.rng() * this.H,
-      angle: this.rng() * TAU,
+      angle: opts.angle ?? this.rng() * TAU,
       vx: 0,
       vy: 0,
       genome,
       size: genome.size,
       ...ph,
-      lifespan: ph.lifespan * (0.85 + this.rng() * 0.3),
+      lifespan: opts.lifespan ?? ph.lifespan * (0.85 + this.rng() * 0.3),
       energy: opts.energy ?? ph.cap * 0.5,
-      age: 0,
+      age: opts.age ?? 0,
       gen: opts.gen ?? 0,
       species: sp.id,
       parentId: opts.parentId ?? null,
-      children: 0,
-      kills: 0,
-      eaten: 0,
+      children: opts.children ?? 0,
+      kills: opts.kills ?? 0,
+      eaten: opts.eaten ?? 0,
       alive: true,
       input: new Float32Array(N_IN),
       hid: new Float32Array(N_HID),
       out: new Float32Array(N_OUT),
       thrust: 0,
       turn: 0,
+      glow: 0,
       phase: this.rng() * TAU,
       seeFood: null,
       seePeer: null,
+      seeThreat: null,
       cause: null,
     };
     this.creatures.push(c);
@@ -247,8 +313,7 @@ export class World {
   }
 
   reproduce(p) {
-    const rate = this.opts.mutation;
-    const g = mutate(p.genome, this.rng, rate);
+    const g = mutate(p.genome, this.rng, this.opts.mutation);
     const parentSp = this.species.get(p.species);
     let sp = parentSp;
     if (geneticDistance(g, parentSp.rep) > SPECIES_THRESHOLD) {
@@ -261,14 +326,12 @@ export class World {
     this.stats.births++;
     const child = this.spawnCreature(g, {
       species: sp,
-      x: p.x + Math.cos(back) * p.radius * 2,
-      y: p.y + Math.sin(back) * p.radius * 2,
+      x: this.wrapX(p.x + Math.cos(back) * p.radius * 2),
+      y: this.wrapY(p.y + Math.sin(back) * p.radius * 2),
       energy: invest * 0.8,
       gen: p.gen + 1,
       parentId: p.id,
     });
-    child.x = ((child.x % this.W) + this.W) % this.W;
-    child.y = ((child.y % this.H) + this.H) % this.H;
     if (child.gen > this.stats.maxGen) this.stats.maxGen = child.gen;
   }
 
@@ -276,6 +339,7 @@ export class World {
     c.alive = false;
     c.cause = cause;
     this.stats.deaths++;
+    this.checkRecords(c);
     if (c.children >= 2) {
       this.archive.push({ genome: c.genome, species: c.species, score: c.children + c.age / 2000 });
       if (this.archive.length > 60) {
@@ -291,6 +355,19 @@ export class World {
     }
   }
 
+  checkRecords(c) {
+    const sp = this.species.get(c.species);
+    const name = sp ? sp.name : '?';
+    const hue = sp ? sp.hue : 0;
+    const R = this.records;
+    const beat = (key, value, label) => {
+      if (value > 0 && (!R[key] || value > R[key].value)) R[key] = { value, name, hue, id: c.id, label };
+    };
+    beat('oldest', c.age, `${c.age.toLocaleString()} ticks`);
+    beat('prolific', c.children, `${c.children} children`);
+    beat('deadliest', c.kills, `${c.kills} kills`);
+  }
+
   // ------------------------------------------------------------ main step
   step() {
     const { W, H, rng } = this;
@@ -303,8 +380,8 @@ export class World {
       v.y = (v.y + Math.sin(v.a) * 0.12 + H) % H;
     }
 
-    // food growth
-    this.foodAcc += this.opts.foodRate;
+    // food growth follows the seasons
+    this.foodAcc += this.effectiveFoodRate();
     while (this.foodAcc >= 1) {
       this.foodAcc -= 1;
       if (this.food.length < this.opts.maxFood) this.spawnPellet();
@@ -326,19 +403,8 @@ export class World {
     this.creatureGrid.clear();
     for (let i = 0; i < cs.length; i++) this.creatureGrid.insert(cs[i].x, cs[i].y, i);
 
-    // sense + think + act
-    for (let i = 0; i < cs.length; i++) {
-      const c = cs[i];
-      if (!c.alive) continue;
-      this.senseAndThink(c, i);
-    }
-
-    // move, eat, metabolise
-    for (let i = 0; i < cs.length; i++) {
-      const c = cs[i];
-      if (!c.alive) continue;
-      this.act(c, i);
-    }
+    for (let i = 0; i < cs.length; i++) if (cs[i].alive) this.senseAndThink(cs[i], i);
+    for (let i = 0; i < cs.length; i++) if (cs[i].alive) this.act(cs[i], i);
 
     // reproduction & death
     const n = cs.length;
@@ -351,26 +417,15 @@ export class World {
       else if (c.energy > c.cap * 0.8 && c.age > 150) this.reproduce(c);
     }
 
-    // compaction
-    if (this.tick % 2 === 0 || food.length > this.opts.maxFood) {
-      let j = 0;
-      for (let i = 0; i < food.length; i++) if (food[i].alive) food[j++] = food[i];
-      food.length = j;
-    }
-    {
-      let j = 0;
-      for (let i = 0; i < cs.length; i++) if (cs[i].alive) cs[j++] = cs[i];
-      cs.length = j;
-    }
+    this.compact();
 
     // keep life going: reseed from the archive of successful genomes
     if (cs.length < this.opts.minPop) {
-      const fromArchive = this.archive.length > 0 && rng() < 0.7;
-      if (fromArchive) {
+      if (this.archive.length > 0 && rng() < 0.7) {
         const a = this.archive[Math.floor(rng() * this.archive.length)];
         const sp = this.species.get(a.species);
         const g = mutate(a.genome, rng, 1.5);
-        if (sp && sp.count > 0) this.spawnCreature(g, { species: sp });
+        if (sp && sp.extinct === null && sp.count > 0) this.spawnCreature(g, { species: sp });
         else this.spawnCreature(g);
       } else {
         this.spawnCreature(randomGenome(rng));
@@ -379,6 +434,19 @@ export class World {
 
     this.updateSpecies();
     if (this.tick % this.historyEvery === 0) this.recordHistory();
+  }
+
+  compact() {
+    const food = this.food;
+    if (this.tick % 2 === 0 || food.length > this.opts.maxFood) {
+      let j = 0;
+      for (let i = 0; i < food.length; i++) if (food[i].alive) food[j++] = food[i];
+      food.length = j;
+    }
+    const cs = this.creatures;
+    let j = 0;
+    for (let i = 0; i < cs.length; i++) if (cs[i].alive) cs[j++] = cs[i];
+    cs.length = j;
   }
 
   senseAndThink(c, idx) {
@@ -390,17 +458,19 @@ export class World {
     const x = c.x;
     const y = c.y;
 
-    // nearest food
+    // nearest food + local density
     let best = s2;
     let bi = -1;
     let bdx = 0;
     let bdy = 0;
+    let dense = 0;
     this.foodGrid.query(x, y, sense, (j) => {
       const f = food[j];
       if (!f.alive) return;
       const dx = this.wrapDx(f.x - x);
       const dy = this.wrapDy(f.y - y);
       const d2 = dx * dx + dy * dy;
+      if (d2 < s2) dense++;
       if (d2 < best) {
         best = d2;
         bi = j;
@@ -414,15 +484,18 @@ export class World {
       inp[0] = Math.sin(a);
       inp[1] = Math.cos(a);
       inp[2] = 1 - Math.sqrt(best) / sense;
-    } else {
-      inp[0] = 0;
-      inp[1] = 0;
-      inp[2] = 0;
-    }
+    } else inp[0] = inp[1] = inp[2] = 0;
+    inp[3] = Math.min(1, dense / 15);
 
-    // nearest peer
+    // nearest peer, and nearest threat (something that could eat me)
     best = s2;
+    let tbest = s2;
     let peer = null;
+    let threat = null;
+    let tdx = 0;
+    let tdy = 0;
+    const mySp = c.species;
+    const mySize = c.size;
     this.creatureGrid.query(x, y, sense, (j) => {
       if (j === idx) return;
       const o = cs[j];
@@ -436,30 +509,44 @@ export class World {
         bdx = dx;
         bdy = dy;
       }
+      if (d2 < tbest && o.species !== mySp && o.genome.diet > 0.3 && o.size > mySize * 1.05) {
+        tbest = d2;
+        threat = o;
+        tdx = dx;
+        tdy = dy;
+      }
     });
     c.seePeer = peer;
+    c.seeThreat = threat;
     if (peer) {
       const a = Math.atan2(bdy, bdx) - c.angle;
-      inp[3] = Math.sin(a);
-      inp[4] = Math.cos(a);
-      inp[5] = 1 - Math.sqrt(best) / sense;
-      inp[6] = clamp((peer.size - c.size) / c.size, -1, 1);
-      inp[7] = peer.genome.diet * 2 - 1;
-      inp[8] = peer.species === c.species ? 1 : -1;
-    } else {
-      inp[3] = inp[4] = inp[5] = inp[6] = inp[7] = inp[8] = 0;
-    }
+      inp[4] = Math.sin(a);
+      inp[5] = Math.cos(a);
+      inp[6] = 1 - Math.sqrt(best) / sense;
+      inp[7] = clamp((peer.size - c.size) / c.size, -1, 1);
+      inp[8] = peer.genome.diet * 2 - 1;
+      inp[9] = peer.species === c.species ? 1 : -1;
+      inp[10] = peer.glow;
+    } else inp[4] = inp[5] = inp[6] = inp[7] = inp[8] = inp[9] = inp[10] = 0;
+    if (threat) {
+      const a = Math.atan2(tdy, tdx) - c.angle;
+      inp[11] = Math.sin(a);
+      inp[12] = Math.cos(a);
+      inp[13] = 1 - Math.sqrt(tbest) / sense;
+    } else inp[11] = inp[12] = inp[13] = 0;
 
-    inp[9] = (c.energy / c.cap) * 2 - 1;
-    inp[10] = Math.hypot(c.vx, c.vy) / c.maxSpeed;
-    inp[11] = c.out[2];
-    inp[12] = c.out[3];
-    inp[13] = Math.sin(c.age * c.genome.osc);
-    inp[14] = 1;
+    inp[14] = (c.energy / c.cap) * 2 - 1;
+    inp[15] = Math.hypot(c.vx, c.vy) / c.maxSpeed;
+    inp[16] = c.out[2];
+    inp[17] = c.out[3];
+    inp[18] = Math.sin(c.age * c.genome.osc);
+    inp[19] = 1;
 
     think(c.genome.w, inp, c.hid, c.out);
     c.turn = c.out[0] * 0.16;
     c.thrust = (c.out[1] + 1) * 0.5;
+    // glow only switches on above a threshold, so "dark" is the easy default
+    c.glow = Math.max(0, c.out[4]);
   }
 
   act(c, idx) {
@@ -475,7 +562,7 @@ export class World {
     c.y = (c.y + c.vy + cy * 0.5 + H) % H;
     c.phase += 0.15 + c.thrust * 0.5;
 
-    c.energy -= c.basal + c.thrust * c.thrust * c.size * 0.012 + Math.abs(c.turn) * 0.02;
+    c.energy -= c.basal + c.thrust * c.thrust * c.size * 0.012 + Math.abs(c.turn) * 0.02 + c.glow * 0.006;
 
     const diet = c.genome.diet;
     const reach = c.radius + 2;
@@ -511,7 +598,6 @@ export class World {
           c.energy = Math.min(c.cap, c.energy + gain);
           c.kills++;
           this.stats.kills++;
-          o.killedBy = c.species;
           this.die(o, 'eaten');
         }
       });
@@ -528,42 +614,85 @@ export class World {
       if (!sp.announced && sp.count >= 10) {
         sp.announced = true;
         const parent = sp.parent !== null ? this.species.get(sp.parent) : null;
-        const kind = sp.diet > 0.6 ? 'predator' : sp.diet > 0.3 ? 'omnivore' : 'grazer';
+        const kind = dietWord(sp.diet);
         this.log(
           `<b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b>, ${kind === 'omnivore' ? 'an' : 'a'} ${kind}, is thriving` +
             (parent ? ` — descended from <i>${parent.name}</i>.` : '.'),
           'birth',
+          { hue: sp.hue },
         );
       }
       if (sp.count === 0) {
         sp.extinct = this.tick;
-        // Only narrate the passing of species that actually made it.
+        sp.rep = null; // only living species need a reference genome
+        const span = this.tick - sp.born;
         if (sp.announced) {
-          this.log(`<i style="color:hsl(${sp.hue},40%,60%)">${sp.name}</i> went extinct after ${(this.tick - sp.born).toLocaleString()} ticks (peak ${sp.peak}).`, 'death');
+          this.log(`<i style="color:hsl(${sp.hue},40%,60%)">${sp.name}</i> went extinct after ${span.toLocaleString()} ticks (peak ${sp.peak}).`, 'death', { hue: sp.hue });
+        }
+        if (sp.peak >= TREE_WORTHY && (!this.records.dynasty || span > this.records.dynasty.value)) {
+          this.records.dynasty = { value: span, name: sp.name, hue: sp.hue, label: `${span.toLocaleString()} ticks` };
         }
       }
     }
-    // Forget tiny extinct lineages so memory stays bounded on long runs.
-    if (this.tick % 500 === 0) {
-      const live = new Set();
-      for (const h of this.history) for (let k = 0; k < h.sp.length; k += 2) live.add(h.sp[k]);
-      for (const [id, sp] of this.species) {
-        if (sp.extinct !== null && !live.has(id) && !this.archive.some((a) => a.species === id)) this.species.delete(id);
-      }
+    if (this.tick % 500 === 0) this.pruneSpecies();
+  }
+
+  // Forget tiny extinct lineages so memory stays bounded, re-parenting their
+  // descendants so the tree of life stays connected.
+  pruneSpecies() {
+    const keep = new Set();
+    for (const h of this.history) for (let k = 0; k < h.sp.length; k += 2) keep.add(h.sp[k]);
+    for (const a of this.archive) keep.add(a.species);
+    // On very long runs, raise the bar for remembering extinct species so the
+    // tree (and the save file) stays bounded.
+    const MAX_SPECIES = this.opts.maxSpecies ?? 1200;
+    let bar = TREE_WORTHY;
+    const forgettable = (sp, id) => sp.extinct !== null && !keep.has(id);
+    const survivors = (b) => {
+      let n = 0;
+      for (const [id, sp] of this.species) if (!(forgettable(sp, id) && sp.peak < b)) n++;
+      return n;
+    };
+    while (survivors(bar) > MAX_SPECIES && bar < 1e6) bar *= 2;
+    const doomed = [];
+    for (const [id, sp] of this.species) {
+      if (forgettable(sp, id) && sp.peak < bar) doomed.push(id);
     }
+    if (!doomed.length) return;
+    const doomedSet = new Set(doomed);
+    const resolve = (pid) => {
+      while (pid !== null && doomedSet.has(pid)) pid = this.species.get(pid).parent;
+      return pid;
+    };
+    for (const sp of this.species.values()) if (sp.parent !== null && doomedSet.has(sp.parent)) sp.parent = resolve(sp.parent);
+    for (const id of doomed) this.species.delete(id);
   }
 
   recordHistory() {
     let herb = 0, omni = 0, carn = 0;
+    let size = 0, sense = 0, diet = 0, speed = 0, glow = 0;
     for (const c of this.creatures) {
       const d = c.genome.diet;
-      if (d < 0.35) herb++;
-      else if (d < 0.65) omni++;
+      if (d < 0.3) herb++;
+      else if (d < 0.6) omni++;
       else carn++;
+      size += c.size;
+      sense += c.genome.sense;
+      diet += d;
+      speed += c.maxSpeed;
+      glow += c.glow;
     }
+    const n = Math.max(1, this.creatures.length);
     const sp = [];
     for (const s of this.species.values()) if (s.extinct === null && s.count > 0) sp.push(s.id, s.count);
-    this.history.push({ tick: this.tick, pop: this.creatures.length, food: this.food.length, herb, omni, carn, sp });
+    this.history.push({
+      tick: this.tick,
+      pop: this.creatures.length,
+      food: this.food.length,
+      herb, omni, carn,
+      tr: { size: size / n, sense: sense / n, diet: diet / n, speed: speed / n, glow: glow / n },
+      sp,
+    });
     // Adaptive resolution: keep the whole history, halving resolution when it gets long.
     if (this.history.length > 720) {
       this.history = this.history.filter((_, i) => i % 2 === 0);
@@ -571,7 +700,7 @@ export class World {
     }
   }
 
-  // Helpers for the UI
+  // ------------------------------------------------------------ interventions
   livingSpecies() {
     return [...this.species.values()].filter((s) => s.extinct === null && s.count > 0).sort((a, b) => b.count - a.count);
   }
@@ -580,9 +709,7 @@ export class World {
     let best = null;
     let bd = Infinity;
     for (const c of this.creatures) {
-      const dx = this.wrapDx(c.x - x);
-      const dy = this.wrapDy(c.y - y);
-      const d = Math.hypot(dx, dy) - c.radius;
+      const d = Math.hypot(this.wrapDx(c.x - x), this.wrapDy(c.y - y)) - c.radius;
       if (d < slop && d < bd) {
         bd = d;
         best = c;
@@ -593,5 +720,103 @@ export class World {
 
   feed(x, y, n = 12) {
     for (let i = 0; i < n; i++) this.spawnPellet(x + gauss(this.rng) * 18, y + gauss(this.rng) * 18);
+  }
+
+  // A meteor: everything inside the blast radius dies and becomes detritus.
+  cull(x, y, r = 70) {
+    let n = 0;
+    for (const c of this.creatures) {
+      if (!c.alive) continue;
+      if (Math.hypot(this.wrapDx(c.x - x), this.wrapDy(c.y - y)) < r + c.radius) {
+        this.die(c, 'meteor');
+        n++;
+      }
+    }
+    for (const f of this.food) {
+      if (f.alive && Math.hypot(this.wrapDx(f.x - x), this.wrapDy(f.y - y)) < r * 0.6) f.alive = false;
+    }
+    this.compact();
+    this.updateSpecies();
+    if (n > 0) this.log(`☄ A meteor strikes. ${n} organism${n === 1 ? '' : 's'} perish${n === 1 ? 'es' : ''}.`, 'meteor');
+    return n;
+  }
+
+  // Release creatures from a DNA code as an invasive species.
+  introduce({ genome, name, hue }, x, y, n = 8) {
+    const sp = this.newSpecies(genome, null, hue ?? this.rng() * 360, name ? `${name}` : undefined);
+    sp.invader = true;
+    for (let i = 0; i < n; i++) {
+      this.spawnCreature(mutate(genome, this.rng, 0.2), {
+        species: sp,
+        x: this.wrapX(x + gauss(this.rng) * 30),
+        y: this.wrapY(y + gauss(this.rng) * 30),
+        energy: physiology(genome).cap * 0.7,
+      });
+    }
+    this.stats.spawns += n;
+    this.updateSpecies();
+    this.log(`🧬 <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> released into the pool as an invasive species.`, 'birth', { hue: sp.hue });
+    return sp;
+  }
+
+  // ------------------------------------------------------------ persistence
+  serialize() {
+    const r1 = (v) => Math.round(v * 10) / 10;
+    const food = [];
+    for (const f of this.food) if (f.alive) food.push(r1(f.x), r1(f.y), f.e);
+    return {
+      v: SAVE_VERSION,
+      seed: this.seed,
+      opts: this.opts,
+      rng: this.rng.getState(),
+      tick: this.tick,
+      nextId: this.nextId,
+      nextSpeciesId: this.nextSpeciesId,
+      foodAcc: this.foodAcc,
+      historyEvery: this.historyEvery,
+      stats: this.stats,
+      records: this.records,
+      events: this.events.slice(-30),
+      eventSeq: this.eventSeq,
+      history: this.history,
+      vents: this.vents,
+      food,
+      species: [...this.species.values()].map(({ _n, rep, ...s }) => ({ ...s, rep: rep ? encodeGenome(rep) : null })),
+      archive: this.archive.slice(0, 40).map((a) => ({ g: encodeGenome(a.genome), species: a.species, score: a.score })),
+      creatures: this.creatures.map((c) => ({
+        g: encodeGenome(c.genome),
+        id: c.id, x: r1(c.x), y: r1(c.y), angle: c.angle, energy: c.energy, age: c.age, lifespan: c.lifespan,
+        gen: c.gen, species: c.species, parentId: c.parentId, children: c.children, kills: c.kills, eaten: c.eaten,
+      })),
+    };
+  }
+
+  static deserialize(o) {
+    if (!o || o.v !== SAVE_VERSION) throw new Error('incompatible save');
+    const w = new World(o.seed, o.opts, { empty: true });
+    w.rng.setState(o.rng);
+    Object.assign(w, {
+      tick: o.tick,
+      nextSpeciesId: o.nextSpeciesId,
+      foodAcc: o.foodAcc,
+      historyEvery: o.historyEvery,
+      stats: o.stats,
+      records: o.records,
+      events: o.events,
+      eventSeq: o.eventSeq,
+      history: o.history,
+      vents: o.vents,
+    });
+    for (let i = 0; i < o.food.length; i += 3) w.food.push({ x: o.food[i], y: o.food[i + 1], e: o.food[i + 2], alive: true });
+    for (const s of o.species) w.species.set(s.id, { ...s, rep: s.rep ? decodeGenome(s.rep) : null });
+    w.archive = o.archive.map((a) => ({ genome: decodeGenome(a.g), species: a.species, score: a.score }));
+    for (const c of o.creatures) {
+      const sp = w.species.get(c.species);
+      const cr = w.spawnCreature(decodeGenome(c.g), { ...c, species: sp });
+      cr.id = c.id;
+    }
+    w.nextId = o.nextId;
+    w.updateSpecies();
+    return w;
   }
 }

@@ -1,14 +1,16 @@
 // A tiny recurrent neural net: inputs -> tanh hidden layer -> tanh outputs.
 // Two outputs are fed back as "memory" inputs on the next tick, which lets
 // creatures evolve simple stateful behaviours (persistence, wandering, ambush).
+// One output is a bioluminescent signal that neighbours can perceive, so
+// communication (warning flashes, kin beacons, lures) can evolve from scratch.
 
 export const INPUT_LABELS = [
-  'food ∠ sin', 'food ∠ cos', 'food near',
-  'peer ∠ sin', 'peer ∠ cos', 'peer near',
-  'peer size', 'peer diet', 'peer kin',
+  'food ∠ sin', 'food ∠ cos', 'food near', 'food dense',
+  'peer ∠ sin', 'peer ∠ cos', 'peer near', 'peer size', 'peer diet', 'peer kin', 'peer glow',
+  'threat ∠ sin', 'threat ∠ cos', 'threat near',
   'energy', 'speed', 'memory A', 'memory B', 'pulse', 'bias',
 ];
-export const OUTPUT_LABELS = ['turn', 'thrust', 'memory A', 'memory B'];
+export const OUTPUT_LABELS = ['turn', 'thrust', 'memory A', 'memory B', 'glow'];
 
 export const N_IN = INPUT_LABELS.length;
 export const N_HID = 10;
