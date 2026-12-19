@@ -16,22 +16,22 @@ Nobody programs these creatures' behaviour. The first cell can only steer toward
   - **Tree of life:** who descended from whom, from the first cell to today
   - **Trait drift:** body size, senses, diet, speed, signalling, births by mating, toxin resistance, liked temperature, learning
   - **Instincts:** how common each evolved behaviour is across the population
-  - **Chronicle:** the pool's written history by year and season. Click any entry to follow that species.
+  - **Chronicle:** the pool's written history by year and season: who arose, what they achieved, why they died out, and a short summary of every year. Click any entry to follow that species.
 
   Markers along the top of the charts record meteors ☄, plagues ✷, crashes ▼ and milestones ★ (the first mating, the first pack hunt, a species colonising toxic water…).
-- **Start from a scenario:** *Open ocean* (one cell by a vent), *Primordial soup* (240 random organisms at once), *Divided ocean*, *Archipelago*, *Volcanic vents* (hot, with many toxic seeps), *Ice age*, *Lean times*, *Hothouse*, *Still waters*.
-- **Play god.** *Feed* paints plankton. *Meteor* causes a local mass extinction. *Reef* builds rock nothing can cross (Shift-drag erases). *Split the ocean* walls the pool into two isolated halves. *Temperature map* shows warm and cold water.
+- **Start from a scenario:** *Open ocean* (one cell by a vent), *Primordial soup* (240 random organisms at once), *Divided ocean*, *Archipelago*, *Volcanic vents* (hot, with many toxic seeps), *Ice age*, *Red tides* (blooms that sometimes spoil into toxic plankton), *Lean times*, *Hothouse*, *Still waters*.
+- **Play god.** *Feed* paints plankton. *Meteor* causes a local mass extinction. *Reef* builds rock nothing can cross (Shift-drag erases). *Split the ocean* walls the pool into two isolated halves. *Temperature map* shows warm and cold water. *Follow the action* lets the camera go wherever the Chronicle's latest news is.
 - **Share life between worlds.** *Copy DNA* turns any creature into a text code. *Release DNA* in another pool introduces its kind as an invasive species.
 - **Come back later.** Your pool saves itself in the browser and keeps evolving where you left it. Links carry the seed and scenario, so anyone can reproduce your world from the start.
 
 **Navigation:** scroll or pinch to zoom, drag to pan, double-click to dive in. Zoom all the way out to see the whole pool as a tank.
-**Keys:** `Space` pause · `1`–`4` speed · `I` `F` `M` `R` tools · `T` temperature map · `+` `−` `0` zoom · `Esc` stop following · `?` help
+**Keys:** `Space` pause · `1`–`4` speed · `I` `F` `M` `R` tools · `T` temperature map · `A` follow the action · `+` `−` `0` zoom · `Esc` stop following · `?` help
 
 ## How it works
 
-**Genome.** Body `size` (bigger is slower and hungrier, but can eat more kinds of creature), `sense` range, `diet` from grazer to predator, an internal pulse, the weights of a 41 → 10 → 9 recurrent neural network, and genes that all start switched off: `sexual` (how often to look for a mate), an immune type, preferred temperature and comfort-band width, toxin resistance, and how much the brain `learn`s during life. Tolerance and learning have upkeep costs.
+**Genome.** Body `size` (bigger is slower and hungrier, but can eat more kinds of creature), `sense` range, `diet` from grazer to predator, an internal pulse, the weights of a 42 → 10 → 9 recurrent neural network, and genes that all start switched off: `sexual` (how often to look for a mate), an immune type, preferred temperature and comfort-band width, toxin resistance, and how much the brain `learn`s during life. Tolerance and learning have upkeep costs.
 
-**Senses (41 inputs):** the nearest plankton and local food density; the nearest neighbour (bearing, distance, size, diet, kinship, glow); the nearest threat and the nearest prey; the kin around it (how many, where their centre is, which way they swim, how bright); when it is ready to breed, the nearest willing mate; its own energy, speed, parasites and two memory cells; the water's warmth relative to its own comfort, its toxicity, and which way each rises.
+**Senses (42 inputs):** the nearest plankton (and whether it comes from a bloom) and local food density; the nearest neighbour (bearing, distance, size, diet, kinship, glow); the nearest threat and the nearest prey; the kin around it (how many, where their centre is, which way they swim, how bright); when it is ready to breed, the nearest willing mate; its own energy, speed, parasites and two memory cells; the water's warmth relative to its own comfort, its toxicity, and which way each rises.
 
 **Choices (9 outputs):** turn, thrust, two memory values fed back next tick, **glow** (a signal neighbours can see), and four choices: **bite**, **mate**, **give** food to a relative, and **clean**. New senses start at zero weight and new choices in their old default (bite on, give off), so evolution has to discover them.
 
@@ -41,7 +41,7 @@ Nobody programs these creatures' behaviour. The first cell can only steer toward
 
 **Cooperation.** A tight school confuses predators, swimming in a relative's wake saves energy, a pack of predators can bring down prey too big for one, and a well-fed creature can feed a hungry relative. Whether any lineage uses these is up to evolution.
 
-**Environment.** Temperature varies across the pool (vents are hot; seasons shift it), and toxic seeps drift, swell and fade. Water outside a creature's comfort band, or toxic water, drains energy; the young of stressed parents mutate more; toxins build up in bodies and poison predators that eat them.
+**Environment.** Most plankton grows at the vents, a share in blooms that drift through open water, and the rest anywhere. Temperature varies across the pool (vents are hot; seasons shift it). Toxic seeps drift, swell and fade, and some are permanent brine pools. Water outside a creature's comfort band, or toxic water, drains energy; the young of stressed parents mutate more; toxins build up in bodies and poison predators that eat them.
 
 **Learning.** A creature whose `learn` gene allows it wobbles its turning and swimming a little, and nudges the connections behind each wobble toward what worked: food is good; toxins, heat, cold, poisonous meals, parasites and a predator's near miss are bad. Nothing learned is inherited.
 
@@ -60,7 +60,14 @@ The rules weren't guessed. Each mechanic was measured headlessly over many seeds
 | *rejected:* seekers must meet; partners give genes for free; failed searches cost time; loose partner limits | each made the sexual gene a dead end, selected below neutral drift |
 | cooperation | creatures pack 2.5× tighter; with the first, stronger packs, species diversity halved (8.7 → 4.5), so packs were weakened |
 | environment (temperature, toxic seeps) | effective species 6.0 → 10.2, 20% more speciation; prey in seeps eaten ~15% less; heat near food-rich vents tolerated rather than avoided |
-| learning by exploration | learning gene no longer selected against (plain Hebbian learning: neutral or selected away) |
+| learning by exploration | learning gene no longer selected against (plain Hebbian learning: neutral or selected away); still no clear advantage, even with red tides |
+| simulation in a Web Worker, inlined neighbour loops | browser max speed ~280 → ~404 ticks/s; the page stays smooth |
+| compact, compressed saves in IndexedDB | 2.1 MB → 1.2 MB of JSON at 120k ticks; stored gzip-compressed (45 KB for a 195 KB pool); no more full storage |
+| bounded species memory | 6–9k species records after 800k ticks → at most 800 |
+| plankton blooms in open water | creatures crowding the vents 67% → 55%; population 178 → 232 |
+| new diet trade-off (meat ∝ diet^1.6) | keeps part-time hunters from crashing the bloom ecology (old rules: 7/8 worlds fell below 40); specialist predators stayed rare |
+| *rejected:* discarding weak blooms' plankton | lost ~11% of all food; worlds died out (found by switching changes off one at a time) |
+| *rejected:* red tides by default; a higher species threshold | some worlds died out with no gain in learning; species lived no longer, there were just fewer |
 | *rejected:* 8 founding lineages; cached ocean current | more crashes and less diversity; ~1% approximation error starved more worlds |
 
 ## Running locally
@@ -80,7 +87,7 @@ npm test        # long-run ecology check + feature tests (save/load, determinism
 npm run bump    # refresh module version tags in index.html before a release
 ```
 
-In the browser console, `tidepool.world` exposes the live simulation.
+In the browser console, `tidepool.world` is the page's mirror of the simulation (which itself runs in a Web Worker); `tidepool.engine` sends it commands.
 
 ## Code map
 
@@ -94,7 +101,11 @@ src/
   render.js   toroidal canvas renderer, camera, reefs, seeps, temperature map
   charts.js   river, tree, trait drift, instincts, brain visualiser
   sound.js    generative WebAudio soundscape
-  main.js     input, game loop, UI, chronicle, tour, persistence
+  host.js     runs the World, answers the page with snapshots, saves the pool
+  worker.js   hosts the simulation in a Web Worker
+  view.js     the page's mirror of the world, and the engine that talks to the host
+  store.js    IndexedDB + gzip saves
+  main.js     input, frame loop, UI, chronicle, tour
 test/
   headless.mjs  long-run ecology check
   features.mjs  feature and persistence tests
