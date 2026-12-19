@@ -29,15 +29,23 @@ Nobody programs these creatures' behaviour. The first cell can only steer toward
 
 ## How it works
 
-**Genome.** Body `size` (bigger is slower and hungrier, but can eat more kinds of creature), `sense` range, `diet` from grazer to predator, an internal pulse, the weights of a 45 → 10 → 9 recurrent neural network, and genes that all start switched off: `sexual` (how often to look for a mate), an immune type, preferred temperature and comfort-band width, toxin resistance, and how much the brain `learn`s during life. Tolerance and learning have upkeep costs.
+**Genome.** Body `size` (bigger is slower and hungrier, but can eat more kinds of creature), `sense` range, `diet` from grazer to predator, an internal pulse, the weights of a 52 → 10 → 10 recurrent neural network, and genes that all start switched off: `sexual` (how often to look for a mate), an immune type, preferred temperature and comfort-band width, toxin resistance, how much the brain `learn`s during life, `poison` and `armour`. Tolerance, learning and defences have upkeep costs; armour also slows.
 
-**Senses (45 inputs):** the nearest food (plankton, bloom plankton or meat) and local food density; the nearest neighbour (bearing, distance, size, diet, kinship, glow); the nearest threat and the nearest prey; the kin around it (how many, where their centre is, which way they swim, how bright); when it is ready to breed, the nearest willing mate; its own energy, speed, parasites and two memory cells; the water's warmth relative to its own comfort, its toxicity, and which way each rises; and the alarm scent of a wounded or killed relative, and which way it comes from.
+**Senses (52 inputs):** the nearest food (plankton, bloom plankton or meat) and local food density; the nearest neighbour (bearing, distance, size, diet, kinship, glow); the nearest threat and the nearest prey; the kin around it (how many, where their centre is, which way they swim, how bright); when it is ready to breed, the nearest willing mate; its own energy, speed, parasites and two memory cells; the water's warmth relative to its own comfort, its toxicity, and which way each rises; the alarm scent of a wounded or killed relative, and which way it comes from; whether it is in cover, and which way the nearest kelp lies; and for a chase, its stamina, which way its prey is moving, and how fast a threat closes in.
 
-**Choices (9 outputs):** turn, thrust, two memory values fed back next tick, **glow** (a signal neighbours can see), and four choices: **bite**, **mate**, **give** food to a relative, and **clean**. New senses start at zero weight and new choices in their old default (bite on, give off), so evolution has to discover them.
+**Choices (10 outputs):** turn, thrust, **sprint**, two memory values fed back next tick, **glow** (a signal neighbours can see), and four choices: **bite**, **mate**, **give** food to a relative, and **clean**. New senses start at zero weight and new choices in their old default (bite on, give and sprint off), so evolution has to discover them.
 
 **Growing up.** Creatures are born at 65% of their adult size and grow by spending surplus energy; only the grown breed. The young are the easy prey, and adults can outgrow their predators. Upkeep scales like real animals' (Kleiber: size^1.5), so big bodies are economical, and cold hurts small bodies more (Bergmann).
 
 **Hunting and escape.** A strike lands more often the faster the attacker closes in; prey fleeing at full speed often get away, wounded, and the attacker still takes a bite. The wounded, and the killed, leave an alarm scent their kin can smell, so one creature's close call can send a whole school fleeing.
+
+**Swarms.** A meat-eater can bite a creature bigger than itself. The bite grows with the biter's size, so alone it barely hurts a giant, but many biters together can bring one down, and the carcass feeds them all. Nothing tells creatures to swarm; whether it pays is up to their brains.
+
+**Hiding and ambush.** Kelp forests hide whatever is inside from strangers (they see it only from close by) and slow swimming; some plankton grows there. A creature that barely moves is hard to see too. So prey can hide or freeze, and a hunter can lie still in cover until prey comes close.
+
+**Chases.** A sprint gives a burst of speed from a stamina reserve that lasts a moment and refills slowly; a spent creature is winded until it has caught its breath. Sprinting costs energy and makes turning harder, and small bodies turn faster than big ones, so a zigzag can beat a sprinter.
+
+**Defences.** Poison makes a creature hurt whoever eats or bites it (toxin resistance protects); armour turns away strikes and blunts bites. Both cost upkeep and armour slows, so defended and undefended prey can coexist. Hunters can see a neighbour's glow, so warning colours (and mimics) can evolve if hunters learn to shun glowing prey.
 
 **Lean times.** The dead become meat that rots after a while and is worth most to meat-eaters. A starving creature's upkeep slows. As a last resort a starving meat-eater may eat a smaller member of its own species, for less energy, catching whatever diseases it carried.
 
@@ -47,7 +55,7 @@ Nobody programs these creatures' behaviour. The first cell can only steer toward
 
 **Cooperation.** A tight school confuses predators, swimming in a relative's wake saves energy, a pack of predators can bring down prey too big for one, and a well-fed creature can feed a hungry relative. Whether any lineage uses these is up to evolution.
 
-**Environment.** Most plankton grows at the vents, a share in blooms that drift through open water, and the rest anywhere. Temperature varies across the pool (vents are hot; seasons shift it). Toxic seeps drift, swell and fade, and some are permanent brine pools. Water outside a creature's comfort band, or toxic water, drains energy; the young of stressed parents mutate more; toxins build up in bodies and poison predators that eat them.
+**Environment.** Most plankton grows at the vents, a share in blooms that drift through open water (one of them a krill swarm: big, rich food that only large mouths eat well), and the rest anywhere. Bodies push each other apart, the heavier giving way less. Temperature varies across the pool (vents are hot; seasons shift it). Toxic seeps drift, swell and fade, and some are permanent brine pools. Water outside a creature's comfort band, or toxic water, drains energy; the young of stressed parents mutate more; toxins build up in bodies and poison predators that eat them.
 
 **Learning.** A creature whose `learn` gene allows it wobbles its turning and swimming a little, and nudges the connections behind each wobble toward what worked: food is good; toxins, heat, cold, poisonous meals, parasites and a predator's near miss are bad. Nothing learned is inherited.
 
@@ -75,6 +83,11 @@ The rules weren't guessed. Each mechanic was measured headlessly over many seeds
 | growing up (born at 65%, growth costs energy) | adult body size rose over time (3.0 → 3.6 by 100k ticks; flat at 3.25 before); at a higher growth cost, adults evolved smaller instead |
 | strikes that can fail + alarm scent | fleeing among grazers 50% → 65%; fleeing alarm scent evolved in 44% of creatures; when misses gave the attacker nothing (and strikes landed less often), specialist predators faded to 1% |
 | scavenging, torpor, cannibalism | predators starve far less often; cannibal meals happen in lean times; specialist predators are still rarer than before these changes (1.7% vs 3.9%) |
+| bigger ocean, krill swarms, body collisions, swarm bites | population +23%, wider spread of body sizes (biggest adults 7.0 → 8.5), predators 2% → 3%; species did not rise by themselves (15.0 → 14.7) |
+| cover, stillness, sprinting, poison, armour, chase senses | established species 15.0 → 23.1 (peaks 47 → 53); aiming ahead of prey (39% of hunters), shunning glowing prey (45%) and hiding in kelp (29% of grazers) evolved in all 8 worlds, sprinting from danger in 7; ~56 ambushes and ~390 sprint escapes per world |
+| *rejected:* agility at full strength (small bodies turning up to 35% faster) | adults shrank to the minimum size and specialist predators fell to 1.4% |
+| *rejected:* the original ocean size with all of the above | fewer species (20.9 vs 23.1) and small adults (2.7 vs 3.5), for half the simulation cost |
+| drawing capped at ~60 frames a second, glow sprites, batched plankton and dots | a 165 Hz screen made the page repaint 165 times a second, keeping the GPU busy; now at most ~60, at 1–2.5 ms each. The fuller ocean simulates ~290 ticks/s at max speed (the previous release: ~800, with a third of the creatures) |
 | *rejected:* discarding weak blooms' plankton | lost ~11% of all food; worlds died out (found by switching changes off one at a time) |
 | *rejected:* red tides by default; a higher species threshold | some worlds died out with no gain in learning; species lived no longer, there were just fewer |
 | *rejected:* 8 founding lineages; cached ocean current | more crashes and less diversity; ~1% approximation error starved more worlds |

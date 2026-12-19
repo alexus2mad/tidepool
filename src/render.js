@@ -11,6 +11,7 @@ export class Renderer {
     this.cam = { x: world.W / 2, y: world.H / 2, zoom: 1 };
     this.zoomTarget = null; // {zoom, sx, sy} for smooth zooming around an anchor
     this.effects = [];
+    this.glowCache = new Map(); // hue bucket -> pre-rendered glow sprite
     this.insets = { left: 0, top: 0, right: 0, bottom: 0 };
     this.motes = [];
     for (let i = 0; i < 260; i++) this.motes.push({ x: Math.random() * world.W, y: Math.random() * world.H, z: 0.3 + Math.random() * 0.7 });
@@ -275,22 +276,19 @@ export class Renderer {
     const fX = (i) => (fxy ? fxy[3 * i] : w.food[i].x);
     const fY = (i) => (fxy ? fxy[3 * i + 1] : w.food[i].y);
     const fK = (i) => (fxy ? fxy[3 * i + 2] : (w.food[i].t ? 1 : 0) | (w.food[i].bad ? 2 : 0));
-    for (const [kind, color] of [
-      [0, 'rgba(120,255,170,0.85)'],
-      [1, 'rgba(255,214,110,0.9)'],
-      [3, 'rgba(255,95,80,0.9)'],
-      [4, 'rgba(190,80,70,0.95)'], // meat from carcasses
-      [8, 'rgba(255,150,170,0.95)'], // krill: big, rich food
-    ]) {
-      ctx.fillStyle = color;
-      for (let i = 0; i < nFood; i++) {
-        if (fK(i) !== kind) continue;
-        const sx = this.toScreenX(fX(i));
-        const sy = this.toScreenY(fY(i));
-        if (!visible(sx, sy, 4)) continue;
-        const q = kind === 8 ? fs * 2 : fs; // krill is bigger
-        ctx.fillRect(sx - q / 2, sy - q / 2, q, q);
-      }
+    const FOOD_COLORS = { 0: 'rgba(120,255,170,0.85)', 1: 'rgba(255,214,110,0.9)', 3: 'rgba(255,95,80,0.9)', 4: 'rgba(190,80,70,0.95)', 8: 'rgba(255,150,170,0.95)' };
+    const paths = {};
+    for (let i = 0; i < nFood; i++) {
+      const kind = fK(i);
+      const sx = this.toScreenX(fX(i));
+      const sy = this.toScreenY(fY(i));
+      if (!visible(sx, sy, 4)) continue;
+      const q = kind === 8 ? fs * 2 : fs; // krill is bigger
+      (paths[kind] || (paths[kind] = new Path2D())).rect(sx - q / 2, sy - q / 2, q, q);
+    }
+    for (const kind in paths) {
+      ctx.fillStyle = FOOD_COLORS[kind] || FOOD_COLORS[0];
+      ctx.fill(paths[kind]);
     }
     if (z > 1.2) {
       ctx.fillStyle = 'rgba(120,255,170,0.10)';
@@ -320,12 +318,10 @@ export class Renderer {
       if (!visible(sx, sy, r)) continue;
       const sp = w.species.get(c.species);
       const dim = hoverSpecies !== null && hoverSpecies !== c.species ? 0.2 : 1;
-      const hg = ctx.createRadialGradient(sx, sy, 0, sx, sy, r);
-      hg.addColorStop(0, `hsla(${sp ? sp.hue : 0},95%,70%,${0.42 * c.glow * dim})`);
-      hg.addColorStop(1, `hsla(${sp ? sp.hue : 0},95%,60%,0)`);
-      ctx.fillStyle = hg;
-      ctx.fillRect(sx - r, sy - r, r * 2, r * 2);
+      ctx.globalAlpha = Math.min(1, 0.42 * c.glow * dim);
+      ctx.drawImage(this.glowSprite(sp ? sp.hue : 0), sx - r, sy - r, r * 2, r * 2);
     }
+    ctx.globalAlpha = 1;
     // spawning: a soft pink bloom where two creatures just mated
     for (const f of w.flashes) {
       const age = w.tick - f.tick;
@@ -362,7 +358,9 @@ export class Renderer {
     if (selected && selected.alive && selected.genome.sense) this.drawSenses(selected);
 
     // creatures
+    // too small on screen for any detail: dots, one path per colour
     const lod = z < 0.55;
+    const dots = new Map();
     for (const c of w.creatures) {
       const sx = this.toScreenX(c.x);
       const sy = this.toScreenY(c.y);
@@ -370,12 +368,13 @@ export class Renderer {
       if (!visible(sx, sy, r * 4 + 4)) continue;
       const sp = w.species.get(c.species);
       const dim = hoverSpecies !== null && hoverSpecies !== c.species && c !== selected;
-      if (lod) {
-        ctx.fillStyle = c.sick > 0 ? `rgba(180,200,90,${dim ? 0.2 : 1})` : `hsla(${sp ? sp.hue : 0},70%,60%,${dim ? 0.2 : 1})`;
+      if (lod || (r < 1.6 && c !== selected)) {
+        const key = c.sick > 0 ? `rgba(180,200,90,${dim ? 0.2 : 1})` : `hsla(${sp ? Math.round(sp.hue) : 0},70%,60%,${dim ? 0.2 : 1})`;
+        let p = dots.get(key);
+        if (!p) dots.set(key, (p = new Path2D()));
         const s = Math.max(1.6, r * 1.5);
-        ctx.beginPath();
-        ctx.arc(sx, sy, s, 0, TAU);
-        ctx.fill();
+        p.moveTo(sx + s, sy);
+        p.arc(sx, sy, s, 0, TAU);
       } else {
         if (c.sprinting) {
           // a sprint leaves a streak behind
@@ -391,6 +390,11 @@ export class Renderer {
         }
         this.drawCreature(c, sp, sx, sy, r, dim);
       }
+    }
+
+    for (const [style, p] of dots) {
+      ctx.fillStyle = style;
+      ctx.fill(p);
     }
 
     this.drawKelp(visible);
@@ -448,6 +452,24 @@ export class Renderer {
       tc.putImageData(data, 0, 0);
     }
     return this.tempCanvas;
+  }
+
+  // A soft glow in one colour, drawn once and reused (hues in steps of 6 degrees).
+  glowSprite(hue) {
+    const key = ((Math.round(hue / 6) * 6) % 360 + 360) % 360;
+    let s = this.glowCache.get(key);
+    if (!s) {
+      s = document.createElement('canvas');
+      s.width = s.height = 64;
+      const g = s.getContext('2d');
+      const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+      gr.addColorStop(0, `hsla(${key},95%,70%,1)`);
+      gr.addColorStop(1, `hsla(${key},95%,60%,0)`);
+      g.fillStyle = gr;
+      g.fillRect(0, 0, 64, 64);
+      this.glowCache.set(key, s);
+    }
+    return s;
   }
 
   // Kelp: a dark bed under the creatures and swaying blades over them, so

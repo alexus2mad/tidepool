@@ -1,7 +1,7 @@
 // Brain probing: put a creature's neural network in controlled, synthetic
 // situations and read off how it responds. This turns an opaque bundle of
 // weights into legible instincts ("chases food", "flees threats").
-import { think, N_IN, N_HID, N_OUT, IN, OUT } from './brain.js?v=202612192120';
+import { think, N_IN, N_HID, N_OUT, IN, OUT } from './brain.js?v=202612192325';
 
 const inp = new Float32Array(N_IN);
 const hid = new Float32Array(N_HID);

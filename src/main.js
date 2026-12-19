@@ -1,10 +1,10 @@
-import { genomeToDNA, dnaToGenome, dietWord, SCENARIOS } from './sim.js?v=202612192120';
-import { Engine } from './view.js?v=202612192120';
-import { Renderer } from './render.js?v=202612192120';
-import { SpeciesRiver, TreeOfLife, TraitChart, InstinctChart, drawBrain, markAt } from './charts.js?v=202612192120';
-import { probe, INSTINCTS, INSTINCT_THRESHOLD } from './probe.js?v=202612192120';
-import { Soundscape } from './sound.js?v=202612192120';
-import { hashString } from './rng.js?v=202612192120';
+import { genomeToDNA, dnaToGenome, dietWord, SCENARIOS } from './sim.js?v=202612192325';
+import { Engine } from './view.js?v=202612192325';
+import { Renderer } from './render.js?v=202612192325';
+import { SpeciesRiver, TreeOfLife, TraitChart, InstinctChart, drawBrain, markAt } from './charts.js?v=202612192325';
+import { probe, INSTINCTS, INSTINCT_THRESHOLD } from './probe.js?v=202612192325';
+import { Soundscape } from './sound.js?v=202612192325';
+import { hashString } from './rng.js?v=202612192325';
 
 const $ = (id) => document.getElementById(id);
 // The app never scrolls as a page; if focus or anything else nudges it sideways, snap back.
@@ -868,7 +868,24 @@ function frame(now) {
     requestAnimationFrame(frame);
   }
 }
+// Each frame repaints the whole pool and asks the simulation for a snapshot.
+// Screens refresh at up to 165 Hz, which made the page repaint 165 times a
+// second; ~60 is plenty. Expensive frames (a full pool on a slow machine)
+// lower it further.
+let frameCost = 0;
+let lastDrawn = -1e9;
 function frameInner(now) {
+  const every = frameCost > 20 ? 3 : frameCost > 10 ? 2 : 1;
+  if (now - lastDrawn < 12.5 * every) {
+    requestAnimationFrame(frame);
+    return;
+  }
+  lastDrawn = now;
+  const t0 = performance.now();
+  frameInner2(now);
+  frameCost += (performance.now() - t0 - frameCost) * 0.1;
+}
+function frameInner2(now) {
   lastFrame = now;
   engine.requestFrame(); // the simulation runs in the worker; ask for its latest state
   if (selected && selected.alive) renderer.follow(selected);
