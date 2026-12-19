@@ -1,30 +1,28 @@
 // Brain probing: put a creature's neural network in controlled, synthetic
 // situations and read off how it responds. This turns an opaque bundle of
-// 255 weights into legible instincts ("chases food", "flees threats").
-import { think, N_IN, N_HID, N_OUT } from './brain.js';
+// weights into legible instincts ("chases food", "flees threats").
+import { think, N_IN, N_HID, N_OUT, IN, OUT } from './brain.js';
 
 const inp = new Float32Array(N_IN);
 const hid = new Float32Array(N_HID);
 const out = new Float32Array(N_OUT);
 
-// input indices (see brain.js INPUT_LABELS)
-const FOOD = 0, DENSE = 3, PEER = 4, PKIN = 9, THREAT = 11, PREY = 14, ENERGY = 17, SPEED = 18, BIAS = 22;
 const SIN60 = Math.sin(Math.PI / 3);
 const COS60 = 0.5;
 
 function baseline() {
   inp.fill(0);
-  inp[ENERGY] = 0; // half full
-  inp[SPEED] = 0.5;
-  inp[BIAS] = 1;
+  inp[IN.energy] = 0; // half full
+  inp[IN.speed] = 0.5;
+  inp[IN.bias] = 1;
 }
 
 function run(w) {
   think(w, inp, hid, out);
-  return { turn: out[0], thrust: (out[1] + 1) / 2, glow: Math.max(0, out[4]) };
+  return { turn: out[OUT.turn], thrust: (out[OUT.thrust] + 1) / 2, glow: Math.max(0, out[OUT.glow]) };
 }
 
-// Place a stimulus (food / peer / threat) at ±60° and return the response.
+// Place a stimulus (food / peer / threat / prey / mate) at ±60° and return the response.
 function side(w, at, sideSign, near, extra) {
   baseline();
   inp[at] = sideSign * SIN60;
@@ -50,32 +48,52 @@ function probeUncached(genome) {
   const rest = run(w);
 
   // food: turn toward food on the left (+) and on the right (-)
-  const fL = side(w, FOOD, 1, 0.6, (x) => (x[DENSE] = 0.3));
-  const fR = side(w, FOOD, -1, 0.6, (x) => (x[DENSE] = 0.3));
+  const fL = side(w, IN.food, 1, 0.6, (x) => (x[IN.dense] = 0.3));
+  const fR = side(w, IN.food, -1, 0.6, (x) => (x[IN.dense] = 0.3));
   const forage = clamp1((fL.turn - fR.turn) * 1.5);
 
   // threats: turn away from a threat on either side, and speed up
-  const tL = side(w, THREAT, 1, 0.7);
-  const tR = side(w, THREAT, -1, 0.7);
+  const tL = side(w, IN.threat, 1, 0.7);
+  const tR = side(w, IN.threat, -1, 0.7);
   const flee = clamp1((tR.turn - tL.turn) * 1.5);
   const bolt = clamp1(((tL.thrust + tR.thrust) / 2 - rest.thrust) * 3);
 
   // hunting: turn toward prey (something small enough to eat)
-  const hL = side(w, PREY, 1, 0.6);
-  const hR = side(w, PREY, -1, 0.6);
+  const hL = side(w, IN.prey, 1, 0.6);
+  const hR = side(w, IN.prey, -1, 0.6);
   const hunt = clamp1((hL.turn - hR.turn) * 1.5);
 
   // company: turn toward kin
-  const kin = (x) => (x[PKIN] = 1);
-  const kL = side(w, PEER, 1, 0.5, kin);
-  const kR = side(w, PEER, -1, 0.5, kin);
+  const kin = (x) => (x[IN.kinFlag] = 1);
+  const kL = side(w, IN.peer, 1, 0.5, kin);
+  const kR = side(w, IN.peer, -1, 0.5, kin);
   const school = clamp1((kL.turn - kR.turn) * 1.5);
+
+  // swimming in step: turn to match the kin's mean heading
+  const heading = (s) => (x) => {
+    x[IN.kin] = 0.6;
+    x[IN.kinHead] = s * SIN60 * 0.8;
+    x[IN.kinHead + 1] = COS60 * 0.8;
+  };
+  baseline();
+  heading(1)(inp);
+  const aL = run(w);
+  baseline();
+  heading(-1)(inp);
+  const aR = run(w);
+  const align = clamp1((aL.turn - aR.turn) * 1.5);
+
+  // courtship: when ready to breed, turn toward a ready mate
+  const ready = (x) => (x[IN.ready] = 1);
+  const mL = side(w, IN.mate, 1, 0.5, ready);
+  const mR = side(w, IN.mate, -1, 0.5, ready);
+  const court = clamp1((mL.turn - mR.turn) * 1.5);
 
   // signalling: does it light up for threats, or for kin?
   const alarm = clamp1(((tL.glow + tR.glow) / 2 - rest.glow) * 2);
   const beacon = clamp1(((kL.glow + kR.glow) / 2 - rest.glow) * 2);
 
-  return { forage, flee, bolt, hunt, school, alarm, beacon };
+  return { forage, flee, bolt, hunt, school, align, court, alarm, beacon };
 }
 
 export const INSTINCTS = [
@@ -84,6 +102,8 @@ export const INSTINCTS = [
   { key: 'bolt', label: 'bolts when threatened', anti: 'freezes when threatened', short: 'bolt at danger' },
   { key: 'hunt', label: 'hunts smaller prey', anti: 'avoids smaller creatures', short: 'hunt (predators)' },
   { key: 'school', label: 'seeks kin', anti: 'avoids kin', short: 'seek kin' },
+  { key: 'align', label: 'swims in step with kin', anti: 'swims against the school', short: 'swim in step' },
+  { key: 'court', label: 'courts mates', anti: 'shuns mates', short: 'court (sexual)' },
   { key: 'alarm', label: 'flashes at danger', anti: 'goes dark at danger', short: 'alarm flash' },
   { key: 'beacon', label: 'glows to kin', anti: 'goes dark near kin', short: 'glow to kin' },
 ];

@@ -1,7 +1,7 @@
 // Feature tests: persistence, determinism after load, DNA codes, interventions.
 // Usage: node test/features.mjs
 import { World, genomeToDNA, dnaToGenome } from '../src/sim.js';
-import { think, migrateWeights, N_IN, N_HID, N_OUT } from '../src/brain.js';
+import { think, migrateWeights, N_IN, N_HID, N_OUT, OUT, V2_INPUTS } from '../src/brain.js';
 
 let failed = 0;
 const check = (name, cond, info = '') => {
@@ -42,7 +42,10 @@ check('restored world stays alive', minPop >= 20, `min pop ${minPop}`);
 const c = w.creatures[0];
 const code = genomeToDNA(c.genome, w.species.get(c.species));
 const back = dnaToGenome(code);
-check('DNA round trip preserves weights', back.genome.w.every((v, i) => v === c.genome.w[i]));
+check(
+  'DNA round trip preserves the genome',
+  back.genome.w.every((v, i) => v === c.genome.w[i]) && back.genome.imm === c.genome.imm && back.genome.sexual === c.genome.sexual,
+);
 check('DNA carries species name', back.name === w.species.get(c.species).name, back.name);
 let threw = false;
 try {
@@ -83,10 +86,13 @@ check('no dangling parent links in the tree', orphans === 0, `${orphans} orphans
   check('reefs survive save/load', back.rocks.length === n && back.insideRock(r.W * 0.25, 100), `${back.rocks.length} rocks`);
 }
 
-// 7. legacy (20-input) brains migrate with identical behaviour
-{
-  const L_IN = 20, AT = 14;
-  const legacy = new Float32Array(L_IN * N_HID + (N_HID + 1) * N_OUT).map(() => Math.random() * 2 - 1);
+// 7. legacy brains (v1: 20 inputs, v2: 23 inputs, both 5 outputs) migrate with identical behaviour
+for (const [L_IN, map, label] of [
+  [20, (i) => (i < 14 ? i : i + 3), 'v1'],
+  [23, (i) => i, 'v2'],
+]) {
+  const L_OUT = 5;
+  const legacy = new Float32Array(L_IN * N_HID + (N_HID + 1) * L_OUT).map(() => Math.random() * 2 - 1);
   const legacyThink = (w, input, out) => {
     const hid = new Float32Array(N_HID);
     let k = 0;
@@ -95,7 +101,7 @@ check('no dangling parent links in the tree', orphans === 0, `${orphans} orphans
       for (let i = 0; i < L_IN; i++) s += input[i] * w[k++];
       hid[h] = Math.tanh(s);
     }
-    for (let o = 0; o < N_OUT; o++) {
+    for (let o = 0; o < L_OUT; o++) {
       let s = w[k++];
       for (let h = 0; h < N_HID; h++) s += hid[h] * w[k++];
       out[o] = Math.tanh(s);
@@ -103,19 +109,31 @@ check('no dangling parent links in the tree', orphans === 0, `${orphans} orphans
   };
   const mw = migrateWeights(legacy);
   let maxErr = 0;
+  let choicesOk = true;
   for (let trial = 0; trial < 50; trial++) {
     const li = new Float32Array(L_IN).map(() => Math.random() * 2 - 1);
-    const ni = new Float32Array(N_IN);
-    for (let i = 0; i < L_IN; i++) ni[i < AT ? i : i + (N_IN - L_IN)] = li[i];
-    ni[AT] = Math.random(); // the new prey inputs must have no effect
-    ni[AT + 1] = Math.random();
-    ni[AT + 2] = Math.random();
-    const lo = new Float32Array(N_OUT), no = new Float32Array(N_OUT);
+    // every sense the old brain never had gets a random value: it must have no effect
+    const ni = new Float32Array(N_IN).map(() => Math.random() * 2 - 1);
+    for (let i = 0; i < L_IN; i++) ni[map(i)] = li[i];
+    const lo = new Float32Array(L_OUT), no = new Float32Array(N_OUT);
     legacyThink(legacy, li, lo);
     think(mw, ni, new Float32Array(N_HID), no);
-    for (let o = 0; o < N_OUT; o++) maxErr = Math.max(maxErr, Math.abs(lo[o] - no[o]));
+    for (let o = 0; o < L_OUT; o++) maxErr = Math.max(maxErr, Math.abs(lo[o] - no[o]));
+    // new choices start in today's position: bite and mate on, give and clean off
+    if (!(no[OUT.bite] > 0 && no[OUT.mate] > 0 && no[OUT.give] < 0 && no[OUT.clean] < 0)) choicesOk = false;
   }
-  check('legacy brains migrate with identical behaviour', maxErr < 1e-6, `max error ${maxErr.toExponential(1)}`);
+  check(`${label} brains migrate with identical behaviour`, maxErr < 1e-6 && choicesOk, `max error ${maxErr.toExponential(1)}`);
+}
+
+// 9. new abilities start switched off in a fresh world
+{
+  const f = new World(5);
+  const g = f.creatures[0].genome;
+  let socialWeights = 0;
+  for (let h = 0; h < N_HID; h++) for (let i = V2_INPUTS; i < N_IN; i++) socialWeights += Math.abs(g.w[h * N_IN + i]);
+  check('fresh genomes start asexual with silent social senses', f.creatures.every((c) => c.genome.sexual === 0) && socialWeights === 0);
+  const imms = new Set(f.creatures.map((c) => c.genome.imm));
+  check('immune types vary between founders', imms.size > 50, `${imms.size} types`);
 }
 
 console.log(failed ? `\n${failed} check(s) failed` : '\nall feature checks passed');

@@ -1,4 +1,4 @@
-import { INPUT_LABELS, OUTPUT_LABELS, N_IN, N_HID, N_OUT, inputWeight, outputWeight } from './brain.js';
+import { INPUT_LABELS, INPUT_GROUPS, OUTPUT_LABELS, N_IN, N_HID, N_OUT, inputWeight, outputWeight } from './brain.js';
 import { INSTINCTS } from './probe.js';
 
 function fit(canvas) {
@@ -182,6 +182,18 @@ export function drawBrain(canvas, c, hue) {
   const labelW = 62;
   const colX = [labelW + 6, w * 0.6, w - 58];
   const ys = (n, i) => 8 + ((h - 16) * (i + 0.5)) / n;
+  // inputs are drawn in groups (food, peer, threat, prey, self, kin, mate & body)
+  const gap = 7;
+  const inY = new Float32Array(N_IN);
+  {
+    const step = (h - 16 - gap * (INPUT_GROUPS.length - 1)) / N_IN;
+    let i = 0;
+    let y = 8 + step / 2;
+    for (const n of INPUT_GROUPS) {
+      for (let k = 0; k < n; k++, i++) inY[i] = y + k * step;
+      y += n * step + gap;
+    }
+  }
 
   const act = (v) => {
     const a = Math.min(1, Math.abs(v));
@@ -198,7 +210,7 @@ export function drawBrain(canvas, c, hue) {
       ctx.strokeStyle = sig >= 0 ? `rgba(120,230,255,${a})` : `rgba(255,140,110,${a})`;
       ctx.lineWidth = 0.5 + Math.min(2, Math.abs(wt));
       ctx.beginPath();
-      ctx.moveTo(colX[0], ys(N_IN, i));
+      ctx.moveTo(colX[0], inY[i]);
       ctx.lineTo(colX[1], ys(N_HID, hI));
       ctx.stroke();
     }
@@ -228,11 +240,11 @@ export function drawBrain(canvas, c, hue) {
     ctx.stroke();
   };
 
-  ctx.font = '9.5px ui-monospace, monospace';
+  ctx.font = '9px ui-monospace, monospace';
   ctx.textBaseline = 'middle';
   for (let i = 0; i < N_IN; i++) {
-    const y = ys(N_IN, i);
-    node(colX[0], y, c.input[i], 3.5);
+    const y = inY[i];
+    node(colX[0], y, c.input[i], 3.2);
     ctx.fillStyle = 'rgba(200,230,240,0.6)';
     ctx.textAlign = 'right';
     ctx.fillText(INPUT_LABELS[i], colX[0] - 7, y);
@@ -527,6 +539,8 @@ const INSTINCT_COLORS = {
   bolt: '#5fb4ff',
   hunt: '#ff7a6b',
   school: '#c3a6ff',
+  align: '#6fffd2',
+  court: '#ff8fd0',
   alarm: '#ffe17a',
   beacon: '#ffb86b',
 };

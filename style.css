@@ -174,7 +174,7 @@ body.tall-chart { --river-h: 230px; }
 .instincts .chip i { position: absolute; left: 0; bottom: 0; height: 2px; background: currentColor; opacity: 0.8; }
 .instincts .chip.neg { opacity: 0.75; font-style: italic; }
 .instincts .none { font-size: 11px; color: var(--ink-dim); font-style: italic; }
-.brain { width: 100%; height: 300px; display: block; }
+.brain { width: 100%; height: 410px; display: block; }
 .legend { font-size: 10.5px; color: var(--ink-dim); text-align: center; }
 .legend .pos { color: #78e6ff; }
 .legend .neg { color: #ff8c6e; }

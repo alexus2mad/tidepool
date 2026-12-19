@@ -1,6 +1,6 @@
 // tidepool — simulation core. Pure logic, no DOM: runs in the browser and in Node.
 import { mulberry32, gauss, f32ToB64, b64ToF32 } from './rng.js';
-import { think, migrateWeights, N_IN, N_HID, N_OUT, N_WEIGHTS } from './brain.js';
+import { think, migrateWeights, N_IN, N_HID, N_OUT, N_WEIGHTS, IN, OUT, DEFAULT_BIAS, V2_INPUTS, V2_OUTPUTS, outputBiasIndex } from './brain.js';
 import { makeSpeciesName } from './names.js';
 import { probe, INSTINCT_THRESHOLD } from './probe.js';
 
@@ -32,28 +32,42 @@ const TREE_WORTHY = 6; // species reaching this population are kept forever for 
 const PELLET_ENERGY = 9;
 const CELL = 64;
 const TAU = Math.PI * 2;
-const SAVE_VERSION = 3; // v3 added the prey sense; v2 saves are migrated
+const SAVE_VERSION = 4; // v3 added the prey sense, v4 social senses and choices; older saves are migrated
 const PLAGUE_DURATION = 700;
 const IMMUNITY = 3000;
+// infection risk by number of immune loci that differ from the strain's target
+const IMM_RISK = [1, 0.4, 0.12, 0.04, 0.02];
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 
 // ---------------------------------------------------------------- genomes
 
+// Genome: body traits, a brain, and two v3 genes:
+//  sexual — the chance of seeking a mate instead of splitting alone (starts at 0)
+//  imm    — an immune type: 4 loci with 4 alleles each, packed into 8 bits
 export function randomGenome(rng) {
   const w = new Float32Array(N_WEIGHTS);
-  for (let i = 0; i < N_WEIGHTS; i++) w[i] = gauss(rng) * (randomGenome.scale ?? 0.35);
+  const scale = randomGenome.scale ?? 0.35;
+  // the senses and outputs that predate v3 start random; the new ones start switched off
+  for (let h = 0; h < N_HID; h++) for (let i = 0; i < V2_INPUTS; i++) w[h * N_IN + i] = gauss(rng) * scale;
+  for (let o = 0; o < V2_OUTPUTS; o++) {
+    const base = outputBiasIndex(o);
+    for (let k = 0; k <= N_HID; k++) w[base + k] = gauss(rng) * scale;
+  }
+  for (let o = V2_OUTPUTS; o < N_OUT; o++) w[outputBiasIndex(o)] = DEFAULT_BIAS[o] ?? 0;
   return {
     w,
     size: 3 + rng() * 3,
     sense: 60 + rng() * 80,
     diet: rng() < (randomGenome.predatorShare ?? 0.3) ? 0.4 + rng() * 0.5 : rng() * 0.3,
     osc: 0.01 + rng() * 0.08,
+    sexual: 0,
+    imm: (rng() * 256) | 0,
   };
 }
 
 export function cloneGenome(g) {
-  return { w: new Float32Array(g.w), size: g.size, sense: g.sense, diet: g.diet, osc: g.osc };
+  return { w: new Float32Array(g.w), size: g.size, sense: g.sense, diet: g.diet, osc: g.osc, sexual: g.sexual, imm: g.imm };
 }
 
 export function mutate(g, rng, rate) {
@@ -68,7 +82,18 @@ export function mutate(g, rng, rate) {
   c.sense = clamp(c.sense + gauss(rng) * 6 * rate, 30, 200);
   c.diet = clamp(c.diet + gauss(rng) * 0.035 * rate, 0, 1);
   c.osc = clamp(c.osc + gauss(rng) * 0.004 * rate, 0.004, 0.2);
+  if (rng() < 0.08 * rate) c.sexual = clamp(c.sexual + gauss(rng) * 0.08, 0, 1);
+  if (rng() < 0.02 * rate) {
+    const k = ((rng() * 4) | 0) * 2;
+    c.imm = (c.imm & ~(3 << k)) | (((rng() * 4) | 0) << k);
+  }
   return c;
+}
+
+// immune loci that differ between two immune types (0..4)
+export function immMismatch(a, b) {
+  const x = a ^ b;
+  return (x & 3 ? 1 : 0) + (x & 12 ? 1 : 0) + (x & 48 ? 1 : 0) + (x & 192 ? 1 : 0);
 }
 
 export function geneticDistance(a, b) {
@@ -78,16 +103,16 @@ export function geneticDistance(a, b) {
 }
 
 export function encodeGenome(g) {
-  return { w: f32ToB64(g.w), size: g.size, sense: g.sense, diet: g.diet, osc: g.osc };
+  return { w: f32ToB64(g.w), size: g.size, sense: g.sense, diet: g.diet, osc: g.osc, s: g.sexual, m: g.imm };
 }
 export function decodeGenome(o) {
   const w = migrateWeights(b64ToF32(o.w));
-  return { w, size: +o.size, sense: +o.sense, diet: +o.diet, osc: +o.osc };
+  return { w, size: +o.size, sense: +o.sense, diet: +o.diet, osc: +o.osc, sexual: clamp(+(o.s ?? 0), 0, 1), imm: (o.m ?? 0) & 255 };
 }
 
 // Shareable DNA codes: a creature's genome plus its species' name and colour.
 export function genomeToDNA(g, sp) {
-  const payload = JSON.stringify({ v: 2, n: sp?.name, h: sp?.hue, g: encodeGenome(g) });
+  const payload = JSON.stringify({ v: 3, n: sp?.name, h: sp?.hue, g: encodeGenome(g) });
   return 'TIDEPOOL-DNA:' + btoa(unescape(encodeURIComponent(payload)));
 }
 export function dnaToGenome(code) {
@@ -99,7 +124,7 @@ export function dnaToGenome(code) {
   } catch {
     throw new Error('That DNA code is damaged.');
   }
-  if (o.v !== 2) throw new Error('That DNA comes from an unknown version of tidepool.');
+  if (o.v !== 2 && o.v !== 3) throw new Error('That DNA comes from an unknown version of tidepool.');
   return { genome: decodeGenome(o.g), name: o.n, hue: o.h };
 }
 
@@ -410,7 +435,20 @@ export class World {
       sick: opts.sick ?? 0,
       immune: opts.immune ?? 0,
       cause: null,
+      hx: 1, // heading as a unit vector, kept in step with angle
+      hy: 0,
+      seeking: opts.seeking ?? 0, // ticks left looking for a mate (0 = not looking)
+      parasites: opts.parasites ?? 0,
+      sexSign: opts.sexSign ?? 0, // -1 male, +1 female, 0 neither
+      mateId: opts.mateId ?? null, // second parent, for sexually conceived creatures
+      bite: true,
+      mateOk: true,
+      give: 0,
+      clean: 0,
+      kinN: 0,
     };
+    c.hx = Math.cos(c.angle);
+    c.hy = Math.sin(c.angle);
     this.creatures.push(c);
     return c;
   }
@@ -571,8 +609,8 @@ export class World {
     const W = this.W, H = this.H, hW = W / 2, hH = H / 2;
     // Relative bearing of a stimulus at offset (dx, dy), without trig: rotate
     // the offset into the creature's frame using its heading's sin and cos.
-    const ch = Math.cos(c.angle);
-    const sh = Math.sin(c.angle);
+    const ch = c.hx;
+    const sh = c.hy;
 
     // nearest food + local density
     let best = s2;
@@ -617,6 +655,12 @@ export class World {
     let threat = null;
     let prey = null;
     let tdx = 0, tdy = 0, qdx = 0, qdy = 0;
+    // the kin around me: how many, where their centre is, which way they swim, how bright
+    let kinN = 0, kx = 0, ky = 0, khx = 0, khy = 0, kglow = 0;
+    // nearest kin that is also looking for a mate (and of a compatible sex)
+    let mbest = s2, mate = null, mdx = 0, mdy = 0;
+    const seeking = c.seeking > 0;
+    const mySex = c.sexSign;
     const mySp = c.species;
     const mySize = c.size;
     const spreading = c.sick > 0 && this.tick < (this.species.get(mySp).plagueUntil || 0);
@@ -642,9 +686,23 @@ export class World {
       // disease spreads between touching members of the same species
       if (spreading && !foreign && o.sick === 0 && o.immune <= 0) {
         const r = c.radius + o.radius + 8;
-        if (d2 < r * r && this.rng() < this.opts.plagueTransmit) o.sick = PLAGUE_DURATION;
+        if (d2 < r * r && this.rng() < this.opts.plagueTransmit * this.susceptibility(o)) o.sick = PLAGUE_DURATION;
       }
-      if (!foreign) return;
+      if (!foreign) {
+        kinN++;
+        kx += dx;
+        ky += dy;
+        khx += o.hx;
+        khy += o.hy;
+        kglow += o.glow;
+        if (seeking && o.seeking > 0 && d2 < mbest && (mySex === 0 || o.sexSign !== mySex)) {
+          mbest = d2;
+          mate = o;
+          mdx = dx;
+          mdy = dy;
+        }
+        return;
+      }
       if (d2 < pbest && o.size * 1.05 < mySize) {
         pbest = d2;
         prey = o;
@@ -691,11 +749,50 @@ export class World {
     inp[21] = Math.sin(c.age * c.genome.osc);
     inp[22] = 1;
 
+    // social senses
+    c.kinN = kinN;
+    inp[23] = kinN >= 6 ? 1 : kinN / 6;
+    if (kinN > 0) {
+      const kd = Math.sqrt(kx * kx + ky * ky);
+      if (kd > 1e-3) {
+        inp[24] = (ky * ch - kx * sh) / kd;
+        inp[25] = (kx * ch + ky * sh) / kd;
+      } else inp[24] = inp[25] = 0;
+      // mean heading of kin in my frame; its length is how aligned they are
+      inp[26] = (khy * ch - khx * sh) / kinN;
+      inp[27] = (khx * ch + khy * sh) / kinN;
+      inp[28] = kglow / kinN;
+    } else inp[24] = inp[25] = inp[26] = inp[27] = inp[28] = 0;
+    c.seeMate = mate;
+    if (mate) {
+      const d = Math.sqrt(mbest) || 1e-6;
+      inp[29] = (mdy * ch - mdx * sh) / d;
+      inp[30] = (mdx * ch + mdy * sh) / d;
+      inp[31] = 1 - d / sense;
+    } else inp[29] = inp[30] = inp[31] = 0;
+    inp[32] = seeking ? 1 : 0;
+    inp[33] = c.parasites;
+    inp[34] = c.sexSign;
+
     think(c.genome.w, inp, c.hid, c.out);
-    c.turn = c.out[0] * 0.16;
-    c.thrust = (c.out[1] + 1) * 0.5;
+    const out = c.out;
+    c.turn = out[OUT.turn] * 0.16;
+    c.thrust = (out[OUT.thrust] + 1) * 0.5;
     // glow only switches on above a threshold, so "dark" is the easy default
-    c.glow = Math.max(0, c.out[4]);
+    c.glow = Math.max(0, out[OUT.glow]);
+    // choices
+    c.bite = out[OUT.bite] > 0;
+    c.mateOk = out[OUT.mate] > 0;
+    c.give = out[OUT.give] > 0 ? out[OUT.give] : 0;
+    c.clean = out[OUT.clean] > 0 ? out[OUT.clean] : 0;
+  }
+
+  // How likely a creature is to catch its species' current plague: the strain
+  // is adapted to the commonest immune type, so rarer types mostly escape.
+  susceptibility(o) {
+    const sp = this.species.get(o.species);
+    if (!sp || sp.plagueImm === undefined) return 1;
+    return IMM_RISK[immMismatch(o.genome.imm, sp.plagueImm)];
   }
 
   act(c, idx) {
@@ -704,8 +801,12 @@ export class World {
     if (c.angle > Math.PI) c.angle -= TAU;
     else if (c.angle < -Math.PI) c.angle += TAU;
     const acc = (c.maxSpeed / 10) * c.thrust;
-    c.vx = (c.vx + Math.cos(c.angle) * acc) * 0.9;
-    c.vy = (c.vy + Math.sin(c.angle) * acc) * 0.9;
+    const hx = Math.cos(c.angle);
+    const hy = Math.sin(c.angle);
+    c.hx = hx;
+    c.hy = hy;
+    c.vx = (c.vx + hx * acc) * 0.9;
+    c.vy = (c.vy + hy * acc) * 0.9;
     this.currentAt(c.x, c.y);
     c.x = (c.x + c.vx + this.cx * 0.5 + W) % W;
     c.y = (c.y + c.vy + this.cy * 0.5 + H) % H;
@@ -740,9 +841,9 @@ export class World {
       });
     }
 
-    // predation
-    // predation: a sated predator doesn't kill (no surplus killing)
-    if (diet > 0.3 && c.energy < c.cap * this.opts.satiety) {
+    // predation: only when the brain chooses to bite, and a sated predator
+    // doesn't kill (no surplus killing)
+    if (diet > 0.3 && c.bite && c.energy < c.cap * this.opts.satiety) {
       const cs = this.creatures;
       this.creatureGrid.query(c.x, c.y, c.radius + 10, (j) => {
         if (j === idx || !c.alive) return;
@@ -779,6 +880,12 @@ export class World {
     if (share < this.opts.plagueShare || top.count < 40 || this.rng() > (share - this.opts.plagueShare + 0.1) * 1.5) return;
     const members = this.creatures.filter((c) => c.species === top.id && c.sick === 0 && c.immune <= 0);
     if (members.length < 10) return;
+    // the strain is adapted to the species' commonest immune type
+    const tally = new Map();
+    for (const c of members) tally.set(c.genome.imm, (tally.get(c.genome.imm) || 0) + 1);
+    let target = members[0].genome.imm;
+    for (const [imm, n] of tally) if (n > tally.get(target)) target = imm;
+    top.plagueImm = target;
     const seeds = Math.max(3, Math.round(members.length * 0.06));
     for (let i = 0; i < seeds; i++) members[Math.floor(this.rng() * members.length)].sick = PLAGUE_DURATION;
     top.plagueActive = true;
@@ -907,16 +1014,21 @@ export class World {
     let herb = 0, omni = 0, carn = 0;
     let size = 0, sense = 0, diet = 0, speed = 0, glow = 0;
     // instinct prevalence, from probing every brain (cached per genome)
-    const ins = { forage: 0, flee: 0, bolt: 0, hunt: 0, school: 0, alarm: 0, beacon: 0 };
-    let grazers = 0, hunters = 0;
+    const ins = { forage: 0, flee: 0, bolt: 0, hunt: 0, school: 0, align: 0, court: 0, alarm: 0, beacon: 0 };
+    let grazers = 0, hunters = 0, sexuals = 0;
     const T = INSTINCT_THRESHOLD;
     for (const c of this.creatures) {
       const p = probe(c.genome);
       if (p.forage > T) ins.forage++;
       if (p.bolt > T) ins.bolt++;
       if (p.school > T) ins.school++;
+      if (p.align > T) ins.align++;
       if (p.alarm > T) ins.alarm++;
       if (p.beacon > T) ins.beacon++;
+      if (c.genome.sexual > 0.25) {
+        sexuals++;
+        if (p.court > T) ins.court++;
+      }
       if (c.genome.diet < 0.3) {
         grazers++;
         if (p.flee > T) ins.flee++;
@@ -935,9 +1047,10 @@ export class World {
       glow += c.glow;
     }
     const n = Math.max(1, this.creatures.length);
-    for (const k of ['forage', 'bolt', 'school', 'alarm', 'beacon']) ins[k] /= n;
+    for (const k of ['forage', 'bolt', 'school', 'align', 'alarm', 'beacon']) ins[k] /= n;
     ins.flee = grazers >= 5 ? ins.flee / grazers : null;
     ins.hunt = hunters >= 5 ? ins.hunt / hunters : null;
+    ins.court = sexuals >= 5 ? ins.court / sexuals : null;
     const sp = [];
     for (const s of this.species.values()) if (s.extinct === null && s.count > 0) sp.push(s.id, s.count);
     this.history.push({
@@ -1181,12 +1294,13 @@ export class World {
         g: encodeGenome(c.genome),
         id: c.id, x: r1(c.x), y: r1(c.y), angle: c.angle, energy: c.energy, age: c.age, lifespan: c.lifespan, sick: c.sick, immune: c.immune,
         gen: c.gen, species: c.species, parentId: c.parentId, children: c.children, kills: c.kills, eaten: c.eaten,
+        seeking: c.seeking, parasites: c.parasites, sexSign: c.sexSign, mateId: c.mateId,
       })),
     };
   }
 
   static deserialize(o) {
-    if (!o || (o.v !== SAVE_VERSION && o.v !== 2)) throw new Error('incompatible save');
+    if (!o || ![2, 3, SAVE_VERSION].includes(o.v)) throw new Error('incompatible save');
     const w = new World(o.seed, o.opts, { empty: true });
     w.rng.setState(o.rng);
     Object.assign(w, {
