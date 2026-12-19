@@ -29,6 +29,27 @@ export function b64ToF32(b64) {
   return new Float32Array(bytes.buffer);
 }
 
+// Weights as 16-bit integers (1/2048 steps, range ±16): half the size of
+// float32 in saves and DNA codes; a restored weight differs by < 0.0003.
+const Q = 2048;
+export function quantToB64(arr) {
+  const q = new Int16Array(arr.length);
+  for (let i = 0; i < arr.length; i++) {
+    const v = Math.round(arr[i] * Q);
+    q[i] = v > 32767 ? 32767 : v < -32767 ? -32767 : v;
+  }
+  return f32ToB64(q);
+}
+export function b64ToQuant(b64) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const q = new Int16Array(bytes.buffer);
+  const out = new Float32Array(q.length);
+  for (let i = 0; i < q.length; i++) out[i] = q[i] / Q;
+  return out;
+}
+
 export function gauss(rng) {
   let u = 0;
   while (u === 0) u = rng();

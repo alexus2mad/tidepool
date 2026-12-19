@@ -1,0 +1,279 @@
+// The page's side of the simulation: a mirror of the world, rebuilt from the
+// host's snapshots, with just the parts the renderer, charts and panels read.
+// The Engine talks to the host in a Web Worker, or runs it on the page when
+// module workers are unavailable (old browsers, or a page opened from disk).
+import { CR } from './host.js';
+
+const TAU = Math.PI * 2;
+
+export class WorldView {
+  constructor() {
+    this.reset({});
+  }
+
+  reset(meta) {
+    this.ready = false;
+    this.tick = 0;
+    this.creatures = [];
+    this.byId = new Map();
+    this.foodXY = new Float32Array(0);
+    this.foodCount = 0;
+    this.flashes = [];
+    this.plumes = [];
+    this.vents = [];
+    this.rocks = [];
+    this.envT = null;
+    this.envCols = 48;
+    this.envRows = 30;
+    this.envVersion = 0;
+    this.species = new Map();
+    this.history = [];
+    this.events = [];
+    this.eventSeq = 0;
+    this.marks = [];
+    this.records = {};
+    this.liveRecords = {};
+    this.stats = { births: 0, deaths: 0, spawns: 0, kills: 0, maxGen: 0 };
+    this.flags = {};
+    this.opts = meta.opts || { seasonLength: 9000, seasons: 0.5, environment: true };
+    this.seed = 0;
+    this.W = this.opts.width || 2400;
+    this.H = this.opts.height || 1500;
+  }
+
+  // the same small geometry helpers the World has
+  wrapDx(d) {
+    const W = this.W;
+    return d > W / 2 ? d - W : d < -W / 2 ? d + W : d;
+  }
+  wrapDy(d) {
+    const H = this.H;
+    return d > H / 2 ? d - H : d < -H / 2 ? d + H : d;
+  }
+  wrapX(x) {
+    return ((x % this.W) + this.W) % this.W;
+  }
+  wrapY(y) {
+    return ((y % this.H) + this.H) % this.H;
+  }
+  current(x, y) {
+    const t = this.tick * 0.0004;
+    const sx = (x / this.W) * TAU;
+    const sy = (y / this.H) * TAU;
+    return [0.22 * Math.sin(sy * 2 + t) + 0.12 * Math.cos(sx + sy - t * 1.3), 0.22 * Math.cos(sx * 2 - t * 0.7) + 0.12 * Math.sin(sx - sy + t)];
+  }
+  plumeStrength(p) {
+    return p.peak * Math.sin(Math.PI * Math.min(1, p.age / p.life));
+  }
+  seasonPhase() {
+    return (this.tick % this.opts.seasonLength) / this.opts.seasonLength;
+  }
+  seasonName() {
+    const p = this.seasonPhase();
+    return p < 0.25 ? 'spring' : p < 0.5 ? 'summer' : p < 0.75 ? 'autumn' : 'winter';
+  }
+  year() {
+    return Math.floor(this.tick / this.opts.seasonLength) + 1;
+  }
+  livingSpecies() {
+    return [...this.species.values()].filter((s) => s.extinct === null && s.count > 0).sort((a, b) => b.count - a.count);
+  }
+  creatureAt(x, y, slop = 8) {
+    let best = null;
+    let bd = Infinity;
+    for (const c of this.creatures) {
+      const d = Math.hypot(this.wrapDx(c.x - x), this.wrapDy(c.y - y)) - c.radius;
+      if (d < slop && d < bd) {
+        bd = d;
+        best = c;
+      }
+    }
+    return best;
+  }
+  learnedShift(c) {
+    return c.shift || 0;
+  }
+
+  // Apply a snapshot. Creature objects are reused by id, so the page can keep
+  // holding the one it follows. Returns what happened to the followed creature.
+  applySnap(s) {
+    this.ready = true;
+    this.tick = s.tick;
+    const cr = s.cr;
+    const n = cr.length / CR;
+    const list = new Array(n);
+    const seen = new Map();
+    for (let i = 0, o = 0; i < n; i++, o += CR) {
+      const id = cr[o];
+      let c = this.byId.get(id);
+      if (!c) c = { id, genome: { diet: 0 }, cap: 1, alive: true };
+      c.x = cr[o + 1];
+      c.y = cr[o + 2];
+      c.angle = cr[o + 3];
+      c.size = c.radius = cr[o + 4];
+      c.species = cr[o + 5];
+      c.energy = cr[o + 6];
+      c.cap = 1;
+      c.glow = cr[o + 7];
+      c.thrust = cr[o + 8];
+      c.phase = cr[o + 9];
+      c.genome.diet = cr[o + 10];
+      const flags = cr[o + 11];
+      c.sick = flags & 1 ? 1 : 0;
+      c.seeking = flags & 2 ? 1 : 0;
+      c.parasites = cr[o + 12];
+      c.age = cr[o + 13];
+      c.alive = true;
+      list[i] = c;
+      seen.set(id, c);
+    }
+    for (const [id, c] of this.byId) if (!seen.has(id)) c.alive = false;
+    this.byId = seen;
+    this.creatures = list;
+    this.foodXY = s.food;
+    this.foodCount = s.food.length / 2;
+    this.flashes = s.flashes;
+    this.plumes = s.plumes;
+    this.vents = s.vents;
+    if (s.env) {
+      this.envT = s.env.T;
+      this.envCols = s.env.cols;
+      this.envRows = s.env.rows;
+      this.envVersion = s.env.version;
+    }
+    if (s.rocks) this.rocks = s.rocks.map(([x, y, r]) => ({ x, y, r }));
+    if (s.sum) this.applySummary(s.sum);
+    return s.sel ? this.applySelected(s.sel) : null;
+  }
+
+  applySelected(d) {
+    if (d.gone) return d;
+    const c = this.byId.get(d.id);
+    if (!c) return null;
+    Object.assign(c, d.f);
+    c.input = d.input;
+    c.hid = d.hid;
+    c.out = d.out;
+    c.shift = d.shift;
+    if (d.genome) {
+      c.genome = d.genome; // the whole genome, while it is followed
+      c.w = d.genome.w;
+    }
+    if (d.w) c.w = d.w;
+    const at = (p) => (p ? { x: p[0], y: p[1], alive: true, species: p[2] } : null);
+    c.seeFood = at(d.senses.food);
+    c.seePeer = at(d.senses.peer);
+    c.seeThreat = at(d.senses.threat);
+    c.seePrey = at(d.senses.prey);
+    c.seeMate = at(d.senses.mate);
+    return { creature: c, heir: d.heir, cause: d.cause };
+  }
+
+  applySummary(m) {
+    this.stats = m.stats;
+    this.records = m.records;
+    this.liveRecords = m.liveRecords;
+    this.flags = m.flags;
+    this.marks = m.marks;
+    this.opts = m.opts;
+    this.seed = m.seed;
+    this.W = m.W;
+    this.H = m.H;
+    this.envCols = m.envCols;
+    this.envRows = m.envRows;
+    const sp = new Map();
+    for (const s of m.species) sp.set(s.id, s);
+    this.species = sp;
+    if (m.history.reset) this.history = m.history.entries.slice();
+    else if (m.history.entries.length) this.history.push(...m.history.entries);
+    if (m.events.length) {
+      this.events.push(...m.events);
+      if (this.events.length > 400) this.events.splice(0, this.events.length - 400);
+    }
+    this.eventSeq = m.eventSeq;
+  }
+}
+
+export class Engine {
+  constructor(handlers) {
+    this.handlers = handlers;
+    this.view = new WorldView();
+    this.pending = false;
+    this.readySeen = false;
+    this.queue = []; // messages for a host that is still starting
+    this.early = []; // everything sent before the first 'ready', replayed if the worker fails
+    this.mode = 'worker';
+    try {
+      this.worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+      this.worker.onmessage = (e) => this.receive(e.data);
+      this.worker.onerror = (e) => {
+        if (!this.readySeen) {
+          if (e.preventDefault) e.preventDefault();
+          this.usePage();
+        } else this.handlers.onError?.(e.message || 'The simulation stopped.');
+      };
+    } catch {
+      this.usePage();
+    }
+  }
+
+  async usePage() {
+    if (this.mode === 'page') return;
+    this.mode = 'page';
+    if (this.worker) this.worker.terminate();
+    this.worker = null;
+    const { SimHost } = await import('./host.js');
+    this.host = new SimHost((m) => this.receive(m));
+    const replay = [...this.early, ...this.queue];
+    this.queue = [];
+    this.pending = false;
+    for (const m of replay) this.host.handle(m);
+  }
+
+  send(msg) {
+    if (!this.readySeen && msg.type !== 'frame') this.early.push(msg);
+    if (this.worker) this.worker.postMessage(msg);
+    else if (this.host) this.host.handle(msg);
+    else this.queue.push(msg);
+  }
+
+  cmd(op, args) {
+    this.send({ type: 'cmd', op, args });
+  }
+
+  requestFrame() {
+    if (this.pending || !this.readySeen) return;
+    this.pending = true;
+    this.send({ type: 'frame' });
+  }
+
+  receive(m) {
+    switch (m.type) {
+      case 'ready':
+        this.readySeen = true;
+        this.early = [];
+        this.pending = false;
+        this.view.reset(m);
+        this.handlers.onReady?.(m);
+        break;
+      case 'snap': {
+        this.pending = false;
+        const sel = this.view.applySnap(m);
+        this.handlers.onSnap?.(m, sel);
+        break;
+      }
+      case 'saved':
+        this.handlers.onSaved?.(m);
+        break;
+      case 'introduced':
+        this.handlers.onIntroduced?.(m);
+        break;
+      case 'warn':
+        this.handlers.onWarn?.(m.message);
+        break;
+      case 'error':
+        this.handlers.onError?.(m.message);
+        break;
+    }
+  }
+}

@@ -68,16 +68,26 @@ export class SpeciesRiver {
       return;
     }
 
+    // history entries list species as (id, count, hue) triplets; older saves as (id, count) pairs
+    const rows = hist.map((s) => {
+      if (s.s3) return s.s3;
+      const out = [];
+      const sp = s.sp || [];
+      for (let k = 0; k < sp.length; k += 2) out.push(sp[k], sp[k + 1], world.species.get(sp[k])?.hue ?? 200);
+      return out;
+    });
     // collect species that ever reached a meaningful size, ordered by birth (id)
     const peak = new Map();
+    const hueOf = new Map();
     let maxPop = 1;
-    for (const s of hist) {
+    for (const r of rows) {
       let total = 0;
-      for (let k = 0; k < s.sp.length; k += 2) {
-        const id = s.sp[k];
-        const n = s.sp[k + 1];
+      for (let k = 0; k < r.length; k += 3) {
+        const id = r[k];
+        const n = r[k + 1];
         total += n;
         if ((peak.get(id) || 0) < n) peak.set(id, n);
+        hueOf.set(id, r[k + 2]);
       }
       if (total > maxPop) maxPop = total;
     }
@@ -90,12 +100,12 @@ export class SpeciesRiver {
     const counts = new Float32Array(N * S);
     const totals = new Float32Array(N);
     for (let i = 0; i < N; i++) {
-      const sp = hist[i].sp;
-      for (let k = 0; k < sp.length; k += 2) {
-        const j = idIndex.get(sp[k]);
+      const r = rows[i];
+      for (let k = 0; k < r.length; k += 3) {
+        const j = idIndex.get(r[k]);
         if (j !== undefined) {
-          counts[i * S + j] = sp[k + 1];
-          totals[i] += sp[k + 1];
+          counts[i * S + j] = r[k + 1];
+          totals[i] += r[k + 1];
         }
       }
     }
@@ -128,7 +138,7 @@ export class SpeciesRiver {
         for (let i = f0; i <= l1; i++) ctx.lineTo(xs(i), top[i]);
         for (let i = l1; i >= f0; i--) ctx.lineTo(xs(i), lower[i]);
         ctx.closePath();
-        const hue = sp ? sp.hue : 200;
+        const hue = sp ? sp.hue : hueOf.get(id) ?? 200; // forgotten species keep their colour
         const alive = sp && sp.extinct === null;
         const dim = hoverSpecies !== null && hoverSpecies !== id;
         ctx.fillStyle = `hsla(${hue},${alive ? 70 : 45}%,${alive ? 58 : 45}%,${dim ? 0.18 : alive ? 0.92 : 0.6})`;

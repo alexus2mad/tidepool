@@ -1,5 +1,5 @@
 // tidepool — simulation core. Pure logic, no DOM: runs in the browser and in Node.
-import { mulberry32, gauss, f32ToB64, b64ToF32 } from './rng.js';
+import { mulberry32, gauss, f32ToB64, b64ToF32, quantToB64, b64ToQuant } from './rng.js';
 import { think, migrateWeights, N_IN, N_HID, N_OUT, N_WEIGHTS, IN, OUT, DEFAULT_BIAS, V2_INPUTS, V2_OUTPUTS, outputBiasIndex, N_BLOCKS, BLOCK_OF } from './brain.js';
 import { makeSpeciesName } from './names.js';
 import { probe, INSTINCT_THRESHOLD } from './probe.js';
@@ -101,6 +101,37 @@ const LEARN_OUTS = [OUT.turn, OUT.thrust];
 const PLASTIC = Int32Array.from(LEARN_OUTS.flatMap((o) => Array.from({ length: N_HID + 1 }, (_, k) => outputBiasIndex(o) + k)));
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+// round an object's numbers to 3 decimals (history entries are kept for the whole run)
+const round3 = (o) => {
+  for (const k in o) if (typeof o[k] === 'number') o[k] = Math.round(o[k] * 1000) / 1000;
+  return o;
+};
+
+// History is saved column by column: the same keys in every entry made it
+// the second-largest part of a save.
+const H_TOP = ['tick', 'pop', 'food', 'herb', 'omni', 'carn'];
+function packHistory(hist) {
+  const tr = [...new Set(hist.flatMap((h) => Object.keys(h.tr || {})))];
+  const ins = [...new Set(hist.flatMap((h) => Object.keys(h.ins || {})))];
+  const rows = hist.map((h) => [...H_TOP.map((k) => h[k]), ...tr.map((k) => h.tr?.[k] ?? null), ...ins.map((k) => h.ins?.[k] ?? null), h.s3 || null, h.s3 ? null : h.sp || null]);
+  return { packed: 1, tr, ins, rows };
+}
+function unpackHistory(o) {
+  if (!o || Array.isArray(o)) return o || []; // older saves stored entries as they are
+  return o.rows.map((r) => {
+    const h = {};
+    let i = 0;
+    for (const k of H_TOP) h[k] = r[i++];
+    h.tr = {};
+    for (const k of o.tr) h.tr[k] = r[i++];
+    h.ins = {};
+    for (const k of o.ins) h.ins[k] = r[i++];
+    const s3 = r[i++], sp = r[i++];
+    if (s3) h.s3 = s3;
+    else if (sp) h.sp = sp;
+    return h;
+  });
+}
 
 // ---------------------------------------------------------------- genomes
 
@@ -244,10 +275,12 @@ export function geneticDistance(a, b) {
 }
 
 export function encodeGenome(g) {
-  return { w: f32ToB64(g.w), size: g.size, sense: g.sense, diet: g.diet, osc: g.osc, s: g.sexual, m: g.imm, tO: g.tOpt, tW: g.tWidth, tx: g.tox, l: g.learn };
+  // weights as 16-bit steps of 1/2048 (half the size of float32; older saves use w)
+  const r4 = (v) => Math.round(v * 10000) / 10000;
+  return { q: quantToB64(g.w), size: r4(g.size), sense: r4(g.sense), diet: r4(g.diet), osc: r4(g.osc), s: r4(g.sexual), m: g.imm, tO: r4(g.tOpt), tW: r4(g.tWidth), tx: r4(g.tox), l: r4(g.learn) };
 }
 export function decodeGenome(o) {
-  const w = migrateWeights(b64ToF32(o.w));
+  const w = migrateWeights(o.q ? b64ToQuant(o.q) : b64ToF32(o.w));
   return { w, size: +o.size, sense: +o.sense, diet: +o.diet, osc: +o.osc, sexual: clamp(+(o.s ?? 0), 0, 1), imm: (o.m ?? 0) & 255, tOpt: clamp(+(o.tO ?? 0.5), 0, 1), tWidth: clamp(+(o.tW ?? 0.18), 0.05, 0.5), tox: clamp(+(o.tx ?? 0), 0, 1), learn: clamp(+(o.l ?? 0), 0, 1) };
 }
 
@@ -1020,26 +1053,42 @@ export class World {
     let bdx = 0;
     let bdy = 0;
     let dense = 0;
-    this.foodGrid.query(x, y, sense, (j) => {
-      const f = food[j];
-      if (!f.alive) return;
-      let dx = f.x - x;
-      if (dx > hW) dx -= W;
-      else if (dx < -hW) dx += W;
-      let dy = f.y - y;
-      if (dy > hH) dy -= H;
-      else if (dy < -hH) dy += H;
-      const d2 = dx * dx + dy * dy;
-      if (d2 < s2) {
-        dense++;
-        if (d2 < best) {
-          best = d2;
-          bi = j;
-          bdx = dx;
-          bdy = dy;
+    // (the grid loops are written out inline: calling a function per neighbour
+    // was about a quarter of all simulation time)
+    const fg = this.foodGrid;
+    const gCols = fg.cols, gRows = fg.rows;
+    const gcx = Math.floor(x / CELL), gcy = Math.floor(y / CELL);
+    const span = Math.min(Math.ceil(sense / CELL), (Math.min(gCols, gRows) / 2) | 0);
+    {
+      const start = fg.start, items = fg.items;
+      for (let oy = -span; oy <= span; oy++) {
+        const row = (((gcy + oy) % gRows) + gRows) % gRows;
+        for (let ox = -span; ox <= span; ox++) {
+          const cell = row * gCols + ((((gcx + ox) % gCols) + gCols) % gCols);
+          for (let k = start[cell], e = start[cell + 1]; k < e; k++) {
+            const j = items[k];
+            const f = food[j];
+            if (!f.alive) continue;
+            let dx = f.x - x;
+            if (dx > hW) dx -= W;
+            else if (dx < -hW) dx += W;
+            let dy = f.y - y;
+            if (dy > hH) dy -= H;
+            else if (dy < -hH) dy += H;
+            const d2 = dx * dx + dy * dy;
+            if (d2 < s2) {
+              dense++;
+              if (d2 < best) {
+                best = d2;
+                bi = j;
+                bdx = dx;
+                bdy = dy;
+              }
+            }
+          }
         }
       }
-    });
+    }
     c.seeFood = bi >= 0 ? food[bi] : null;
     if (bi >= 0) {
       const d = Math.sqrt(best) || 1e-6;
@@ -1070,75 +1119,86 @@ export class World {
     const mySize = c.size;
     const spreading = c.sick > 0 && this.tick < (this.species.get(mySp).plagueUntil || 0);
     const para = c.parasites;
-    this.creatureGrid.query(x, y, sense, (j) => {
-      if (j === idx) return;
-      const o = cs[j];
-      if (!o.alive) return;
-      let dx = o.x - x;
-      if (dx > hW) dx -= W;
-      else if (dx < -hW) dx += W;
-      let dy = o.y - y;
-      if (dy > hH) dy -= H;
-      else if (dy < -hH) dy += H;
-      const d2 = dx * dx + dy * dy;
-      if (d2 >= s2) return;
-      // parasites pass between touching bodies (less readily to other species)
-      if (para > 0.2 && o.parasites < 0.02) {
-        const r = c.radius + o.radius + 4;
-        if (d2 < r * r) {
-          const risk = IMM_RISK[immMismatch(o.genome.imm, c.pStrain)] * (o.species === mySp ? 1 : 0.25);
-          if (this.rng() < this.opts.parasiteTransmit * para * risk) this.infect(o, c.pStrain);
+    const cg = this.creatureGrid;
+    {
+      const start = cg.start, items = cg.items;
+      for (let oy = -span; oy <= span; oy++) {
+        const row = (((gcy + oy) % gRows) + gRows) % gRows;
+        for (let ox = -span; ox <= span; ox++) {
+          const cell = row * gCols + ((((gcx + ox) % gCols) + gCols) % gCols);
+          for (let k = start[cell], e = start[cell + 1]; k < e; k++) {
+            const j = items[k];
+            if (j === idx) continue;
+            const o = cs[j];
+            if (!o.alive) continue;
+            let dx = o.x - x;
+            if (dx > hW) dx -= W;
+            else if (dx < -hW) dx += W;
+            let dy = o.y - y;
+            if (dy > hH) dy -= H;
+            else if (dy < -hH) dy += H;
+            const d2 = dx * dx + dy * dy;
+            if (d2 >= s2) continue;
+            // parasites pass between touching bodies (less readily to other species)
+            if (para > 0.2 && o.parasites < 0.02) {
+              const r = c.radius + o.radius + 4;
+              if (d2 < r * r) {
+                const risk = IMM_RISK[immMismatch(o.genome.imm, c.pStrain)] * (o.species === mySp ? 1 : 0.25);
+                if (this.rng() < this.opts.parasiteTransmit * para * risk) this.infect(o, c.pStrain);
+              }
+            }
+            if (d2 < best) {
+              best = d2;
+              peer = o;
+              bdx = dx;
+              bdy = dy;
+            }
+            const foreign = o.species !== mySp;
+            // disease spreads between touching members of the same species
+            if (spreading && !foreign && o.sick === 0 && o.immune <= 0) {
+              const r = c.radius + o.radius + 8;
+              if (d2 < r * r && this.rng() < this.opts.plagueTransmit * this.susceptibility(o)) o.sick = PLAGUE_DURATION;
+            }
+            if (!foreign) {
+              kinN++;
+              kx += dx;
+              ky += dy;
+              khx += o.hx;
+              khy += o.hy;
+              kglow += o.glow;
+              if (d2 < SCHOOL_R2) {
+                kinClose++;
+                // in the wake: ahead of me, heading roughly my way
+                const along = dx * ch + dy * sh;
+                if (along > 0 && along * along > d2 * 0.7 && o.hx * ch + o.hy * sh > 0.7) draft = 1;
+              }
+              if (
+                seeking && d2 < mbest && o.mateOk && o.age > 150 && o.sick === 0 && o.energy > o.cap * 0.5 &&
+                (mySex === 0 || o.sexSign !== mySex) && quickDistance(c.genome, o.genome) < COMPAT
+              ) {
+                mbest = d2;
+                mate = o;
+                mdx = dx;
+                mdy = dy;
+              }
+              continue;
+            }
+            if (d2 < pbest && o.size * 1.05 < mySize) {
+              pbest = d2;
+              prey = o;
+              qdx = dx;
+              qdy = dy;
+            }
+            if (d2 < tbest && o.genome.diet > 0.3 && o.size > mySize * 1.05) {
+              tbest = d2;
+              threat = o;
+              tdx = dx;
+              tdy = dy;
+            }
+          }
         }
       }
-      if (d2 < best) {
-        best = d2;
-        peer = o;
-        bdx = dx;
-        bdy = dy;
-      }
-      const foreign = o.species !== mySp;
-      // disease spreads between touching members of the same species
-      if (spreading && !foreign && o.sick === 0 && o.immune <= 0) {
-        const r = c.radius + o.radius + 8;
-        if (d2 < r * r && this.rng() < this.opts.plagueTransmit * this.susceptibility(o)) o.sick = PLAGUE_DURATION;
-      }
-      if (!foreign) {
-        kinN++;
-        kx += dx;
-        ky += dy;
-        khx += o.hx;
-        khy += o.hy;
-        kglow += o.glow;
-        if (d2 < SCHOOL_R2) {
-          kinClose++;
-          // in the wake: ahead of me, heading roughly my way
-          const along = dx * ch + dy * sh;
-          if (along > 0 && along * along > d2 * 0.7 && o.hx * ch + o.hy * sh > 0.7) draft = 1;
-        }
-        if (
-          seeking && d2 < mbest && o.mateOk && o.age > 150 && o.sick === 0 && o.energy > o.cap * 0.5 &&
-          (mySex === 0 || o.sexSign !== mySex) && quickDistance(c.genome, o.genome) < COMPAT
-        ) {
-          mbest = d2;
-          mate = o;
-          mdx = dx;
-          mdy = dy;
-        }
-        return;
-      }
-      if (d2 < pbest && o.size * 1.05 < mySize) {
-        pbest = d2;
-        prey = o;
-        qdx = dx;
-        qdy = dy;
-      }
-      if (d2 < tbest && o.genome.diet > 0.3 && o.size > mySize * 1.05) {
-        tbest = d2;
-        threat = o;
-        tdx = dx;
-        tdy = dy;
-      }
-    });
+    }
     c.seePeer = peer;
     c.seeThreat = threat;
     c.seePrey = prey;
@@ -1202,15 +1262,25 @@ export class World {
 
     // the water: warmth relative to my comfort, toxicity, and which way each rises
     if (this.opts.environment) {
-      this.envSample(x, y);
-      c.temp = this.eT;
-      c.toxHere = this.eX;
-      inp[35] = clamp((this.eT - c.genome.tOpt) / 0.3, -1, 1);
-      inp[36] = clamp((this.eTgy * ch - this.eTgx * sh) * 12, -1, 1);
-      inp[37] = clamp((this.eTgx * ch + this.eTgy * sh) * 12, -1, 1);
-      inp[38] = this.eX;
-      inp[39] = clamp((this.eXgy * ch - this.eXgx * sh) * 10, -1, 1);
-      inp[40] = clamp((this.eXgx * ch + this.eXgy * sh) * 10, -1, 1);
+      // the maps change only every 30 ticks, so each creature re-reads them every
+      // 4 ticks (staggered); its gradients still turn with it every tick
+      if (((this.tick + c.id) & 3) === 0 || !c.envG) {
+        this.envSample(x, y);
+        c.temp = this.eT;
+        c.toxHere = this.eX;
+        const g = c.envG || (c.envG = new Float32Array(4));
+        g[0] = this.eTgx;
+        g[1] = this.eTgy;
+        g[2] = this.eXgx;
+        g[3] = this.eXgy;
+      }
+      const g = c.envG;
+      inp[35] = clamp((c.temp - c.genome.tOpt) / 0.3, -1, 1);
+      inp[36] = clamp((g[1] * ch - g[0] * sh) * 12, -1, 1);
+      inp[37] = clamp((g[0] * ch + g[1] * sh) * 12, -1, 1);
+      inp[38] = c.toxHere;
+      inp[39] = clamp((g[3] * ch - g[2] * sh) * 10, -1, 1);
+      inp[40] = clamp((g[2] * ch + g[3] * sh) * 10, -1, 1);
     } else inp[35] = inp[36] = inp[37] = inp[38] = inp[39] = inp[40] = 0;
 
     if (this.opts.learning && c.genome.learn > 0.005) this.learn(c);
@@ -1361,19 +1431,28 @@ export class World {
     // grazing
     if (diet < 0.92) {
       const food = this.food;
-      this.foodGrid.query(c.x, c.y, reach, (j) => {
-        const f = food[j];
-        if (!f.alive) return;
+      const fg = this.foodGrid, start = fg.start, items = fg.items, gCols = fg.cols, gRows = fg.rows;
+      const gcx = Math.floor(c.x / CELL), gcy = Math.floor(c.y / CELL);
+      const reach2 = reach * reach;
+      for (let oy = -1; oy <= 1; oy++) {
+        const row = (((gcy + oy) % gRows) + gRows) % gRows;
+        for (let ox = -1; ox <= 1; ox++) {
+          const cell = row * gCols + ((((gcx + ox) % gCols) + gCols) % gCols);
+          for (let k = start[cell], e = start[cell + 1]; k < e; k++) {
+        const f = food[items[k]];
+        if (!f.alive) continue;
         const dx = this.wrapDx(f.x - c.x);
         const dy = this.wrapDy(f.y - c.y);
-        if (dx * dx + dy * dy < reach * reach) {
+        if (dx * dx + dy * dy < reach2) {
           f.alive = false;
           const got = f.e * (1 - Math.pow(diet, this.opts.grazeExp)) * 1.1;
           c.energy = Math.min(c.cap, c.energy + got);
           c.gain += got;
           c.eaten++;
         }
-      });
+          }
+        }
+      }
     }
 
     // predation: only when the brain chooses to bite, and a sated predator
@@ -1687,34 +1766,36 @@ export class World {
     if (changed) this.updateSpecies();
   }
 
-  // Forget tiny extinct lineages so memory stays bounded, re-parenting their
-  // descendants so the tree of life stays connected.
+  // Keep species memory bounded: every living species and its ancestry (so
+  // the tree of life stays connected), the archive's lineages, and then the
+  // most successful extinct species. The history charts carry their own
+  // colours, so forgotten species still draw. (Before, history kept every
+  // sampled species alive: 6-9k records after 800k ticks, growing forever.)
   pruneSpecies() {
+    const MAX = this.opts.maxSpecies ?? 800;
+    if (this.species.size <= MAX) return;
     const keep = new Set();
-    for (const h of this.history) for (let k = 0; k < h.sp.length; k += 2) keep.add(h.sp[k]);
-    for (const a of this.archive) keep.add(a.species);
-    // On very long runs, raise the bar for remembering extinct species so the
-    // tree (and the save file) stays bounded.
-    const MAX_SPECIES = this.opts.maxSpecies ?? 1200;
-    let bar = TREE_WORTHY;
-    const forgettable = (sp, id) => sp.extinct !== null && !keep.has(id);
-    const survivors = (b) => {
-      let n = 0;
-      for (const [id, sp] of this.species) if (!(forgettable(sp, id) && sp.peak < b)) n++;
-      return n;
-    };
-    while (survivors(bar) > MAX_SPECIES && bar < 1e6) bar *= 2;
-    const doomed = [];
-    for (const [id, sp] of this.species) {
-      if (forgettable(sp, id) && sp.peak < bar) doomed.push(id);
+    for (const sp of this.species.values()) {
+      if (sp.extinct !== null) continue;
+      let cur = sp;
+      for (let g = 0; cur && !keep.has(cur.id) && g < 100000; g++) {
+        keep.add(cur.id);
+        cur = cur.parent !== null ? this.species.get(cur.parent) : null;
+      }
     }
-    if (!doomed.length) return;
-    const doomedSet = new Set(doomed);
+    for (const a of this.archive) keep.add(a.species);
+    const rest = [];
+    for (const sp of this.species.values()) if (!keep.has(sp.id)) rest.push(sp);
+    rest.sort((x, y) => y.peak - x.peak || y.born - x.born);
+    for (let i = 0, room = MAX - keep.size; i < room && i < rest.length; i++) keep.add(rest[i].id);
+    const doomed = new Set();
+    for (const id of this.species.keys()) if (!keep.has(id)) doomed.add(id);
+    if (!doomed.size) return;
     const resolve = (pid) => {
-      while (pid !== null && doomedSet.has(pid)) pid = this.species.get(pid).parent;
+      while (pid !== null && doomed.has(pid)) pid = this.species.get(pid).parent;
       return pid;
     };
-    for (const sp of this.species.values()) if (sp.parent !== null && doomedSet.has(sp.parent)) sp.parent = resolve(sp.parent);
+    for (const sp of this.species.values()) if (sp.parent !== null && doomed.has(sp.parent)) sp.parent = resolve(sp.parent);
     for (const id of doomed) this.species.delete(id);
   }
 
@@ -1765,8 +1846,9 @@ export class World {
     ins.flee = grazers >= 5 ? ins.flee / grazers : null;
     ins.hunt = hunters >= 5 ? ins.hunt / hunters : null;
     ins.court = sexuals >= 5 ? ins.court / sexuals : null;
-    const sp = [];
-    for (const s of this.species.values()) if (s.extinct === null && s.count > 0) sp.push(s.id, s.count);
+    // species with at least two members, as (id, count, hue) triplets
+    const s3 = [];
+    for (const s of this.species.values()) if (s.extinct === null && s.count > 1) s3.push(s.id, s.count, Math.round(s.hue));
     // share of births since the last record that had two parents
     const births = this.stats.births;
     const sexB = this.stats.sexBirths || 0;
@@ -1779,9 +1861,9 @@ export class World {
       pop: this.creatures.length,
       food: this.food.length,
       herb, omni, carn,
-      tr: { size: size / n, sense: sense / n, diet: diet / n, speed: speed / n, glow: glow / n, sex: dB > 0 ? dS / dB : 0, tox: toxR / n, tOpt: tOpt / n, learn: learnG / n },
-      ins,
-      sp,
+      tr: round3({ size: size / n, sense: sense / n, diet: diet / n, speed: speed / n, glow: glow / n, sex: dB > 0 ? dS / dB : 0, tox: toxR / n, tOpt: tOpt / n, learn: learnG / n }),
+      ins: round3(ins),
+      s3,
     });
     // Adaptive resolution: keep the whole history, halving resolution when it gets long.
     if (this.history.length > 720) {
@@ -1987,6 +2069,7 @@ export class World {
   // ------------------------------------------------------------ persistence
   serialize() {
     const r1 = (v) => Math.round(v * 10) / 10;
+    const r4 = (v) => Math.round(v * 10000) / 10000;
     const food = [];
     for (const f of this.food) if (f.alive) food.push(r1(f.x), r1(f.y), f.e);
     return {
@@ -2005,20 +2088,26 @@ export class World {
       flags: this.flags,
       events: this.events.slice(-150),
       eventSeq: this.eventSeq,
-      history: this.history,
+      history: packHistory(this.history),
       vents: this.vents,
       firstCell: this.firstCell ? encodeGenome(this.firstCell) : null,
       plumes: this.plumes,
       envPhase: this.envPhase,
       rocks: this.rocks.flatMap((k) => [Math.round(k.x), Math.round(k.y), k.r]),
       food,
-      species: [...this.species.values()].map(({ _n, rep, ...s }) => ({ ...s, rep: rep ? encodeGenome(rep) : null })),
+      // species records without their per-tick scratch fields (_n, _diet...), numbers rounded
+      species: [...this.species.values()].map(({ rep, ...s }) => {
+        const o = {};
+        for (const k in s) if (k[0] !== '_') o[k] = typeof s[k] === 'number' && !Number.isInteger(s[k]) ? Math.round(s[k] * 1000) / 1000 : s[k];
+        o.rep = rep ? encodeGenome(rep) : null;
+        return o;
+      }),
       archive: this.archive.slice(0, 40).map((a) => ({ g: encodeGenome(a.genome), species: a.species, score: a.score })),
       creatures: this.creatures.map((c) => ({
         g: encodeGenome(c.genome),
-        id: c.id, x: r1(c.x), y: r1(c.y), angle: c.angle, energy: c.energy, age: c.age, lifespan: c.lifespan, sick: c.sick, immune: c.immune,
+        id: c.id, x: r1(c.x), y: r1(c.y), angle: r4(c.angle), energy: r4(c.energy), age: c.age, lifespan: r1(c.lifespan), sick: c.sick, immune: c.immune,
         gen: c.gen, species: c.species, parentId: c.parentId, children: c.children, kills: c.kills, eaten: c.eaten,
-        seeking: c.seeking, moodFor: c.moodFor, burden: c.burden, learned: c.w !== c.genome.w ? f32ToB64(Float32Array.from(PLASTIC, (i) => c.w[i])) : null, trace: c.trace ? f32ToB64(c.trace) : null, parasites: c.parasites, pStrain: c.pStrain, sexSign: c.sexSign, mateId: c.mateId,
+        seeking: c.seeking, moodFor: c.moodFor, burden: r4(c.burden), learned: c.w !== c.genome.w ? f32ToB64(Float32Array.from(PLASTIC, (i) => c.w[i])) : null, trace: c.trace ? f32ToB64(c.trace) : null, parasites: r4(c.parasites), pStrain: c.pStrain, sexSign: c.sexSign, mateId: c.mateId,
       })),
     };
   }
@@ -2038,7 +2127,7 @@ export class World {
       flags: o.flags || {},
       events: o.events,
       eventSeq: o.eventSeq,
-      history: o.history,
+      history: unpackHistory(o.history),
       vents: o.vents,
       rocks: [],
     });

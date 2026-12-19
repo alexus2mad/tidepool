@@ -44,7 +44,8 @@ const code = genomeToDNA(c.genome, w.species.get(c.species));
 const back = dnaToGenome(code);
 check(
   'DNA round trip preserves the genome',
-  back.genome.w.every((v, i) => v === c.genome.w[i]) && back.genome.imm === c.genome.imm && back.genome.sexual === c.genome.sexual,
+  // weights travel as 16-bit steps of 1/2048, so they come back within 1/4096
+  back.genome.w.every((v, i) => Math.abs(v - c.genome.w[i]) <= 1 / 4096 + 1e-7) && back.genome.imm === c.genome.imm && Math.abs(back.genome.sexual - c.genome.sexual) < 1e-4,
 );
 check('DNA carries species name', back.name === w.species.get(c.species).name, back.name);
 let threw = false;
