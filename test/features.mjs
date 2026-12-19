@@ -94,6 +94,7 @@ for (const [L_IN, L_OUT, map, label] of [
   [23, 5, (i) => i, 'v2'],
   [35, 9, (i) => i, 'v3'],
   [41, 9, (i) => i, 'v3 env'],
+  [42, 9, (i) => i, 'v3 bloom'],
 ]) {
   const legacy = new Float32Array(L_IN * N_HID + (N_HID + 1) * L_OUT).map(() => Math.random() * 2 - 1);
   const legacyThink = (w, input, out) => {
@@ -157,6 +158,15 @@ for (const [L_IN, L_OUT, map, label] of [
   }
   const sig2 = (x) => x.creatures.map((c) => `${c.id}:${c.x.toFixed(3)}:${c.energy.toFixed(3)}`).join('|');
   check('learning worlds resume deterministically', sig2(A) === sig2(B) && A.creatures.length > 0, `${A.creatures.length} alive`);
+}
+
+// 12. growing up: the young are born small, grow, and only the grown breed
+{
+  const g = new World(31);
+  for (let i = 0; i < 6000; i++) g.step();
+  const young = g.creatures.filter((c) => c.size < c.genome.size * 0.98);
+  const grown = g.creatures.filter((c) => c.size >= c.genome.size * 0.98);
+  check('the young are born small and grow up', young.length > 0 && grown.length > 0 && young.every((c) => c.children === 0), `${young.length} young, ${grown.length} grown`);
 }
 
 // 10. single origin: one cell, and every species descends from it

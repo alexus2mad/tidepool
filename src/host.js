@@ -2,9 +2,9 @@
 // the page with compact snapshots, applies the page's commands, and saves the
 // pool. It runs inside a Web Worker (worker.js) so simulating never blocks the
 // page, or on the page itself where workers are unavailable.
-import { World, SCENARIOS, dnaToGenome } from './sim.js?v=202612192006';
-import { saveRecord, loadRecord, storageAvailable } from './store.js?v=202612192006';
-import { hashString } from './rng.js?v=202612192006';
+import { World, SCENARIOS, dnaToGenome } from './sim.js?v=202612192120';
+import { saveRecord, loadRecord, storageAvailable } from './store.js?v=202612192120';
+import { hashString } from './rng.js?v=202612192120';
 
 // floats per creature in a snapshot:
 // id, x, y, angle, size, species, energy/cap, glow, thrust, phase, diet, flags (1 sick, 2 seeking), parasites, age
@@ -267,14 +267,14 @@ export class SimHost {
     }
     let fn = 0;
     for (const f of w.food) if (f.alive) fn++;
-    // plankton as (x, y, kind) triples: kind 1 = bloom plankton, 3 = spoiled (red tide)
+    // plankton as (x, y, kind) triples: 1 = bloom plankton, 3 = spoiled (red tide), 4 = meat
     const fd = new Float32Array(fn * 3);
     let k = 0;
     for (const f of w.food) {
       if (!f.alive) continue;
       fd[k++] = f.x;
       fd[k++] = f.y;
-      fd[k++] = (f.t ? 1 : 0) | (f.bad ? 2 : 0);
+      fd[k++] = (f.t === 1 ? 1 : 0) | (f.bad ? 2 : 0) | (f.t === 2 ? 4 : 0);
     }
     const snap = {
       type: 'snap',
@@ -285,6 +285,7 @@ export class SimHost {
       plumes: w.plumes,
       vents: w.vents.map((v) => ({ x: v.x, y: v.y, r: v.r })),
       blooms: (w.blooms || []).map((b) => ({ x: b.x, y: b.y, r: b.r, s: w.bloomStrength(b), spoiled: b.spoiled })),
+      scents: (w.scents || []).map((sc) => ({ x: sc.x, y: sc.y, age: w.tick - sc.t })),
     };
     const transfer = [cr.buffer, fd.buffer];
     if (w.envVersion !== this.sent.envVersion) {

@@ -1,8 +1,8 @@
 // tidepool — simulation core. Pure logic, no DOM: runs in the browser and in Node.
-import { mulberry32, gauss, f32ToB64, b64ToF32, quantToB64, b64ToQuant } from './rng.js?v=202612192006';
-import { think, migrateWeights, N_IN, N_HID, N_OUT, N_WEIGHTS, IN, OUT, DEFAULT_BIAS, V2_INPUTS, V2_OUTPUTS, outputBiasIndex, N_BLOCKS, BLOCK_OF } from './brain.js?v=202612192006';
-import { makeSpeciesName } from './names.js?v=202612192006';
-import { probe, INSTINCT_THRESHOLD } from './probe.js?v=202612192006';
+import { mulberry32, gauss, f32ToB64, b64ToF32, quantToB64, b64ToQuant } from './rng.js?v=202612192120';
+import { think, migrateWeights, N_IN, N_HID, N_OUT, N_WEIGHTS, IN, OUT, DEFAULT_BIAS, V2_INPUTS, V2_OUTPUTS, outputBiasIndex, N_BLOCKS, BLOCK_OF } from './brain.js?v=202612192120';
+import { makeSpeciesName } from './names.js?v=202612192120';
+import { probe, INSTINCT_THRESHOLD } from './probe.js?v=202612192120';
 
 export const DEFAULTS = {
   width: 2400,
@@ -45,6 +45,14 @@ export const DEFAULTS = {
   mateEnergy: 0.4, // a partner must have this share of its capacity to be fertile
   mateMood: 0.55, // energy at which a sexual creature starts looking for a partner
   plagueCooldown: true, // a species just struck by plague is spared for a while, and newborns of immune parents are protected
+  growth: true, // creatures are born small and grow up; only the grown breed
+  escape: true, // a strike can fail: prey fleeing fast often get away, wounded
+  alarm: true, // the wounded and the killed leave an alarm scent their kin can smell
+  scavenging: true, // the bodies of the dead become meat, worth most to meat-eaters
+  torpor: true, // a starving creature's upkeep slows
+  cannibalism: true, // a starving meat-eater may eat a smaller member of its own species
+  kleiber: true, // upkeep grows with size^1.5, not size^2: big bodies are more economical
+  bergmann: true, // small bodies lose heat faster: cold hurts them more, heat hurts big ones more
   speciesThreshold: 1.35, // how far a clone line drifts before it counts as a new species (tested: 1.6 did not make species live longer, only fewer)
 };
 
@@ -88,6 +96,23 @@ const TOX_COST = 0.08; // energy per tick in fully toxic water, without resistan
 const TOLERANCE_COST = 0.03; // basal cost per unit of comfort-band width (generalists pay)
 const RESIST_COST = 0.014; // basal cost of full toxin resistance
 const STRESS_MUTAGEN = 1.2; // offspring mutation rate x (1 + 1.2 x the parent's exposure)
+// Growing up: newborns are this share of adult size and grow by spending
+// surplus energy (about 3.5 x adult size^2 to grow up fully).
+const BIRTH_SIZE = 0.65;
+const GROW_RATE = 0.002; // at most this share of adult size per tick
+const GROW_COST = 2; // energy per unit of size^2 gained (tested: at 5, growing up cost so much that adults evolved smaller)
+// Strikes: the chance to land one rises with how fast the attacker closes in;
+// a prey fleeing at full speed is hit about a third of the time.
+const STRIKE_BASE = 0.5; // (tested: at 0.3 predators faded to 1%; at 0.5 prey still escaped often and fleeing evolved further)
+const WOUND = 0.12; // share of capacity a wounded prey loses
+// Alarm scent (Schreckstoff): left where a creature was wounded or killed.
+const SCENT_TTL = 150;
+const SCENT_RANGE = 110;
+const MEAT_ROT = 2500; // ticks before a carcass's meat rots away
+const TORPOR_LEVEL = 0.25; // below this share of capacity, upkeep slows...
+const TORPOR_SAVING = 0.35; // ...by this much, and swimming is sluggish
+const CANNIBAL_HUNGER = 0.2; // only creatures this starved turn on their own kind
+const CANNIBAL_GAIN = 0.6; // and a cannibal meal gives less
 const POISON = 0.5; // eating a fully toxic body costs this share of the prey's capacity
 // Learning by trial and error: a creature that learns adds a small random
 // wobble to its turning and swimming. When things go better than usual
@@ -332,15 +357,19 @@ export function dnaToGenome(code) {
 }
 
 // Derived physiology — the trade-offs that make evolution interesting.
-export function physiology(g) {
-  const s = g.size;
+// The body follows its current size (creatures grow up); lifespan follows adult size.
+// With Kleiber scaling, upkeep grows with size^1.5 like real animals' (mass^0.75),
+// so a big body is cheaper per unit of mass; the two agree at size 4.
+export function physiology(g, size = g.size, kleiber = true) {
+  const s = size;
+  const sizeCost = kleiber ? 0.0048 * Math.pow(s, 1.5) : 0.0024 * s * s;
   return {
     radius: s,
     cap: 30 + s * s * 5,
     maxSpeed: 2.7 * Math.pow(4 / s, 0.45),
     // tolerance is not free: a wide comfort band and toxin resistance cost upkeep
-    basal: 0.014 + 0.0024 * s * s + g.sense * 0.00022 + (g.tWidth ?? 0.18) * TOLERANCE_COST + (g.tox ?? 0) * RESIST_COST + (g.learn ?? 0) * LEARN_COST,
-    lifespan: 2600 + s * 320,
+    basal: 0.014 + sizeCost + g.sense * 0.00022 + (g.tWidth ?? 0.18) * TOLERANCE_COST + (g.tox ?? 0) * RESIST_COST + (g.learn ?? 0) * LEARN_COST,
+    lifespan: 2600 + g.size * 320,
   };
 }
 
@@ -476,6 +505,7 @@ export class World {
     this.marks = []; // notable moments, drawn on the history charts
     this.flags = {}; // one-off milestones already announced
     this.flashes = []; // recent matings, for the renderer (not saved)
+    this.scents = []; // alarm scents (not saved)
     this.records = {
       oldest: null, // {value, name, hue, id}
       prolific: null,
@@ -603,8 +633,8 @@ export class World {
     return { x: this.wrapX(v.x + Math.cos(aa) * rr), y: this.wrapY(v.y + Math.sin(aa) * rr) };
   }
 
-  spawnPellet(x, y, e = PELLET_ENERGY) {
-    let t = 0, bad = 0, bl = null;
+  spawnPellet(x, y, e = PELLET_ENERGY, kind = 0) {
+    let t = kind, bad = 0, bl = null;
     if (x === undefined) {
       // most plankton grows at the vents, a share in the drifting blooms
       // (tested: with vents alone, ~90% of life crowded around them), the rest anywhere
@@ -633,7 +663,7 @@ export class World {
     x = this.wrapX(x);
     y = this.wrapY(y);
     if (this.rocks.length && this.insideRock(x, y, 1)) return; // nothing grows inside rock
-    this.food.push({ x, y, e, alive: true, t, bad });
+    this.food.push({ x, y, e, alive: true, t, bad, born: this.tick });
   }
 
   newSpecies(genome, parentId, hue, name) {
@@ -663,7 +693,8 @@ export class World {
       sp = this.newSpecies(genome, null, this.rng() * 360);
       this.stats.spawns++;
     }
-    const ph = physiology(genome);
+    const size = opts.size ?? genome.size;
+    const ph = physiology(genome, size, this.opts.kleiber !== false);
     const c = {
       id: this.nextId++,
       x: opts.x ?? this.rng() * this.W,
@@ -672,7 +703,7 @@ export class World {
       vx: 0,
       vy: 0,
       genome,
-      size: genome.size,
+      size,
       ...ph,
       lifespan: opts.lifespan ?? ph.lifespan * (0.85 + this.rng() * 0.3),
       energy: opts.energy ?? ph.cap * 0.5,
@@ -767,11 +798,20 @@ export class World {
     this.stats.births++;
     parentSp.sexEma = (parentSp.sexEma || 0) * 0.97 + (mate ? 0.03 : 0);
     if (mate) this.stats.sexBirths = (this.stats.sexBirths || 0) + 1;
+    // the young are born small and grow up; energy they can't hold goes back to the parent
+    const childSize = this.opts.growth ? Math.max(1.6, g.size * (this.opts.birthSize ?? BIRTH_SIZE)) : g.size;
+    const childCap = 30 + childSize * childSize * 5;
+    let childEnergy = invest * 0.8;
+    if (childEnergy > childCap * 0.9) {
+      p.energy = Math.min(p.cap, p.energy + (childEnergy - childCap * 0.9) / 0.8);
+      childEnergy = childCap * 0.9;
+    }
     const child = this.spawnCreature(g, {
       species: sp,
+      size: childSize,
       x: this.wrapX(p.x + Math.cos(back) * p.radius * 2),
       y: this.wrapY(p.y + Math.sin(back) * p.radius * 2),
-      energy: invest * 0.8,
+      energy: childEnergy,
       gen: Math.max(p.gen, mate ? mate.gen : 0) + 1,
       // antibodies pass to the young for a while (tested: without it, a second outbreak right after the first could wipe out a species)
       immune: this.opts.plagueCooldown && p.immune > 0 ? Math.min(1500, p.immune) : 0,
@@ -836,10 +876,13 @@ export class World {
         this.archive.length = 40;
       }
     }
+    if (cause === 'eaten' && this.opts.alarm !== false) this.addScent(c); // a kill leaves alarm scent too
     if (cause !== 'eaten') {
+      // the body becomes meat (worth most to meat-eaters, rotting after a while), or plankton
       const n = Math.round(c.size * 1.2);
+      const kind = this.opts.scavenging !== false ? 2 : 0;
       for (let i = 0; i < n; i++) {
-        this.spawnPellet(c.x + gauss(this.rng) * c.radius * 2, c.y + gauss(this.rng) * c.radius * 2, 6);
+        this.spawnPellet(c.x + gauss(this.rng) * c.radius * 2, c.y + gauss(this.rng) * c.radius * 2, 6, kind);
       }
     }
   }
@@ -875,6 +918,7 @@ export class World {
       this.rebuildEnvMaps();
     }
     if (this.blooms.length && this.tick % ENV_EVERY === 0) this.advanceBlooms();
+    if (this.scents.length && this.tick % 10 === 0) this.scents = this.scents.filter((sc) => this.tick - sc.t < SCENT_TTL);
 
     // food growth follows the seasons
     this.foodAcc += this.effectiveFoodRate();
@@ -887,6 +931,10 @@ export class World {
     const food = this.food;
     for (let i = this.tick & 3; i < food.length; i += 4) {
       const f = food[i];
+      if (f.t === 2 && this.tick - f.born > MEAT_ROT) {
+        f.alive = false; // meat rots away
+        continue;
+      }
       this.currentAt(f.x, f.y);
       f.x = (f.x + this.cx * 1.2 + W) % W;
       f.y = (f.y + this.cy * 1.2 + H) % H;
@@ -909,7 +957,7 @@ export class World {
       c.age++;
       if (c.energy <= 0) this.die(c, 'starved');
       else if (c.age > c.lifespan) this.die(c, 'old age');
-      else if (c.age > 150 && c.sick === 0 && c.energy > c.cap * (this.opts.mateMood ?? MATE_MOOD)) {
+      else if (c.age > 150 && c.sick === 0 && c.size >= c.genome.size * 0.98 && c.energy > c.cap * (this.opts.mateMood ?? MATE_MOOD)) {
         // Once per breeding cycle, on the way to full, a creature decides
         // whether to look for a partner. A willing, fertile relative within
         // reach fertilises the young; without one it simply splits alone when
@@ -1221,7 +1269,7 @@ export class World {
       inp[2] = 1 - d / sense;
     } else inp[0] = inp[1] = inp[2] = 0;
     inp[3] = Math.min(1, dense / 15);
-    inp[41] = bi >= 0 && food[bi].t ? 1 : 0;
+    inp[41] = bi < 0 ? 0 : food[bi].t === 1 ? 1 : food[bi].t === 2 ? -1 : 0;
 
     // nearest peer, nearest threat (could eat me), nearest prey (I could eat)
     best = s2;
@@ -1300,7 +1348,7 @@ export class World {
                 if (along > 0 && along * along > d2 * 0.7 && o.hx * ch + o.hy * sh > 0.7) draft = 1;
               }
               if (
-                seeking && d2 < mbest && o.mateOk && o.age > 150 && o.sick === 0 && o.energy > o.cap * mateEnergy &&
+                seeking && d2 < mbest && o.mateOk && o.age > 150 && o.sick === 0 && o.size >= o.genome.size * 0.98 && o.energy > o.cap * mateEnergy &&
                 (mySex === 0 || o.sexSign !== mySex) && quickDistance(c.genome, o.genome) < compat
               ) {
                 mbest = d2;
@@ -1410,6 +1458,35 @@ export class World {
       inp[40] = clamp((g[2] * ch + g[3] * sh) * 10, -1, 1);
     } else inp[35] = inp[36] = inp[37] = inp[38] = inp[39] = inp[40] = 0;
 
+    // alarm scent: the strongest trace of a wounded or killed relative nearby
+    let al = 0, adx = 0, ady = 0;
+    if (this.scents.length) {
+      const R2 = SCENT_RANGE * SCENT_RANGE;
+      for (const sc of this.scents) {
+        if (sc.sp !== mySp) continue;
+        let dx = sc.x - x;
+        if (dx > hW) dx -= W;
+        else if (dx < -hW) dx += W;
+        let dy = sc.y - y;
+        if (dy > hH) dy -= H;
+        else if (dy < -hH) dy += H;
+        const d2 = dx * dx + dy * dy;
+        if (d2 >= R2) continue;
+        const str = (1 - Math.sqrt(d2) / SCENT_RANGE) * (1 - (this.tick - sc.t) / SCENT_TTL);
+        if (str > al) {
+          al = str;
+          adx = dx;
+          ady = dy;
+        }
+      }
+    }
+    inp[42] = al;
+    if (al > 0) {
+      const d = Math.sqrt(adx * adx + ady * ady) || 1e-6;
+      inp[43] = (ady * ch - adx * sh) / d;
+      inp[44] = (adx * ch + ady * sh) / d;
+    } else inp[43] = inp[44] = 0;
+
     if (this.opts.learning && c.genome.learn > 0.005) this.learn(c);
     c.gain = 0;
     c.pain = 0;
@@ -1506,7 +1583,7 @@ export class World {
     c.angle += c.turn;
     if (c.angle > Math.PI) c.angle -= TAU;
     else if (c.angle < -Math.PI) c.angle += TAU;
-    const acc = (c.maxSpeed / 10) * c.thrust;
+    const acc = (c.maxSpeed / 10) * c.thrust * (this.opts.torpor !== false && c.energy < c.cap * TORPOR_LEVEL ? 0.75 : 1);
     const hx = Math.cos(c.angle);
     const hy = Math.sin(c.angle);
     c.hx = hx;
@@ -1524,7 +1601,10 @@ export class World {
 
     // swimming in a relative's wake is cheaper
     const swim = c.thrust * c.thrust * c.size * 0.012 * (this.opts.coop && this.opts.drafting !== false && c.draft ? 1 - DRAFT_SAVING : 1);
-    c.energy -= c.basal + swim + Math.abs(c.turn) * 0.02 + c.glow * 0.006;
+    // a starving creature slows its metabolism (torpor)
+    const torpid = this.opts.torpor !== false && c.energy < c.cap * TORPOR_LEVEL;
+    c.energy -= c.basal * (torpid ? 1 - TORPOR_SAVING : 1) + swim + Math.abs(c.turn) * 0.02 + c.glow * 0.006;
+    if (this.opts.growth && c.size < c.genome.size) this.grow(c);
     // discomfort: water outside the comfort band, and toxins (less so if resistant)
     if (this.opts.environment) {
       const g = c.genome;
@@ -1532,8 +1612,12 @@ export class World {
       const tox = c.toxHere * (1 - g.tox);
       c.heatStress = heat;
       c.toxStress = tox;
-      c.energy -= heat * HEAT_COST + tox * TOX_COST;
-      c.pain += heat * HEAT_COST + tox * TOX_COST;
+      // small bodies lose heat faster (more surface for their volume): cold hurts
+      // them more and heat hurts big bodies more (Bergmann's rule)
+      const scale = this.opts.bergmann !== false ? clamp(c.temp < g.tOpt ? 4 / c.size : c.size / 4, 0.5, 2) : 1;
+      const hurt = heat * HEAT_COST * scale + tox * TOX_COST;
+      c.energy -= hurt;
+      c.pain += hurt;
       c.burden += (c.toxHere - c.burden) * 0.003; // toxins build up in the body, and slowly clear
     }
 
@@ -1555,8 +1639,8 @@ export class World {
     const diet = c.genome.diet;
     const reach = c.radius + 2;
 
-    // grazing
-    if (diet < 0.92) {
+    // grazing (and scavenging: pure meat-eaters only take meat)
+    {
       const food = this.food;
       const fg = this.foodGrid, start = fg.start, items = fg.items, gCols = fg.cols, gRows = fg.rows;
       const gcx = Math.floor(c.x / CELL), gcy = Math.floor(c.y / CELL);
@@ -1567,7 +1651,7 @@ export class World {
           const cell = row * gCols + ((((gcx + ox) % gCols) + gCols) % gCols);
           for (let k = start[cell], e = start[cell + 1]; k < e; k++) {
         const f = food[items[k]];
-        if (!f.alive) continue;
+        if (!f.alive || (diet >= 0.92 && f.t !== 2)) continue;
         const dx = this.wrapDx(f.x - c.x);
         const dy = this.wrapDy(f.y - c.y);
         if (dx * dx + dy * dy < reach2) {
@@ -1579,6 +1663,11 @@ export class World {
             c.energy -= hurt;
             c.pain += hurt;
             c.burden = Math.min(1, c.burden + 0.03);
+          } else if (f.t === 2) {
+            // meat from a carcass: worth far more to a meat-eater than to a grazer
+            const got = f.e * (0.25 + 1.5 * Math.pow(diet, this.opts.meatExp ?? 1));
+            c.energy = Math.min(c.cap, c.energy + got);
+            c.gain += got;
           } else {
             const got = f.e * (1 - Math.pow(diet, this.opts.grazeExp)) * 1.1;
             c.energy = Math.min(c.cap, c.energy + got);
@@ -1599,9 +1688,12 @@ export class World {
       this.creatureGrid.query(c.x, c.y, c.radius + 10, (j) => {
         if (j === idx || !c.alive || c.strikeCool > 0) return;
         const o = cs[j];
-        if (!o.alive || o.species === c.species) return;
+        if (!o.alive) return;
+        // a starving meat-eater may turn on a smaller member of its own kind
+        const kin = o.species === c.species;
+        if (kin && !(this.opts.cannibalism !== false && c.energy < c.cap * CANNIBAL_HUNGER)) return;
         const big = o.size * 1.05 > c.size;
-        if (big && (!coop || this.opts.packs === false || o.size > c.size * PACK_MAX_PREY)) return; // too big, even for a pack
+        if (big && (kin || !coop || this.opts.packs === false || o.size > c.size * PACK_MAX_PREY)) return; // too big, even for a pack
         const dx = this.wrapDx(o.x - c.x);
         const dy = this.wrapDy(o.y - c.y);
         const r = c.radius + o.radius;
@@ -1614,9 +1706,32 @@ export class World {
           c.strikeCool = MISS_COOLDOWN;
           o.pain += o.cap * 0.05; // a narrow escape hurts, so the prey can learn from it
           this.stats.misses = (this.stats.misses || 0) + 1;
+          if (this.opts.alarm !== false) this.addScent(o);
           return;
         }
-        const gain = (o.energy * 0.7 + o.size * o.size * 4) * Math.pow(diet, this.opts.meatExp ?? 1) * this.opts.meatGain;
+        // the strike can fail: the faster the attacker closes in, the likelier it lands
+        if (this.opts.escape !== false) {
+          const d = Math.sqrt(dx * dx + dy * dy) || 1;
+          const closing = ((c.vx - o.vx) * dx + (c.vy - o.vy) * dy) / d;
+          if (this.rng() > clamp((this.opts.strikeBase ?? STRIKE_BASE) + (1.1 * closing) / Math.max(0.5, c.maxSpeed), 0.15, 0.95)) {
+            this.wound(c, o);
+            return;
+          }
+        }
+        let gain = (o.energy * 0.7 + o.size * o.size * 4) * Math.pow(diet, this.opts.meatExp ?? 1) * this.opts.meatGain;
+        if (kin) {
+          gain *= CANNIBAL_GAIN;
+          // eating your own kind passes on their diseases
+          if (o.parasites > 0.05 && c.parasites < 0.05) this.infect(c, o.pStrain);
+          if (o.sick > 0 && c.sick === 0 && c.immune <= 0) c.sick = PLAGUE_DURATION;
+          this.stats.cannibal = (this.stats.cannibal || 0) + 1;
+          if (!this.flags.firstCannibal) {
+            this.flags.firstCannibal = true;
+            const sp = this.species.get(c.species);
+            this.mark('milestone', sp.hue, 'cannibalism');
+            this.log(`🩸 <b>A milestone:</b> starving <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> turn on their own kind, the first cannibalism.`, 'milestone', { hue: sp.hue, sp: sp.id });
+          }
+        }
         if (pack) {
           for (const m of pack) {
             m.energy = Math.min(m.cap, m.energy + gain / pack.length);
@@ -1679,6 +1794,44 @@ export class World {
         }
       }
     }
+  }
+
+  // Growing up: a well-fed young creature turns surplus energy into body.
+  grow(c) {
+    if (c.energy < c.cap * 0.5) return;
+    const target = c.genome.size;
+    const ds = Math.min(target - c.size, GROW_RATE * target);
+    const cost = ((c.size + ds) ** 2 - c.size ** 2) * (this.opts.growCost ?? GROW_COST);
+    if (c.energy - cost < c.cap * 0.4) return;
+    c.energy -= cost;
+    c.size = target - c.size - ds < 1e-6 ? target : c.size + ds;
+    const ph = physiology(c.genome, c.size, this.opts.kleiber !== false);
+    c.radius = ph.radius;
+    c.cap = ph.cap;
+    c.maxSpeed = ph.maxSpeed;
+    c.basal = ph.basal;
+  }
+
+  // A strike that didn't land: the prey gets away wounded and in pain (so it
+  // can learn), and leaves an alarm scent for its kin.
+  wound(c, o) {
+    c.strikeCool = MISS_COOLDOWN;
+    const hurt = o.cap * WOUND;
+    o.energy -= hurt;
+    o.pain += hurt + o.cap * 0.05;
+    // the attacker still takes a bite of flesh
+    if (this.opts.woundBite !== false) {
+      const bite = hurt * Math.pow(c.genome.diet, this.opts.meatExp ?? 1) * this.opts.meatGain;
+      c.energy = Math.min(c.cap, c.energy + bite);
+      c.gain += bite;
+    }
+    this.stats.escapes = (this.stats.escapes || 0) + 1;
+    if (this.opts.alarm !== false) this.addScent(o);
+  }
+
+  addScent(o) {
+    this.scents.push({ x: o.x, y: o.y, sp: o.species, t: this.tick });
+    if (this.scents.length > 200) this.scents.shift();
   }
 
   // Packmates (same species, meat-eaters) close to the prey join an attack
@@ -1972,7 +2125,7 @@ export class World {
     let herb = 0, omni = 0, carn = 0;
     let size = 0, sense = 0, diet = 0, speed = 0, glow = 0, toxR = 0, tOpt = 0, learnG = 0;
     // instinct prevalence, from probing every brain (cached per genome)
-    const ins = { forage: 0, flee: 0, bolt: 0, hunt: 0, school: 0, align: 0, court: 0, share: 0, detox: 0, thermo: 0, alarm: 0, beacon: 0 };
+    const ins = { forage: 0, flee: 0, bolt: 0, hunt: 0, school: 0, align: 0, court: 0, share: 0, detox: 0, thermo: 0, scare: 0, alarm: 0, beacon: 0 };
     let grazers = 0, hunters = 0, sexuals = 0;
     const T = INSTINCT_THRESHOLD;
     for (const c of this.creatures) {
@@ -1999,7 +2152,7 @@ export class World {
       if (d < 0.3) herb++;
       else if (d < 0.6) omni++;
       else carn++;
-      size += c.size;
+      size += c.genome.size;
       sense += c.genome.sense;
       diet += d;
       speed += c.maxSpeed;
@@ -2009,9 +2162,10 @@ export class World {
       learnG += c.genome.learn;
       if (p.detox > T) ins.detox++;
       if (p.thermo > T) ins.thermo++;
+      if (p.scare > T) ins.scare++;
     }
     const n = Math.max(1, this.creatures.length);
-    for (const k of ['forage', 'bolt', 'school', 'align', 'share', 'detox', 'thermo', 'alarm', 'beacon']) ins[k] /= n;
+    for (const k of ['forage', 'bolt', 'school', 'align', 'share', 'detox', 'thermo', 'scare', 'alarm', 'beacon']) ins[k] /= n;
     ins.flee = grazers >= 5 ? ins.flee / grazers : null;
     ins.hunt = hunters >= 5 ? ins.hunt / hunters : null;
     ins.court = sexuals >= 5 ? ins.court / sexuals : null;
@@ -2240,7 +2394,7 @@ export class World {
     const r1 = (v) => Math.round(v * 10) / 10;
     const r4 = (v) => Math.round(v * 10000) / 10000;
     const food = [];
-    for (const f of this.food) if (f.alive) food.push(r1(f.x), r1(f.y), f.e, (f.t ? 1 : 0) | (f.bad ? 2 : 0));
+    for (const f of this.food) if (f.alive) food.push(r1(f.x), r1(f.y), f.e, (f.t === 1 ? 1 : 0) | (f.bad ? 2 : 0) | (f.t === 2 ? 4 : 0));
     return {
       v: SAVE_VERSION,
       seed: this.seed,
@@ -2276,7 +2430,7 @@ export class World {
       archive: this.archive.slice(0, 40).map((a) => ({ g: encodeGenome(a.genome), species: a.species, score: a.score })),
       creatures: this.creatures.map((c) => ({
         g: encodeGenome(c.genome),
-        id: c.id, x: r1(c.x), y: r1(c.y), angle: r4(c.angle), energy: r4(c.energy), age: c.age, lifespan: r1(c.lifespan), sick: c.sick, immune: c.immune,
+        id: c.id, size: r4(c.size), x: r1(c.x), y: r1(c.y), angle: r4(c.angle), energy: r4(c.energy), age: c.age, lifespan: r1(c.lifespan), sick: c.sick, immune: c.immune,
         gen: c.gen, species: c.species, parentId: c.parentId, children: c.children, kills: c.kills, eaten: c.eaten,
         seeking: c.seeking, moodFor: c.moodFor, burden: r4(c.burden), learned: c.w !== c.genome.w ? f32ToB64(Float32Array.from(PLASTIC, (i) => c.w[i])) : null, trace: c.trace ? f32ToB64(c.trace) : null, parasites: r4(c.parasites), pStrain: c.pStrain, sexSign: c.sexSign, mateId: c.mateId,
       })),
@@ -2317,7 +2471,7 @@ export class World {
     const fs = o.foodStride || 3;
     for (let i = 0; i < o.food.length; i += fs) {
       const fl = fs === 4 ? o.food[i + 3] : 0;
-      w.food.push({ x: o.food[i], y: o.food[i + 1], e: o.food[i + 2], alive: true, t: fl & 1, bad: (fl >> 1) & 1 });
+      w.food.push({ x: o.food[i], y: o.food[i + 1], e: o.food[i + 2], alive: true, t: fl & 4 ? 2 : fl & 1, bad: (fl >> 1) & 1, born: o.tick });
     }
     w.blooms = (o.blooms || []).map((bl) => ({ ...bl }));
     for (const s of o.species) w.species.set(s.id, { ...s, rep: s.rep ? decodeGenome(s.rep) : null });

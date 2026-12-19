@@ -2,7 +2,7 @@
 // host's snapshots, with just the parts the renderer, charts and panels read.
 // The Engine talks to the host in a Web Worker, or runs it on the page when
 // module workers are unavailable (old browsers, or a page opened from disk).
-import { CR } from './host.js?v=202612192006';
+import { CR } from './host.js?v=202612192120';
 
 const TAU = Math.PI * 2;
 
@@ -22,6 +22,7 @@ export class WorldView {
     this.plumes = [];
     this.vents = [];
     this.blooms = [];
+    this.scents = [];
     this.rocks = [];
     this.envT = null;
     this.envCols = 48;
@@ -134,6 +135,7 @@ export class WorldView {
     this.foodXY = s.food; // (x, y, kind) triples
     this.foodCount = s.food.length / 3;
     this.blooms = s.blooms || [];
+    this.scents = s.scents || [];
     this.flashes = s.flashes;
     this.plumes = s.plumes;
     this.vents = s.vents;
@@ -206,7 +208,7 @@ export class Engine {
     this.early = []; // everything sent before the first 'ready', replayed if the worker fails
     this.mode = 'worker';
     try {
-      this.worker = new Worker(new URL('./worker.js?v=202612192006', import.meta.url), { type: 'module' });
+      this.worker = new Worker(new URL('./worker.js?v=202612192120', import.meta.url), { type: 'module' });
       this.worker.onmessage = (e) => this.receive(e.data);
       this.worker.onerror = (e) => {
         if (!this.readySeen) {
@@ -224,7 +226,7 @@ export class Engine {
     this.mode = 'page';
     if (this.worker) this.worker.terminate();
     this.worker = null;
-    const { SimHost } = await import('./host.js?v=202612192006');
+    const { SimHost } = await import('./host.js?v=202612192120');
     this.host = new SimHost((m) => this.receive(m));
     const replay = [...this.early, ...this.queue];
     this.queue = [];

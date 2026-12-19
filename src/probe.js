@@ -1,7 +1,7 @@
 // Brain probing: put a creature's neural network in controlled, synthetic
 // situations and read off how it responds. This turns an opaque bundle of
 // weights into legible instincts ("chases food", "flees threats").
-import { think, N_IN, N_HID, N_OUT, IN, OUT } from './brain.js?v=202612192006';
+import { think, N_IN, N_HID, N_OUT, IN, OUT } from './brain.js?v=202612192120';
 
 const inp = new Float32Array(N_IN);
 const hid = new Float32Array(N_HID);
@@ -127,7 +127,17 @@ function probeUncached(genome) {
   const hotFlees = heatProbe(0.7, -1) - heatProbe(0.7, 1); // + when it turns away from heat
   const thermo = clamp1((coldSeeks + hotFlees) * 0.75);
 
-  return { forage, flee, bolt, hunt, school, align, court, share, detox, thermo, alarm, beacon };
+  // alarm scent: turn away from where a relative was just wounded or killed
+  const scent = (s) => {
+    baseline();
+    inp[IN.alarm] = 0.6;
+    inp[IN.alarm + 1] = s * SIN60;
+    inp[IN.alarm + 2] = COS60;
+    return run(w);
+  };
+  const scare = clamp1((scent(-1).turn - scent(1).turn) * 1.5);
+
+  return { forage, flee, bolt, hunt, school, align, court, share, detox, thermo, scare, alarm, beacon };
 }
 
 export const INSTINCTS = [
@@ -141,6 +151,7 @@ export const INSTINCTS = [
   { key: 'share', label: 'shares food with kin', anti: 'keeps its food', short: 'share food' },
   { key: 'detox', label: 'avoids toxic water', anti: 'heads into toxic water', short: 'avoid toxins' },
   { key: 'thermo', label: 'keeps to its comfort zone', anti: 'swims into discomfort', short: 'keep comfortable' },
+  { key: 'scare', label: 'flees alarm scent', anti: 'drawn to alarm scent', short: 'flee alarm scent' },
   { key: 'alarm', label: 'flashes at danger', anti: 'goes dark at danger', short: 'alarm flash' },
   { key: 'beacon', label: 'glows to kin', anti: 'goes dark near kin', short: 'glow to kin' },
 ];

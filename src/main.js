@@ -1,12 +1,16 @@
-import { genomeToDNA, dnaToGenome, dietWord, SCENARIOS } from './sim.js?v=202612192006';
-import { Engine } from './view.js?v=202612192006';
-import { Renderer } from './render.js?v=202612192006';
-import { SpeciesRiver, TreeOfLife, TraitChart, InstinctChart, drawBrain, markAt } from './charts.js?v=202612192006';
-import { probe, INSTINCTS, INSTINCT_THRESHOLD } from './probe.js?v=202612192006';
-import { Soundscape } from './sound.js?v=202612192006';
-import { hashString } from './rng.js?v=202612192006';
+import { genomeToDNA, dnaToGenome, dietWord, SCENARIOS } from './sim.js?v=202612192120';
+import { Engine } from './view.js?v=202612192120';
+import { Renderer } from './render.js?v=202612192120';
+import { SpeciesRiver, TreeOfLife, TraitChart, InstinctChart, drawBrain, markAt } from './charts.js?v=202612192120';
+import { probe, INSTINCTS, INSTINCT_THRESHOLD } from './probe.js?v=202612192120';
+import { Soundscape } from './sound.js?v=202612192120';
+import { hashString } from './rng.js?v=202612192120';
 
 const $ = (id) => document.getElementById(id);
+// The app never scrolls as a page; if focus or anything else nudges it sideways, snap back.
+window.addEventListener('scroll', () => {
+  if (window.scrollX || window.scrollY) window.scrollTo(0, 0);
+});
 const canvas = $('world');
 const SAVE_KEY = 'tidepool.save.v2'; // pools saved by older versions, in localStorage
 const celsius = (t) => Math.round(2 + t * 38);
@@ -496,7 +500,7 @@ $('newWorld').addEventListener('click', (e) => {
   const mh = menu.offsetHeight;
   menu.style.left = `${Math.max(8, Math.min(window.innerWidth - 308, r.right - 300))}px`;
   menu.style.top = `${r.top - mh - 6 > 8 ? r.top - mh - 6 : r.bottom + 6}px`;
-  menu.querySelector('button').focus();
+  menu.querySelector('button').focus({ preventScroll: true }); // focusing must not scroll the page sideways
 });
 menu.addEventListener('click', (e) => {
   const b = e.target.closest('[data-scenario]');
@@ -723,12 +727,12 @@ function updateInspector() {
     if (sp.plagues) bits.push(`survived ${sp.plagues} plague${sp.plagues > 1 ? 's' : ''}`);
     $('iSpecies').innerHTML = bits.join(' · ') + (parent ? ` · from <i style="color:hsl(${parent.hue},60%,70%)">${parent.name}</i>` : '');
   }
-  const mood = c.sick > 0 ? '✷ sick' : c.seeThreat ? '😨 threatened' : c.toxStress > 0.25 ? '☣ poisoned by the water' : c.heatStress > 0.12 ? (c.temp > c.genome.tOpt ? '🔥 overheating' : '❄ chilled') : c.seeking > 0 ? '💞 looking for a mate' : c.glow > 0.3 ? '✨ signalling' : c.seeFood ? 'foraging' : 'wandering';
+  const mood = c.sick > 0 ? '✷ sick' : c.seeThreat ? '😨 threatened' : c.energy < c.cap * 0.25 ? '💤 starving, slowed down' : c.toxStress > 0.25 ? '☣ poisoned by the water' : c.heatStress > 0.12 ? (c.temp > c.genome.tOpt ? '🔥 overheating' : '❄ chilled') : c.seeking > 0 ? '💞 looking for a mate' : c.glow > 0.3 ? '✨ signalling' : c.seeFood ? 'foraging' : 'wandering';
   const sexual = c.genome.sexual;
   // the essentials stay in view; the rest folds away, so the live brain fits on screen
   const vitals = [
     ['state', mood],
-    ['size', c.size.toFixed(1)],
+    ['size', c.size < c.genome.size * 0.98 ? `${c.size.toFixed(1)}, growing to ${c.genome.size.toFixed(1)}` : c.size.toFixed(1)],
     ['diet', `${Math.round(c.genome.diet * 100)}% meat`],
     ['age', `${fmt(c.age)}/${fmt(Math.round(c.lifespan))}`],
     ['children', c.children],
@@ -754,7 +758,7 @@ function updateInspector() {
   renderInstincts(c);
 }
 
-const INSTINCT_HUES = { forage: 135, flee: 190, bolt: 210, hunt: 5, school: 265, align: 162, court: 322, share: 95, detox: 64, thermo: 24, alarm: 52, beacon: 30 };
+const INSTINCT_HUES = { forage: 135, flee: 190, bolt: 210, hunt: 5, school: 265, align: 162, court: 322, share: 95, detox: 64, thermo: 24, scare: 30, alarm: 52, beacon: 30 };
 let instinctsFor = null;
 function renderInstincts(c) {
   if (instinctsFor === c.genome) return; // instincts are fixed for a genome

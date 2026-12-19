@@ -29,11 +29,17 @@ Nobody programs these creatures' behaviour. The first cell can only steer toward
 
 ## How it works
 
-**Genome.** Body `size` (bigger is slower and hungrier, but can eat more kinds of creature), `sense` range, `diet` from grazer to predator, an internal pulse, the weights of a 42 → 10 → 9 recurrent neural network, and genes that all start switched off: `sexual` (how often to look for a mate), an immune type, preferred temperature and comfort-band width, toxin resistance, and how much the brain `learn`s during life. Tolerance and learning have upkeep costs.
+**Genome.** Body `size` (bigger is slower and hungrier, but can eat more kinds of creature), `sense` range, `diet` from grazer to predator, an internal pulse, the weights of a 45 → 10 → 9 recurrent neural network, and genes that all start switched off: `sexual` (how often to look for a mate), an immune type, preferred temperature and comfort-band width, toxin resistance, and how much the brain `learn`s during life. Tolerance and learning have upkeep costs.
 
-**Senses (42 inputs):** the nearest plankton (and whether it comes from a bloom) and local food density; the nearest neighbour (bearing, distance, size, diet, kinship, glow); the nearest threat and the nearest prey; the kin around it (how many, where their centre is, which way they swim, how bright); when it is ready to breed, the nearest willing mate; its own energy, speed, parasites and two memory cells; the water's warmth relative to its own comfort, its toxicity, and which way each rises.
+**Senses (45 inputs):** the nearest food (plankton, bloom plankton or meat) and local food density; the nearest neighbour (bearing, distance, size, diet, kinship, glow); the nearest threat and the nearest prey; the kin around it (how many, where their centre is, which way they swim, how bright); when it is ready to breed, the nearest willing mate; its own energy, speed, parasites and two memory cells; the water's warmth relative to its own comfort, its toxicity, and which way each rises; and the alarm scent of a wounded or killed relative, and which way it comes from.
 
 **Choices (9 outputs):** turn, thrust, two memory values fed back next tick, **glow** (a signal neighbours can see), and four choices: **bite**, **mate**, **give** food to a relative, and **clean**. New senses start at zero weight and new choices in their old default (bite on, give off), so evolution has to discover them.
+
+**Growing up.** Creatures are born at 65% of their adult size and grow by spending surplus energy; only the grown breed. The young are the easy prey, and adults can outgrow their predators. Upkeep scales like real animals' (Kleiber: size^1.5), so big bodies are economical, and cold hurts small bodies more (Bergmann).
+
+**Hunting and escape.** A strike lands more often the faster the attacker closes in; prey fleeing at full speed often get away, wounded, and the attacker still takes a bite. The wounded, and the killed, leave an alarm scent their kin can smell, so one creature's close call can send a whole school fleeing.
+
+**Lean times.** The dead become meat that rots after a while and is worth most to meat-eaters. A starving creature's upkeep slows. As a last resort a starving meat-eater may eat a smaller member of its own species, for less energy, catching whatever diseases it carried.
 
 **Sex.** Broadcast spawning, as in most marine life: a creature "in the mood" is fertilised by a willing, fertile close relative within reach, and partners share the cost of the young. The child's brain is crossed over neuron by neuron, so a mutant breeding with a non-mutant passes on about half of its changes. Looking costs nothing: without a partner, it splits alone. Sexual species split only when part of the population can no longer interbreed with the rest.
 
@@ -66,6 +72,9 @@ The rules weren't guessed. Each mechanic was measured headlessly over many seeds
 | bounded species memory | 6–9k species records after 800k ticks → at most 800 |
 | plankton blooms in open water | creatures crowding the vents 67% → 55%; population 178 → 232 |
 | new diet trade-off (meat ∝ diet^1.6) | keeps part-time hunters from crashing the bloom ecology (old rules: 7/8 worlds fell below 40); specialist predators stayed rare |
+| growing up (born at 65%, growth costs energy) | adult body size rose over time (3.0 → 3.6 by 100k ticks; flat at 3.25 before); at a higher growth cost, adults evolved smaller instead |
+| strikes that can fail + alarm scent | fleeing among grazers 50% → 65%; fleeing alarm scent evolved in 44% of creatures; when misses gave the attacker nothing (and strikes landed less often), specialist predators faded to 1% |
+| scavenging, torpor, cannibalism | predators starve far less often; cannibal meals happen in lean times; specialist predators are still rarer than before these changes (1.7% vs 3.9%) |
 | *rejected:* discarding weak blooms' plankton | lost ~11% of all food; worlds died out (found by switching changes off one at a time) |
 | *rejected:* red tides by default; a higher species threshold | some worlds died out with no gain in learning; species lived no longer, there were just fewer |
 | *rejected:* 8 founding lineages; cached ocean current | more crashes and less diversity; ~1% approximation error starved more worlds |

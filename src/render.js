@@ -95,9 +95,17 @@ export class Renderer {
     this.cam.y = w.wrapY(this.cam.y - dyScreen / this.cam.zoom);
   }
 
+  // Zooming by hand (wheel, pinch, buttons) stops once the water fills the
+  // view; only "show the whole pool" (fit) shrinks it into a tank, and from
+  // there you can zoom freely back in.
+  userClamp(z) {
+    const inTank = this.cam.zoom < this.coverZoom() - 1e-6;
+    return Math.min(MAX_ZOOM, Math.max(inTank ? this.minZoom() : this.coverZoom(), z));
+  }
+
   // instant zoom keeping the world point under (sx, sy) fixed
   zoomAt(sx, sy, factor) {
-    this.setZoomAround(sx, sy, this.clamp(this.cam.zoom * factor));
+    this.setZoomAround(sx, sy, this.userClamp(this.cam.zoom * factor));
     this.zoomTarget = null;
   }
   setZoomAround(sx, sy, z) {
@@ -114,7 +122,7 @@ export class Renderer {
   // smooth zoom: accumulate into a target that the frame loop eases toward
   zoomSmooth(sx, sy, factor) {
     const base = this.zoomTarget ? this.zoomTarget.zoom : this.cam.zoom;
-    this.zoomTarget = { zoom: this.clamp(base * factor), sx, sy };
+    this.zoomTarget = { zoom: this.userClamp(base * factor), sx, sy };
   }
   zoomTo(z, sx = this.cx, sy = this.cy) {
     this.zoomTarget = { zoom: this.clamp(z), sx, sy };
@@ -271,6 +279,7 @@ export class Renderer {
       [0, 'rgba(120,255,170,0.85)'],
       [1, 'rgba(255,214,110,0.9)'],
       [3, 'rgba(255,95,80,0.9)'],
+      [4, 'rgba(190,80,70,0.95)'], // meat from carcasses
     ]) {
       ctx.fillStyle = color;
       for (let i = 0; i < nFood; i++) {
@@ -329,6 +338,21 @@ export class Renderer {
       ctx.fillStyle = g;
       ctx.fillRect(sx - r, sy - r, r * 2, r * 2);
     }
+    // alarm scent: a fading ring where a creature was wounded or killed
+    for (const sc of w.scents || []) {
+      const t = sc.age / 150;
+      if (t >= 1) continue;
+      const sx = this.toScreenX(sc.x);
+      const sy = this.toScreenY(sc.y);
+      const r = (12 + t * 60) * z;
+      if (!visible(sx, sy, r)) continue;
+      ctx.strokeStyle = `rgba(255,170,90,${0.35 * (1 - t)})`;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(sx, sy, r, 0, TAU);
+      ctx.stroke();
+    }
+    ctx.lineWidth = 1;
     ctx.globalCompositeOperation = 'source-over';
 
     // selected creature's senses

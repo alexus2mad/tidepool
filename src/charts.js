@@ -1,5 +1,5 @@
-import { INPUT_LABELS, INPUT_GROUPS, INPUT_GROUP_NAMES, OUTPUT_LABELS, N_IN, N_HID, N_OUT, inputWeight, outputWeight } from './brain.js?v=202612192006';
-import { INSTINCTS } from './probe.js?v=202612192006';
+import { INPUT_LABELS, INPUT_GROUPS, INPUT_GROUP_NAMES, OUTPUT_LABELS, N_IN, N_HID, N_OUT, inputWeight, outputWeight } from './brain.js?v=202612192120';
+import { INSTINCTS } from './probe.js?v=202612192120';
 
 function fit(canvas) {
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -455,7 +455,7 @@ export class TreeOfLife {
 
 // Trait drift: population means of key genes over time, each on its own scale.
 export const TRAITS = [
-  { key: 'size', label: 'body size', color: '#ffb86b', fmt: (v) => v.toFixed(2) },
+  { key: 'size', label: 'adult body size', color: '#ffb86b', fmt: (v) => v.toFixed(2) },
   { key: 'sense', label: 'sense range', color: '#78e6ff', fmt: (v) => v.toFixed(0) },
   { key: 'diet', label: 'meat in diet', color: '#ff7a6b', fmt: (v) => `${Math.round(v * 100)}%` },
   { key: 'speed', label: 'top speed', color: '#c3a6ff', fmt: (v) => v.toFixed(2) },
@@ -601,6 +601,7 @@ const INSTINCT_COLORS = {
   share: '#b7f07a',
   detox: '#d6e05a',
   thermo: '#ff9d5c',
+  scare: '#ffa45a',
   alarm: '#ffe17a',
   beacon: '#ffb86b',
 };
