@@ -1,14 +1,14 @@
-import { genomeToDNA, dnaToGenome, dietWord, SCENARIOS } from './sim.js?v=202612202142';
-import { Engine } from './view.js?v=202612202142';
-import { Renderer } from './render.js?v=202612202142';
-import { SpeciesRiver, TreeOfLife, TraitChart, InstinctChart, drawBrain, markAt } from './charts.js?v=202612202142';
-import { probe, INSTINCTS, INSTINCT_THRESHOLD } from './probe.js?v=202612202142';
-import { Soundscape } from './sound.js?v=202612202142';
-import { hashString } from './rng.js?v=202612202142';
-import { drawAlmanac, partOfDay } from './almanac.js?v=202612202142';
-import { FieldGuide } from './fieldguide.js?v=202612202142';
-import { Minimap } from './minimap.js?v=202612202142';
-import { drawPortrait } from './bodies.js?v=202612202142';
+import { genomeToDNA, dnaToGenome, dietWord, SCENARIOS } from './sim.js?v=202612202317';
+import { Engine } from './view.js?v=202612202317';
+import { Renderer } from './render.js?v=202612202317';
+import { SpeciesRiver, TreeOfLife, TraitChart, InstinctChart, drawBrain, markAt } from './charts.js?v=202612202317';
+import { probe, INSTINCTS, INSTINCT_THRESHOLD } from './probe.js?v=202612202317';
+import { Soundscape } from './sound.js?v=202612202317';
+import { hashString } from './rng.js?v=202612202317';
+import { drawAlmanac, partOfDay } from './almanac.js?v=202612202317';
+import { FieldGuide } from './fieldguide.js?v=202612202317';
+import { Minimap } from './minimap.js?v=202612202317';
+import { drawPortrait } from './bodies.js?v=202612202317';
 
 const $ = (id) => document.getElementById(id);
 // The app never scrolls as a page; if focus or anything else nudges it sideways, snap back.

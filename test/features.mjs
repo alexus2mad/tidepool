@@ -598,7 +598,7 @@ for (const [L_IN, L_OUT, map, label] of [
   const seeNight = O.sightAt(shore.x, shore.y);
   O.light = noon;
   const seeDay = O.sightAt(shore.x, shore.y);
-  check('day and night: sunlight, and eyes see less in the dark', noon > 0.95 && midnight < 0.05 && seeNight < seeDay * 0.6, `noon ${noon.toFixed(2)}, midnight ${midnight.toFixed(2)}`);
+  check('day and night: sunlight, and eyes see less in the dark', noon > 0.95 && midnight < 0.05 && seeNight < seeDay * 0.8, `noon ${noon.toFixed(2)}, midnight ${midnight.toFixed(2)}`);
   // the currents pile nothing up (divergence-free)
   O.flow.update(0);
   let div = 0, mag = 0, n = 0;

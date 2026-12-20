@@ -1,9 +1,9 @@
 // tidepool — simulation core. Pure logic, no DOM: runs in the browser and in Node.
-import { mulberry32, gauss, f32ToB64, b64ToF32, quantToB64, b64ToQuant } from './rng.js?v=202612202142';
-import { think, transposeInputs, migrateWeights, N_IN, N_HID, N_OUT, N_WEIGHTS, IN, OUT, DEFAULT_BIAS, V2_INPUTS, V2_OUTPUTS, outputBiasIndex, N_BLOCKS, BLOCK_OF } from './brain.js?v=202612202142';
-import { makeSpeciesName } from './names.js?v=202612202142';
-import { probe, INSTINCT_THRESHOLD } from './probe.js?v=202612202142';
-import { Terrain, Flow, HAB } from './terrain.js?v=202612202142';
+import { mulberry32, gauss, f32ToB64, b64ToF32, quantToB64, b64ToQuant } from './rng.js?v=202612202317';
+import { think, transposeInputs, migrateWeights, N_IN, N_HID, N_OUT, N_WEIGHTS, IN, OUT, DEFAULT_BIAS, V2_INPUTS, V2_OUTPUTS, outputBiasIndex, N_BLOCKS, BLOCK_OF } from './brain.js?v=202612202317';
+import { makeSpeciesName } from './names.js?v=202612202317';
+import { probe, INSTINCT_THRESHOLD } from './probe.js?v=202612202317';
+import { Terrain, Flow, HAB } from './terrain.js?v=202612202317';
 
 export const DEFAULTS = {
   // a bigger ocean holds more creatures, and so more species (tested against 2400 x 1500)
@@ -95,7 +95,9 @@ export const DEFAULTS = {
   // false is the classic pool, a small torus with no shores)
   ocean: false,
   dayLength: 1800, // ticks from one dawn to the next (ocean): light, sight and plankton follow the sun
-  nightSight: 0.45, // in the dark, eyes see strangers at this share of their daylight range (glowing ones stay visible)
+  nightSight: 0.45, // in the dark, eyes see strangers at this share of their daylight range (glowing ones stay visible;
+  // tested: 0.65 doubled hunters, median 0.8% -> 1.5%, but darkness is a refuge for prey: without it one world in
+  // seven or ten was eaten bare and crashed to a few dozen creatures, even with plagues deadlier for crowding species)
   geysers: 4, // geysers on the sea floor (ocean): they rumble, then erupt in a burst of heat and nutrients
   whaleFalls: true, // now and then a whale's carcass sinks into deep water and feeds scavengers for a long time
   youngGraze: true, // the young of every species graze like grazers, taking on their adult diet as they grow
@@ -1871,6 +1873,23 @@ export class World {
     this.log(`🐋 <b>A whale's carcass</b> sinks to the sea floor in the ${this.region(wh.x, wh.y)}. Scavengers will feed on it for a long time.`, 'milestone');
   }
 
+  // the largest living species descended from this one, if any
+  livingDescendant(id) {
+    let best = null;
+    for (const s of this.species.values()) {
+      if (s.extinct !== null || s.count <= 0 || s.id === id) continue;
+      for (let p = s.parent, d = 0; p !== null && p !== undefined && d < 300; d++) {
+        if (p === id) {
+          if (!best || s.count > best.count) best = s;
+          break;
+        }
+        const ps = this.species.get(p);
+        p = ps ? ps.parent : null;
+      }
+    }
+    return best;
+  }
+
   // a rough name for a place in the pool
   region(x, y) {
     const v = y < this.H / 3 ? 'north' : y > (2 * this.H) / 3 ? 'south' : '';
@@ -3487,7 +3506,10 @@ export class World {
         sp.rep = null; // only living species need a reference genome
         const span = this.tick - sp.born;
         if (sp.announced) {
-          this.log(`<i style="color:hsl(${sp.hue},40%,60%)">${sp.name}</i> went extinct after ${span.toLocaleString()} ticks (peak ${sp.peak}): ${extinctionReason(sp.lastCauses)}.`, 'death', { hue: sp.hue, sp: sp.id });
+          // a species whose line lives on in a descendant species has changed, not ended
+          const heir = this.livingDescendant(sp.id);
+          if (heir) this.log(`<i style="color:hsl(${sp.hue},40%,60%)">${sp.name}</i> is gone after ${span.toLocaleString()} ticks (peak ${sp.peak}), but its line lives on in <i style="color:hsl(${heir.hue},60%,65%)">${heir.name}</i>.`, 'death', { hue: sp.hue, sp: heir.id });
+          else this.log(`<i style="color:hsl(${sp.hue},40%,60%)">${sp.name}</i> went extinct after ${span.toLocaleString()} ticks (peak ${sp.peak}): ${extinctionReason(sp.lastCauses)}.`, 'death', { hue: sp.hue, sp: sp.id });
         }
         if (sp.peak >= TREE_WORTHY) this.stats.extinctions = (this.stats.extinctions || 0) + 1;
         sp.lastCauses = undefined; // not needed once it is gone
