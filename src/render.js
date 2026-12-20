@@ -3,8 +3,8 @@
 // is drawn exactly once: the ocean has shores, and even the classic pool (a
 // torus) is shown as a single rectangle. Beyond the world is the dark margin
 // of the chart, with a grid reference along its edges.
-import { OceanGL } from './ocean-gl.js?v=202612201246';
-import { Bodies } from './bodies.js?v=202612201246';
+import { OceanGL } from './ocean-gl.js?v=202612201857';
+import { Bodies } from './bodies.js?v=202612201857';
 
 const TAU = Math.PI * 2;
 const MAX_ZOOM = 8;
@@ -577,7 +577,14 @@ export class Renderer {
     for (let j = 0; j < t.R; j += step) {
       for (let i = 0; i < t.C; i += step) {
         if (t.rgba[(j * t.C + i) * 4 + 1] !== HAB_SEAGRASS) continue;
-        const x = (i + rnd() * step) * t.cell, y = (j + rnd() * step) * t.cell;
+        // fewer toward the meadow's edge, so it frays instead of following the grid
+        let edge = 0;
+        for (const [di, dj] of [[-4, 0], [4, 0], [0, -4], [0, 4], [-3, -3], [3, 3], [3, -3], [-3, 3]]) {
+          const ii = Math.min(t.C - 1, Math.max(0, i + di)), jj = Math.min(t.R - 1, Math.max(0, j + dj));
+          if (t.rgba[(jj * t.C + ii) * 4 + 1] !== HAB_SEAGRASS) edge++;
+        }
+        if (rnd() < edge * 0.11) continue;
+        const x = (i + (rnd() - 0.5) * step * 2) * t.cell, y = (j + (rnd() - 0.5) * step * 2) * t.cell;
         const k = Math.floor(y / B) * cols + Math.floor(x / B);
         (buckets[k] || (buckets[k] = [])).push(x, y, rnd() * TAU, 5 + rnd() * 7);
       }
@@ -708,7 +715,7 @@ export class Renderer {
         ctx.globalCompositeOperation = 'source-over';
       }
       // the crater: a lighter rim of crust around a dark throat
-      ctx.fillStyle = 'rgba(176,160,132,0.55)';
+      ctx.fillStyle = 'rgba(198,184,150,0.42)';
       ctx.beginPath();
       for (let k = 0; k <= 12; k++) {
         const a = (k / 12) * TAU;
@@ -717,9 +724,14 @@ export class Renderer {
         else ctx.lineTo(sx + Math.cos(a) * rr, sy + Math.sin(a) * rr);
       }
       ctx.fill();
-      ctx.fillStyle = 'rgba(28,30,32,0.85)';
+      // the throat: crusted with minerals, steaming faintly
+      ctx.fillStyle = 'rgba(70,78,74,0.6)';
       ctx.beginPath();
-      ctx.arc(sx, sy, r * 0.62, 0, TAU);
+      ctx.arc(sx, sy, r * 0.5, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(232,206,150,0.35)';
+      ctx.beginPath();
+      ctx.arc(sx - r * 0.12, sy - r * 0.1, r * 0.22, 0, TAU);
       ctx.fill();
       // rumbling: bubbles streaming up out of the throat
       if (g.s > 0 && g.burst < 0) {
@@ -985,7 +997,18 @@ export class Renderer {
       const sy = this.toScreenY(b.y);
       const r = b.r * z * 1.05;
       if (!visible(sx, sy, r)) continue;
-      ctx.fillStyle = ocean ? 'rgba(70,40,48,0.55)' : 'rgba(16,36,18,0.75)';
+      if (ocean) {
+        const g = ctx.createRadialGradient(sx, sy, r * 0.2, sx, sy, r * 1.15);
+        g.addColorStop(0, 'rgba(120,64,70,0.42)');
+        g.addColorStop(0.75, 'rgba(110,60,66,0.25)');
+        g.addColorStop(1, 'rgba(110,60,66,0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(sx, sy, r * 1.15, 0, TAU);
+        ctx.fill();
+        continue;
+      }
+      ctx.fillStyle = 'rgba(16,36,18,0.75)';
       ctx.beginPath();
       ctx.arc(sx, sy, r, 0, TAU);
       ctx.fill();
@@ -1040,21 +1063,28 @@ export class Renderer {
     if (!w.pebbles || !w.pebbles.length) return;
     const z = this.cam.zoom;
     const ocean = !!w.terrain;
-    const dark = new Path2D(), light = new Path2D();
-    for (const p of w.pebbles) {
+    const shade = new Path2D(), body = new Path2D(), lit = new Path2D();
+    for (let i = 0; i < w.pebbles.length; i++) {
+      const p = w.pebbles[i];
       const sx = this.toScreenX(p.x);
       const sy = this.toScreenY(p.y);
       const r = Math.max(0.8, p.r * z);
       if (!visible(sx, sy, r + 2)) continue;
-      dark.moveTo(sx + r, sy);
-      dark.arc(sx, sy, r, 0, TAU);
-      light.moveTo(sx - r * 0.25 + r * 0.45, sy - r * 0.3);
-      light.arc(sx - r * 0.25, sy - r * 0.3, r * 0.45, 0, TAU);
+      // a flattish stone, each turned its own way
+      const a = (i * 2.399963) % Math.PI, rx = r, ry = r * (ocean ? 0.72 : 1);
+      shade.moveTo(sx + rx * 0.2 + rx, sy + ry * 0.35);
+      shade.ellipse(sx + rx * 0.2, sy + ry * 0.35, rx, ry, a, 0, TAU);
+      body.moveTo(sx + rx, sy);
+      body.ellipse(sx, sy, rx, ry, a, 0, TAU);
+      lit.moveTo(sx - rx * 0.3 + rx * 0.35, sy - ry * 0.3);
+      lit.ellipse(sx - rx * 0.3, sy - ry * 0.3, rx * 0.35, ry * 0.3, a, 0, TAU);
     }
-    ctx.fillStyle = ocean ? '#9a9284' : '#56656c';
-    ctx.fill(dark);
-    ctx.fillStyle = ocean ? 'rgba(236,228,210,0.6)' : 'rgba(160,178,184,0.55)';
-    ctx.fill(light);
+    ctx.fillStyle = 'rgba(0,10,16,0.28)';
+    ctx.fill(shade);
+    ctx.fillStyle = ocean ? '#6c675d' : '#56656c';
+    ctx.fill(body);
+    ctx.fillStyle = ocean ? 'rgba(214,204,184,0.32)' : 'rgba(160,178,184,0.55)';
+    ctx.fill(lit);
   }
   drawRocks(visible) {
     const { ctx, world: w } = this;

@@ -1266,6 +1266,18 @@ label.slider output {
     right: var(--gap);
   }
 }
+@media (max-width: 480px) {
+  .brand h1 {
+    display: none;
+  }
+  #almanacDial {
+    width: 48px;
+    height: 26px;
+  }
+  .controls {
+    gap: 5px;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   * {
     transition: none !important;

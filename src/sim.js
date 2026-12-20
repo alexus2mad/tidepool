@@ -1,9 +1,9 @@
 // tidepool — simulation core. Pure logic, no DOM: runs in the browser and in Node.
-import { mulberry32, gauss, f32ToB64, b64ToF32, quantToB64, b64ToQuant } from './rng.js?v=202612201246';
-import { think, migrateWeights, N_IN, N_HID, N_OUT, N_WEIGHTS, IN, OUT, DEFAULT_BIAS, V2_INPUTS, V2_OUTPUTS, outputBiasIndex, N_BLOCKS, BLOCK_OF } from './brain.js?v=202612201246';
-import { makeSpeciesName } from './names.js?v=202612201246';
-import { probe, INSTINCT_THRESHOLD } from './probe.js?v=202612201246';
-import { Terrain, Flow, HAB } from './terrain.js?v=202612201246';
+import { mulberry32, gauss, f32ToB64, b64ToF32, quantToB64, b64ToQuant } from './rng.js?v=202612201857';
+import { think, migrateWeights, N_IN, N_HID, N_OUT, N_WEIGHTS, IN, OUT, DEFAULT_BIAS, V2_INPUTS, V2_OUTPUTS, outputBiasIndex, N_BLOCKS, BLOCK_OF } from './brain.js?v=202612201857';
+import { makeSpeciesName } from './names.js?v=202612201857';
+import { probe, INSTINCT_THRESHOLD } from './probe.js?v=202612201857';
+import { Terrain, Flow, HAB } from './terrain.js?v=202612201857';
 
 export const DEFAULTS = {
   // a bigger ocean holds more creatures, and so more species (tested against 2400 x 1500)

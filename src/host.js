@@ -2,9 +2,9 @@
 // the page with compact snapshots, applies the page's commands, and saves the
 // pool. It runs inside a Web Worker (worker.js) so simulating never blocks the
 // page, or on the page itself where workers are unavailable.
-import { World, SCENARIOS, dnaToGenome } from './sim.js?v=202612201246';
-import { saveRecord, loadRecord, storageAvailable } from './store.js?v=202612201246';
-import { hashString } from './rng.js?v=202612201246';
+import { World, SCENARIOS, dnaToGenome } from './sim.js?v=202612201857';
+import { saveRecord, loadRecord, storageAvailable } from './store.js?v=202612201857';
+import { hashString } from './rng.js?v=202612201857';
 
 // floats per creature in a snapshot:
 // id, x, y, angle, size, species, energy/cap, glow, thrust, phase, diet, flags (1 sick, 2 seeking), parasites, age

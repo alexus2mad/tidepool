@@ -102,13 +102,13 @@ void main() {
     float d = depthOf(t);
     float sd = sdfOf(t);
     // habitat colours, blended between the four nearest cells, edges roughened by noise
-    vec2 jit = (vec2(vnoise(wp * 0.09), vnoise(wp * 0.09 + 17.0)) - 0.5) * uCell * 1.6;
+    vec2 jit = (vec2(vnoise(wp * 0.035), vnoise(wp * 0.035 + 17.0)) - 0.5) * uCell * 5.0 + (vec2(vnoise(wp * 0.16 + 5.0), vnoise(wp * 0.16 + 41.0)) - 0.5) * uCell * 1.6;
     vec2 cp = (wp + jit) / uCell - 0.5;
     ivec2 c0 = ivec2(floor(cp));
     vec2 fr = fract(cp);
     ivec2 lim = ivec2(uTerSize) - 1;
     float n1 = vnoise(wp * 0.07) * 0.65 + vnoise(wp * 0.21) * 0.35;
-    float n2 = vnoise(wp * 0.55);
+    float n2 = vnoise(wp * 0.2) * 0.75 + vnoise(wp * 0.62) * 0.25;
     float rip = 0.5 + 0.5 * sin(dot(wp, vec2(0.21, 0.13)) + 4.0 * vnoise(wp * 0.012));
     vec3 hc = vec3(0.0);
     for (int k = 0; k < 4; k++) {

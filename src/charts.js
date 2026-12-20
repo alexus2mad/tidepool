@@ -1,5 +1,5 @@
-import { INPUT_LABELS, INPUT_GROUPS, INPUT_GROUP_NAMES, OUTPUT_LABELS, N_IN, N_HID, N_OUT, inputWeight, outputWeight } from './brain.js?v=202612201246';
-import { INSTINCTS } from './probe.js?v=202612201246';
+import { INPUT_LABELS, INPUT_GROUPS, INPUT_GROUP_NAMES, OUTPUT_LABELS, N_IN, N_HID, N_OUT, inputWeight, outputWeight } from './brain.js?v=202612201857';
+import { INSTINCTS } from './probe.js?v=202612201857';
 
 function fit(canvas) {
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
