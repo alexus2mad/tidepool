@@ -1,14 +1,14 @@
-import { genomeToDNA, dnaToGenome, dietWord, SCENARIOS } from './sim.js?v=202612201857';
-import { Engine } from './view.js?v=202612201857';
-import { Renderer } from './render.js?v=202612201857';
-import { SpeciesRiver, TreeOfLife, TraitChart, InstinctChart, drawBrain, markAt } from './charts.js?v=202612201857';
-import { probe, INSTINCTS, INSTINCT_THRESHOLD } from './probe.js?v=202612201857';
-import { Soundscape } from './sound.js?v=202612201857';
-import { hashString } from './rng.js?v=202612201857';
-import { drawAlmanac, partOfDay } from './almanac.js?v=202612201857';
-import { FieldGuide } from './fieldguide.js?v=202612201857';
-import { Minimap } from './minimap.js?v=202612201857';
-import { drawPortrait } from './bodies.js?v=202612201857';
+import { genomeToDNA, dnaToGenome, dietWord, SCENARIOS } from './sim.js?v=202612201903';
+import { Engine } from './view.js?v=202612201903';
+import { Renderer } from './render.js?v=202612201903';
+import { SpeciesRiver, TreeOfLife, TraitChart, InstinctChart, drawBrain, markAt } from './charts.js?v=202612201903';
+import { probe, INSTINCTS, INSTINCT_THRESHOLD } from './probe.js?v=202612201903';
+import { Soundscape } from './sound.js?v=202612201903';
+import { hashString } from './rng.js?v=202612201903';
+import { drawAlmanac, partOfDay } from './almanac.js?v=202612201903';
+import { FieldGuide } from './fieldguide.js?v=202612201903';
+import { Minimap } from './minimap.js?v=202612201903';
+import { drawPortrait } from './bodies.js?v=202612201903';
 
 const $ = (id) => document.getElementById(id);
 // The app never scrolls as a page; if focus or anything else nudges it sideways, snap back.
@@ -77,7 +77,7 @@ const VIEW_HINTS = {
   tree: 'who descended from whom: lines run from birth to extinction',
   traits: 'population averages over time · shaded = winter · click the legend to toggle lines',
   instincts: 'share of the population with each instinct, found by probing brains · click the legend to toggle lines',
-  chronicle: 'the written history of this pool · click an entry to follow that species',
+  chronicle: 'the written history of this world · click an entry to follow that species',
 };
 const sound = new Soundscape();
 

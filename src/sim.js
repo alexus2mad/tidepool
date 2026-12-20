@@ -1,9 +1,9 @@
 // tidepool — simulation core. Pure logic, no DOM: runs in the browser and in Node.
-import { mulberry32, gauss, f32ToB64, b64ToF32, quantToB64, b64ToQuant } from './rng.js?v=202612201857';
-import { think, migrateWeights, N_IN, N_HID, N_OUT, N_WEIGHTS, IN, OUT, DEFAULT_BIAS, V2_INPUTS, V2_OUTPUTS, outputBiasIndex, N_BLOCKS, BLOCK_OF } from './brain.js?v=202612201857';
-import { makeSpeciesName } from './names.js?v=202612201857';
-import { probe, INSTINCT_THRESHOLD } from './probe.js?v=202612201857';
-import { Terrain, Flow, HAB } from './terrain.js?v=202612201857';
+import { mulberry32, gauss, f32ToB64, b64ToF32, quantToB64, b64ToQuant } from './rng.js?v=202612201903';
+import { think, migrateWeights, N_IN, N_HID, N_OUT, N_WEIGHTS, IN, OUT, DEFAULT_BIAS, V2_INPUTS, V2_OUTPUTS, outputBiasIndex, N_BLOCKS, BLOCK_OF } from './brain.js?v=202612201903';
+import { makeSpeciesName } from './names.js?v=202612201903';
+import { probe, INSTINCT_THRESHOLD } from './probe.js?v=202612201903';
+import { Terrain, Flow, HAB } from './terrain.js?v=202612201903';
 
 export const DEFAULTS = {
   // a bigger ocean holds more creatures, and so more species (tested against 2400 x 1500)
@@ -788,7 +788,7 @@ export class World {
       );
     } else {
       for (let i = 0; i < this.opts.initialPop; i++) this.spawnCreature(randomGenome(this.rng), this.ventSpot());
-      this.log(`A new tidepool forms. ${this.creatures.length} random organisms drift in the water, each the seed of its own lineage.`, 'info');
+      this.log(`${this.terrain ? 'Life floods a new sea' : 'A new tidepool forms'}. ${this.creatures.length} random organisms drift in the water, each the seed of its own lineage.`, 'info');
     }
   }
 
@@ -816,6 +816,11 @@ export class World {
   wrapY(y) {
     if (this.bounded) return y < 1 ? 1 : y > this.H - 1 ? this.H - 1 : y;
     return ((y % this.H) + this.H) % this.H;
+  }
+
+  // what the chronicle calls this world
+  get place() {
+    return this.terrain ? 'sea' : 'pool';
   }
 
   // ---- the ocean
@@ -1186,7 +1191,7 @@ export class World {
       this.flags.firstMating = true;
       const sp = this.species.get(a.species);
       this.mark('milestone', sp.hue, 'first mating');
-      this.log(`💞 <b>A milestone:</b> two <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> mate, the first sexual reproduction in the pool. Their young mix both parents' genes.`, 'milestone', { hue: sp.hue, sp: sp.id });
+      this.log(`💞 <b>A milestone:</b> two <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> mate, the first sexual reproduction in the ${this.place}. Their young mix both parents' genes.`, 'milestone', { hue: sp.hue, sp: sp.id });
     }
     return true;
   }
@@ -3027,7 +3032,7 @@ export class World {
             this.flags.firstCleaner = true;
             const sp = this.species.get(c.species);
             this.mark('milestone', sp.hue, 'first cleaners');
-            this.log(`🧽 <b>A milestone:</b> <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> pick parasites off others and eat them, the first cleaners in the pool.`, 'milestone', { hue: sp.hue, sp: sp.id });
+            this.log(`🧽 <b>A milestone:</b> <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> pick parasites off others and eat them, the first cleaners in the ${this.place}.`, 'milestone', { hue: sp.hue, sp: sp.id });
           }
         }
       }
@@ -3062,7 +3067,7 @@ export class World {
             this.flags.firstShare = true;
             const sp = this.species.get(c.species);
             this.mark('milestone', sp.hue, 'food sharing');
-            this.log(`🤝 <b>A milestone:</b> <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> feed others, the first sharing in the pool.`, 'milestone', { hue: sp.hue, sp: sp.id });
+            this.log(`🤝 <b>A milestone:</b> <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> feed others, the first sharing in the ${this.place}.`, 'milestone', { hue: sp.hue, sp: sp.id });
           }
         }
       }
@@ -3337,7 +3342,7 @@ export class World {
     top.plagueDeaths = 0;
     top.plagues = (top.plagues || 0) + 1;
     this.mark('plague', top.hue, `plague: ${top.name}`);
-    this.log(`🦠 A plague breaks out among <b style="color:hsl(${top.hue},75%,68%)">${top.name}</b>, which makes up ${Math.round(share * 100)}% of the pool.`, 'plague', { hue: top.hue, sp: top.id });
+    this.log(`🦠 A plague breaks out among <b style="color:hsl(${top.hue},75%,68%)">${top.name}</b>, which makes up ${Math.round(share * 100)}% of the ${this.place}.`, 'plague', { hue: top.hue, sp: top.id });
   }
 
   detectCrash() {
@@ -3351,7 +3356,7 @@ export class World {
     if (peak >= 120 && now.pop < peak * 0.5 && now.tick - (this.flags.lastCrash || -1e9) > 5000) {
       this.flags.lastCrash = now.tick;
       this.mark('crash', 0, `crash ${peak}→${now.pop}`);
-      this.log(`📉 Population crash: the pool fell from ${peak} to ${now.pop} organisms.`, 'death');
+      this.log(`📉 Population crash: the ${this.place} fell from ${peak} to ${now.pop} organisms.`, 'death');
     }
   }
 
@@ -3417,7 +3422,7 @@ export class World {
       if (!sp.century && sp.count >= 100) {
         sp.century = true;
         this.mark('milestone', sp.hue, `${sp.name} reaches 100`);
-        this.log(`👑 <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> dominates the pool with 100 individuals.`, 'birth', { hue: sp.hue, sp: sp.id });
+        this.log(`👑 <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> dominates the ${this.place} with 100 individuals.`, 'birth', { hue: sp.hue, sp: sp.id });
       }
       if (!sp.announced && sp.count >= 15) {
         sp.announced = true;
@@ -3426,7 +3431,7 @@ export class World {
         if (dietWord(sp.diet) === 'predator' && !this.flags.firstPredator) {
           this.flags.firstPredator = true;
           this.mark('milestone', sp.hue, 'first predators');
-          this.log(`🦈 <b>A milestone:</b> the pool's first true predators have evolved.`, 'milestone', { hue: sp.hue, sp: sp.id });
+          this.log(`🦈 <b>A milestone:</b> the ${this.place}'s first true predators have evolved.`, 'milestone', { hue: sp.hue, sp: sp.id });
         }
         this.log(
           `<b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b>, ${/^[aeiou]/.test(kind) ? 'an' : 'a'} ${kind}, is thriving` +
@@ -3886,7 +3891,7 @@ export class World {
     }
     this.stats.spawns += n;
     this.updateSpecies();
-    this.log(`🧬 <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> released into the pool as an invasive species.`, 'birth', { hue: sp.hue, sp: sp.id });
+    this.log(`🧬 <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> released into the ${this.place} as an invasive species.`, 'birth', { hue: sp.hue, sp: sp.id });
     return sp;
   }
 

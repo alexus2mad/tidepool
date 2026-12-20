@@ -3,7 +3,7 @@
 // islands, shoals and reef flats, a deep basin cut by a trench where the vents
 // are, and fields of boulders whose narrow gaps only small bodies fit into.
 // Pure logic, no DOM: the simulation and the renderer both read it.
-import { mulberry32 } from './rng.js?v=202612201857';
+import { mulberry32 } from './rng.js?v=202612201903';
 
 export const T_CELL = 4; // px per terrain cell
 // habitats (one per cell)
