@@ -3,6 +3,7 @@ import { mulberry32, gauss, f32ToB64, b64ToF32, quantToB64, b64ToQuant } from '.
 import { think, migrateWeights, N_IN, N_HID, N_OUT, N_WEIGHTS, IN, OUT, DEFAULT_BIAS, V2_INPUTS, V2_OUTPUTS, outputBiasIndex, N_BLOCKS, BLOCK_OF } from './brain.js?v=202612201246';
 import { makeSpeciesName } from './names.js?v=202612201246';
 import { probe, INSTINCT_THRESHOLD } from './probe.js?v=202612201246';
+import { Terrain, Flow, HAB } from './terrain.js?v=202612201246';
 
 export const DEFAULTS = {
   // a bigger ocean holds more creatures, and so more species (tested against 2400 x 1500)
@@ -89,6 +90,13 @@ export const DEFAULTS = {
   attacks: true, // any creature may choose to fight whoever it touches
   cleaning: true, // a creature may choose to pick parasites off whoever it touches, and eat them
   speciesThreshold: 1.35, // how far a clone line drifts before it counts as a new species (tested: 1.6 did not make species live longer, only fewer)
+  // The ocean: an enclosed sea with coasts, islands, depths and habitats (the scenarios turn it on;
+  // false is the classic pool, a small torus with no shores)
+  ocean: false,
+  dayLength: 1800, // ticks from one dawn to the next (ocean): light, sight and plankton follow the sun
+  nightSight: 0.45, // in the dark, eyes see strangers at this share of their daylight range (glowing ones stay visible)
+  geysers: 4, // geysers on the sea floor (ocean): they rumble, then erupt in a burst of heat and nutrients
+  whaleFalls: true, // now and then a whale's carcass sinks into deep water and feeds scavengers for a long time
 };
 
 const SPECIES_THRESHOLD = 1.35;
@@ -197,6 +205,21 @@ const VENT_FLOOR = 0.15; // a vent at the low point of its cycle still gives thi
 const UPWELL_W = 0.18; // each upwelling, at its peak (tested: 0.25 piled a fifth of all plankton into one patch)
 const ERUPT_W = 0.4; // an eruption at its peak
 const ERUPT_BLAST = 55; // radius of the deadly blast (scaled by the eruption's power)
+// The ocean
+const LIGHT_DEPTH = 2.2; // sunlight fades with depth as exp(-LIGHT_DEPTH * depth)
+const MEADOW_W = 0.12; // plankton growing in the seagrass meadows, all together
+const SEAGRASS_HIDE = 0.55; // a small body in seagrass is seen at this share of the range
+const SEAGRASS_MAX = 3; // bodies this big stick out of the grass
+const CREVICE_HIDE = 0.15; // deep in a crevice between rocks
+const CREVICE_ENCL = 0.38; // how enclosed by rock a spot must be to count as a crevice
+const GEYSER_RUMBLE = 420; // ticks of rumbling before a geyser erupts
+const GEYSER_BURST = 140; // ticks an eruption lasts
+const GEYSER_CORE = 46; // the scalding core of an erupting geyser
+const GEYSER_REACH = 150; // how far its blast pushes
+const GEYSER_W = 0.35; // the nutrients it leaves, at their peak
+const WHALE_EVERY = 15000; // mean ticks between whale falls
+const WHALE_LIFE = 18000; // ticks a carcass keeps feeding scavengers
+const WHALE_MEAT = 0.7; // meat pellets per tick a fresh carcass gives off
 const SMELL_BLUR = 3; // box-blur radius of the smell of food, in map cells (three passes)
 // Bushes: dense cover
 const BUSH_HIDE = 0.12; // inside a bush, strangers see you at this share of their range (less if you keep still)
@@ -508,54 +531,62 @@ export function physiology(g, size = g.size, kleiber = true) {
 
 // Curated starting conditions. `opts` override DEFAULTS; `setup` runs once
 // on a brand-new world (before the first tick).
+// Every scenario is a sea (an enclosed ocean with coasts, islands, depths and
+// habitats) except the classic pool, the original small torus with no shores.
+export const OCEAN = { ocean: true, width: 4800, height: 2700, kelp: 9, bushes: 24, pebbles: 380, blooms: 5, plumes: 6 };
+const sea = (o = {}) => ({ ...OCEAN, ...o });
 export const SCENARIOS = {
-  open: { name: 'Open ocean', blurb: 'Life begins as a single cell by a vent, then spreads, diversifies and fights over the pool.', opts: {} },
+  open: { name: 'Open ocean', blurb: 'An enclosed sea of islands, reefs, meadows and a deep trench. Life begins as a single cell by a vent, then spreads, diversifies and fights over it.', opts: sea() },
   soup: {
     name: 'Primordial soup',
-    blurb: 'The old start: 240 random organisms at once, each the seed of its own lineage.',
-    opts: { origin: 'soup' },
+    blurb: 'The old start: hundreds of random organisms at once, each the seed of its own lineage.',
+    opts: sea({ origin: 'soup', initialPop: 380 }),
   },
   divided: {
     name: 'Divided ocean',
-    blurb: 'Two reef walls split the pool. Watch isolated halves become different worlds.',
-    opts: {},
+    blurb: 'Two reef walls split the sea. Watch isolated halves become different worlds.',
+    opts: sea(),
     setup: (w) => w.splitOcean(),
   },
   archipelago: {
     name: 'Archipelago',
-    blurb: 'Reef-ringed lagoons joined by narrow channels. Semi-isolated populations, like island chains.',
-    opts: {},
-    setup: (w) => w.buildArchipelago(),
+    blurb: 'Seven islands ringed by reefs, with narrow straits between them: semi-isolated populations, like island chains.',
+    opts: sea({ islands: 7 }),
   },
   volcanic: {
     name: 'Volcanic vents',
-    blurb: 'Hot vents and many toxic seeps. Harsh water breeds mutants, specialists and refuges.',
-    opts: { vents: 6, plumes: 9, climate: 0.05 },
+    blurb: 'Hot vents, restless geysers and many toxic seeps. Harsh water breeds mutants, specialists and refuges.',
+    opts: sea({ vents: 7, plumes: 10, geysers: 7, climate: 0.05 }),
   },
   ice: {
     name: 'Ice age',
     blurb: 'Cold water everywhere but around the vents. Life crowds the warmth, or learns to bear the cold.',
-    opts: { climate: -0.2 },
+    opts: sea({ climate: -0.2 }),
   },
   redtides: {
     name: 'Red tides',
     blurb: 'Plankton blooms sometimes spoil into toxic red tides. Bloom food looks the same either way: can learners tell good from bad?',
-    opts: { redTides: true },
+    opts: sea({ redTides: true }),
   },
   lean: {
     name: 'Lean times',
     blurb: 'Scarce plankton and harsh winters. Only the efficient survive.',
-    opts: { foodRate: 1.8, seasons: 0.9 },
+    opts: sea({ foodRate: 1.8, seasons: 0.9 }),
   },
   hothouse: {
     name: 'Hothouse',
     blurb: 'Rich water and fast mutation: an explosive radiation of new species.',
-    opts: { foodRate: 5.5, mutation: 2 },
+    opts: sea({ foodRate: 5.5, mutation: 2 }),
   },
   still: {
     name: 'Still waters',
     blurb: 'No seasons, no plagues. See who takes over when nothing checks a winner.',
-    opts: { seasons: 0, plagues: false },
+    opts: sea({ seasons: 0, plagues: false }),
+  },
+  classic: {
+    name: 'Classic tidepool',
+    blurb: 'The original drop of water: a small pool with no shores, where whatever swims off one edge comes back on the other.',
+    opts: {},
   },
 };
 
@@ -675,6 +706,22 @@ export class World {
     this.sources = null; // where plankton grows now, with cumulative weights
     this.smellMap = null;
     this.envPhase = [0, 0, 0];
+    // the ocean: a seascape worked out from the seed, never saved
+    this.bounded = !!this.opts.ocean;
+    this.terrain = null;
+    this.flow = null;
+    this.geysers = [];
+    this.whales = [];
+    this.nextWhale = 0;
+    this.light = 1;
+    this.areaScale = 1;
+    if (this.opts.ocean) {
+      this.terrain = new Terrain(this.seed, this.W, this.H, this.opts);
+      this.flow = new Flow(this.terrain, this.opts);
+      this.flow.update(0);
+      this.areaScale = this.waterArea() / (3000 * 1900); // plankton scales with the water there is
+      this.light = this.daylight();
+    }
     if (empty) return;
     for (let i = 0; i < this.opts.vents; i++) {
       this.vents.push({
@@ -685,6 +732,20 @@ export class World {
         per: 40000 + this.rng() * 50000, // its long cycle of activity
         ph: i === 0 ? Math.PI / 2 : this.rng() * TAU, // (the first vent, where life begins, starts at its peak)
       });
+      // in the ocean the vents line the trench
+      const spots = this.terrain && this.terrain.ventSpots;
+      if (spots && spots.length) {
+        const v = this.vents[this.vents.length - 1];
+        v.x = spots[i % spots.length].x;
+        v.y = spots[i % spots.length].y;
+      }
+    }
+    if (this.terrain) {
+      for (const g of this.terrain.geyserSpots.slice(0, this.opts.geysers | 0)) {
+        const per = Math.round(2600 + this.rng() * 2600);
+        this.geysers.push({ x: g.x, y: g.y, per, next: Math.round(1500 + this.rng() * per), burst: -1 });
+      }
+      this.nextWhale = Math.round(WHALE_EVERY * (0.5 + this.rng()));
     }
     this.seedEnvironment(this.rng);
     for (let i = 0; i < (this.opts.kelp | 0); i++) this.kelp.push(this.newKelp(this.rng));
@@ -695,7 +756,7 @@ export class World {
     this.nextEruption = 6000 + this.rng() * (this.opts.eruptEvery ?? 12000);
     this.blooms = [];
     for (let i = 0; i < (this.opts.blooms | 0); i++) this.blooms.push(this.newBloom(this.rng, true, i === 0 && this.opts.krill !== false));
-    const area = (this.W * this.H) / (2400 * 1500);
+    const area = this.terrain ? (this.areaScale * 3000 * 1900) / (2400 * 1500) : (this.W * this.H) / (2400 * 1500);
     for (let i = 0; i < Math.round(900 * area); i++) this.spawnPellet();
     this.rebuildSmell();
     if (this.opts.origin === 'cell') {
@@ -736,25 +797,65 @@ export class World {
     if (this.events.length > 400) this.events.shift();
   }
 
+  // Positions and offsets. The classic pool is a torus (it wraps around); the
+  // ocean has shores, so nothing wraps.
   wrapDx(d) {
+    if (this.bounded) return d;
     const W = this.W;
     return d > W / 2 ? d - W : d < -W / 2 ? d + W : d;
   }
   wrapDy(d) {
+    if (this.bounded) return d;
     const H = this.H;
     return d > H / 2 ? d - H : d < -H / 2 ? d + H : d;
   }
   wrapX(x) {
+    if (this.bounded) return x < 1 ? 1 : x > this.W - 1 ? this.W - 1 : x;
     return ((x % this.W) + this.W) % this.W;
   }
   wrapY(y) {
+    if (this.bounded) return y < 1 ? 1 : y > this.H - 1 ? this.H - 1 : y;
     return ((y % this.H) + this.H) % this.H;
+  }
+
+  // ---- the ocean
+  // how much water there is (px^2)
+  waterArea() {
+    const T = this.terrain;
+    if (!T) return this.W * this.H;
+    let n = 0;
+    for (let i = 0; i < T.sdf.length; i++) if (T.sdf[i] > 0) n++;
+    return n * T.cell * T.cell;
+  }
+  // daylight now, 0 (night) .. 1 (day): dawn at the start of each day, dusk halfway
+  daylight() {
+    if (!this.terrain) return 1;
+    const p = (this.tick % this.opts.dayLength) / this.opts.dayLength;
+    const s = Math.sin(p * TAU);
+    const t = clamp((s + 0.22) / 0.5, 0, 1);
+    return t * t * (3 - 2 * t);
+  }
+  // the time of day, 0..1 (0 dawn, 0.25 noon, 0.5 dusk, 0.75 midnight)
+  dayPhase() {
+    return this.terrain ? (this.tick % this.opts.dayLength) / this.opts.dayLength : 0.25;
+  }
+  // how well eyes see strangers here and now (1 in daylight near the surface)
+  sightAt(x, y) {
+    if (!this.terrain) return 1;
+    const ns = this.opts.nightSight ?? 0.45;
+    return ns + (1 - ns) * this.light * (1 - 0.55 * this.terrain.depthAt(x, y));
   }
 
   // Ocean current: smooth, slowly evolving vector field built from sinusoids.
   // (Tested: approximating it from a cached lattice, even bilinearly with ~1%
   // error, measurably destabilised the ecology, so it stays exact.)
   currentAt(x, y) {
+    if (this.flow) {
+      this.flow.at(x, y);
+      this.cx = this.flow.fx;
+      this.cy = this.flow.fy;
+      return;
+    }
     const t = this.tick * 0.0004;
     const sx = (x / this.W) * TAU;
     const sy = (y / this.H) * TAU;
@@ -762,6 +863,10 @@ export class World {
     this.cy = 0.22 * Math.cos(sx * 2 - t * 0.7) + 0.12 * Math.sin(sx - sy + t);
   }
   current(x, y) {
+    if (this.flow) {
+      this.flow.at(x, y);
+      return [this.flow.fx, this.flow.fy];
+    }
     const t = this.tick * 0.0004;
     const sx = (x / this.W) * TAU;
     const sy = (y / this.H) * TAU;
@@ -786,7 +891,8 @@ export class World {
     return Math.floor(this.tick / this.opts.seasonLength) + 1;
   }
   effectiveFoodRate() {
-    return Math.max(0, this.opts.foodRate * (1 + this.opts.seasons * 0.8 * this.seasonValue()));
+    const day = this.terrain ? 0.85 + 0.3 * (this.light - 0.5) : 1; // a little more by day
+    return Math.max(0, this.opts.foodRate * this.areaScale * day * (1 + this.opts.seasons * 0.8 * this.seasonValue()));
   }
 
   // Life begins at the vents: founders and newly arisen organisms start in
@@ -866,6 +972,21 @@ export class World {
         const aa = this.rng() * TAU;
         x = k.x + Math.cos(aa) * rr;
         y = k.y + Math.sin(aa) * rr;
+      } else if (s && s.kind === 6) {
+        const p = this.terrain.spotIn(HAB.SEAGRASS, this.rng);
+        if (!p) return;
+        x = p.x;
+        y = p.y;
+      } else if (this.terrain) {
+        // a little grows anywhere in the water, most of it where the light is
+        const T = this.terrain;
+        let ok = false;
+        for (let k = 0; k < 6 && !ok; k++) {
+          x = this.rng() * this.W;
+          y = this.rng() * this.H;
+          ok = T.sdfAt(x, y) > 2 && this.rng() < 0.2 + 0.8 * Math.exp(-LIGHT_DEPTH * T.depthAt(x, y));
+        }
+        if (!ok) return;
       } else {
         x = this.rng() * this.W;
         y = this.rng() * this.H;
@@ -873,6 +994,7 @@ export class World {
     }
     x = this.wrapX(x);
     y = this.wrapY(y);
+    if (this.terrain && this.terrain.sdfAt(x, y) < 2) return; // nothing grows in rock
     if (this.rocks.length && this.insideRock(x, y, 1)) return; // nothing grows inside rock
     if (this.leaves.length && this.insideLeaf(x, y, 1)) return; // or inside a leaf
     this.food.push(sheltered ? { x, y, e, alive: true, t, bad, born: this.tick, sh: 1 } : { x, y, e, alive: true, t, bad, born: this.tick });
@@ -909,8 +1031,8 @@ export class World {
     const ph = physiology(genome, size, this.opts.kleiber !== false);
     const c = {
       id: this.nextId++,
-      x: opts.x ?? this.rng() * this.W,
-      y: opts.y ?? this.rng() * this.H,
+      x: opts.x ?? (this.terrain ? (this._spot = this.terrain.waterSpot(this.rng, 0.02, 0.7, 20)).x : this.rng() * this.W),
+      y: opts.y ?? (this.terrain && opts.x === undefined ? this._spot.y : this.rng() * this.H),
       angle: opts.angle ?? this.rng() * TAU,
       vx: 0,
       vy: 0,
@@ -1131,13 +1253,31 @@ export class World {
   step() {
     const { W, H, rng } = this;
     this.tick++;
+    const T = this.terrain;
+    if (T) this.light = this.daylight();
 
-    // vents wander
+    // vents wander (in the ocean, only along deep water)
     for (const v of this.vents) {
       v.a += gauss(rng) * 0.02;
+      if (T) {
+        const nx = v.x + Math.cos(v.a) * 0.12, ny = v.y + Math.sin(v.a) * 0.12;
+        if (T.depthAt(nx, ny) > 0.5 && T.sdfAt(nx, ny) > 40) {
+          v.x = nx;
+          v.y = ny;
+        } else v.a += Math.PI * 0.6;
+        continue;
+      }
       v.x = (v.x + Math.cos(v.a) * 0.12 + W) % W;
       v.y = (v.y + Math.sin(v.a) * 0.12 + H) % H;
     }
+    if (T && this.tick % 150 === 0) this.flow.update(this.tick);
+    for (const wh of this.whales) {
+      if (wh.age < wh.life && rng() < WHALE_MEAT * (1 - wh.age / wh.life)) {
+        const a = rng() * TAU, rr = Math.abs(gauss(rng)) * wh.len * 0.35;
+        this.spawnPellet(wh.x + Math.cos(a) * rr, wh.y + Math.sin(a) * rr, PELLET_ENERGY * 1.4, 2);
+      }
+    }
+    if (this.geysers.length) this.advanceGeysers();
 
     // eruptions, bushes, plankton sources and the smell of food
     if (this.tick % ENV_EVERY === 0) this.advanceWorld();
@@ -1155,7 +1295,7 @@ export class World {
     this.foodAcc += this.effectiveFoodRate();
     while (this.foodAcc >= 1) {
       this.foodAcc -= 1;
-      if (this.food.length < this.opts.maxFood) this.spawnPellet();
+      if (this.food.length < this.opts.maxFood * this.areaScale) this.spawnPellet();
     }
 
     // food drifts in the current (update a rotating slice to keep it cheap)
@@ -1168,6 +1308,12 @@ export class World {
       }
       if (f.sh) continue; // plankton in a bush stays put
       this.currentAt(f.x, f.y);
+      if (T) {
+        f.x += this.cx * 1.2;
+        f.y += this.cy * 1.2;
+        if (T.sdfAt(f.x, f.y) < 1) f.alive = false; // washed up on the rocks
+        continue;
+      }
       f.x = (f.x + this.cx * 1.2 + W) % W;
       f.y = (f.y + this.cy * 1.2 + H) % H;
       if (this.rocks.length) this.collideRocks(f, 1); // (tiny plankton drifts through foliage)
@@ -1179,13 +1325,18 @@ export class World {
     this.creatureGrid.build(cs);
 
     // how visible each creature is this tick: cover and stillness hide it
-    const coverOn = this.kelp.length > 0 || this.bushes.length > 0;
+    const coverOn = this.kelp.length > 0 || this.bushes.length > 0 || !!T;
     const stealth = this.opts.stealth !== false;
     const nb = this.bushes.length;
     const load = this.bushLoad && this.bushLoad.length === nb ? this.bushLoad.fill(0) : (this.bushLoad = new Float32Array(nb));
     for (let i = 0; i < cs.length; i++) {
       const c = cs[i];
       c.cover = coverOn ? this.coverAt(c.x, c.y) : 0;
+      if (T && c.cover === 0) {
+        // between the rocks, or (for a small body) down in the seagrass
+        if (T.enclAt(c.x, c.y) >= CREVICE_ENCL) c.cover = 3;
+        else if (c.size < SEAGRASS_MAX && T.habAt(c.x, c.y) === HAB.SEAGRASS) c.cover = 4;
+      }
       c.covered = c.cover > 0;
       c.bushIdx = c.cover === 2 ? this.coverBush : -1;
       if (c.bushIdx >= 0) load[c.bushIdx] += c.radius * c.radius;
@@ -1210,7 +1361,7 @@ export class World {
           c.pain += hurt;
         }
       }
-      let vis = c.cover === 2 ? bushHide : c.cover === 1 ? KELP_HIDE : 1;
+      let vis = c.cover === 2 ? bushHide : c.cover === 1 ? KELP_HIDE : c.cover === 3 ? CREVICE_HIDE : c.cover === 4 ? SEAGRASS_HIDE : 1;
       if (stealth) {
         const sp = Math.sqrt(c.vx * c.vx + c.vy * c.vy) / (c.maxSpeed * 0.35);
         vis *= STILL_HIDE + (1 - STILL_HIDE) * (sp > 1 ? 1 : sp);
@@ -1300,8 +1451,15 @@ export class World {
     const v = this.vents[0];
     let x = 0, y = 0;
     for (let tries = 0; tries < 30; tries++) {
-      x = rng() * this.W;
-      y = rng() * this.H;
+      if (this.terrain) {
+        // cold seeps and brine pools lie in deep water
+        const p = this.terrain.waterSpot(rng, 0.55, 1.01, 60);
+        x = p.x;
+        y = p.y;
+      } else {
+        x = rng() * this.W;
+        y = rng() * this.H;
+      }
       if (!initial || !v || Math.hypot(this.wrapDx(x - v.x), this.wrapDy(y - v.y)) > 450) break;
     }
     const r = brine ? 70 + rng() * 60 : 90 + rng() * 130;
@@ -1315,6 +1473,16 @@ export class World {
   // but not whether it has spoiled, and that changes within a lifetime, so
   // only learning from experience can track it.
   newBloom(rng, initial, krill = false) {
+    if (this.terrain) {
+      // out in open water, away from the vents
+      let p = null;
+      for (let tries = 0; tries < 30; tries++) {
+        p = this.terrain.waterSpot(rng, 0.12, 0.75, 160);
+        if (this.vents.every((v) => Math.hypot(p.x - v.x, p.y - v.y) > 380)) break;
+      }
+      const life = 8000 + rng() * 12000;
+      return { x: p.x, y: p.y, r: 110 + rng() * 90, life, age: initial ? rng() * life * 0.5 : 0, spoiled: false, krill };
+    }
     let x = 0, y = 0;
     for (let tries = 0; tries < 30; tries++) {
       x = rng() * this.W;
@@ -1349,6 +1517,8 @@ export class World {
     let area = 0;
     for (const b of this.bushes) area += b.r * b.r;
     if (area > 0) for (const b of this.bushes) add(5, b, ((this.opts.bushFood ?? BUSH_FOOD_W) * b.r * b.r) / area);
+    if (this.terrain && this.terrain.lists[HAB.SEAGRASS].length) add(6, null, this.opts.meadowShare ?? MEADOW_W);
+    for (const g of this.geysers) if (g.fed) add(3, g.fed, GEYSER_W * this.eruptionStrength(g.fed));
     this.sources = src;
   }
 
@@ -1361,6 +1531,13 @@ export class World {
 
   // A region of open ocean where rich water wells up at one time of year.
   newUpwelling(rng, i) {
+    const n0 = Math.max(1, this.opts.upwellings | 0);
+    if (this.terrain) {
+      // on the steep slopes where deep water meets the shelf
+      const spots = this.terrain.upwellSpots;
+      const p = spots[i] || this.terrain.waterSpot(rng, 0.25, 0.5, 120);
+      return { x: Math.round(p.x), y: Math.round(p.y), r: Math.round(150 + rng() * 80), peak: (i / n0 + rng() * 0.1) % 1 };
+    }
     let x = 0, y = 0;
     for (let tries = 0; tries < 40; tries++) {
       x = rng() * this.W;
@@ -1386,6 +1563,12 @@ export class World {
 
   // A dense bush: small, mostly near where plankton grows, some anywhere.
   newBush(rng, initial) {
+    if (this.terrain) {
+      // in the ocean the thickets are coral heads, on the reefs
+      const p = this.terrain.spotIn(HAB.REEF, rng) || this.terrain.waterSpot(rng, 0.03, 0.3, 40);
+      const life = 40000 + rng() * 50000;
+      return { x: Math.round(p.x), y: Math.round(p.y), r: Math.round(26 + rng() * 30), life: Math.round(life), age: initial ? Math.round(rng() * life) : 0 };
+    }
     const anchors = [...this.vents, ...this.upwellings];
     let x, y;
     if (anchors.length && rng() < 0.75) {
@@ -1523,7 +1706,13 @@ export class World {
   // bushes wither and new ones sprout near food, and the plankton sources and
   // the smell of food are brought up to date.
   advanceWorld() {
-    this.maybeErupt();
+    if (this.terrain) this.maybeWhaleFall();
+    else this.maybeErupt();
+    for (let i = this.whales.length - 1; i >= 0; i--) {
+      const wh = this.whales[i];
+      wh.age += ENV_EVERY;
+      if (wh.age > wh.life + 60000) this.whales.splice(i, 1); // the bones last a while longer
+    }
     for (let i = this.eruptions.length - 1; i >= 0; i--) {
       const e = this.eruptions[i];
       e.age += ENV_EVERY;
@@ -1565,6 +1754,81 @@ export class World {
     this.mark('eruption', 18, killed ? `eruption: ${killed} killed` : 'eruption');
     this.log(`🌋 <b>A volcano erupts</b> in the ${this.region(e.x, e.y)}${killed ? `, killing ${killed} creature${killed > 1 ? 's' : ''} in the blast` : ''}. Nutrients pour out around it.`, 'eruption');
     if (this.opts.environment) this.rebuildEnvMaps();
+  }
+
+  // Geysers: each sleeps through its own period, rumbles, then erupts. The blast
+  // scalds whatever is at its core, throws everything near it outward, and
+  // leaves the water rich with nutrients that fade slowly.
+  advanceGeysers() {
+    for (const g of this.geysers) {
+      if (g.burst < 0) {
+        if (this.tick < g.next) continue;
+        g.burst = 0;
+        g.count = (g.count || 0) + 1;
+        g.killed = 0;
+        g.fed = { x: g.x, y: g.y, r: 60, age: 0, life: 5200, power: 1 };
+        this.stats.geysers = (this.stats.geysers || 0) + 1;
+        if (!this.flags.firstGeyser) {
+          this.flags.firstGeyser = true;
+          this.mark('eruption', 30, 'first geyser');
+          this.log(`⛲ <b>A geyser erupts</b> in the ${this.region(g.x, g.y)}: scalding water bursts from the sea floor and nutrients pour out around it. It will erupt again and again, every few thousand ticks.`, 'eruption');
+        }
+      }
+      g.burst++;
+      const f = 1 - g.burst / GEYSER_BURST;
+      for (const c of this.creatures) {
+        if (!c.alive) continue;
+        const dx = c.x - g.x, dy = c.y - g.y;
+        const d2 = dx * dx + dy * dy;
+        if (d2 > GEYSER_REACH * GEYSER_REACH) continue;
+        const d = Math.sqrt(d2) || 1;
+        const push = 1.1 * f * (1 - d / GEYSER_REACH);
+        c.vx += (dx / d) * push;
+        c.vy += (dy / d) * push;
+        if (d < GEYSER_CORE + c.radius) {
+          const hurt = c.cap * 0.01 * f;
+          c.energy -= hurt;
+          c.pain += hurt;
+          if (c.energy <= 0) {
+            g.killed++;
+            this.die(c, 'eruption');
+          }
+        }
+      }
+      if (g.burst >= GEYSER_BURST) {
+        g.burst = -1;
+        g.next = this.tick + Math.round(g.per * (0.8 + 0.4 * this.rng()));
+        if (g.killed >= 3) this.log(`⛲ A geyser erupts in the ${this.region(g.x, g.y)}, scalding ${g.killed} creatures.`, 'eruption');
+        this.compact();
+      }
+    }
+    // the nutrients fade
+    if (this.tick % ENV_EVERY === 0) {
+      for (const g of this.geysers) {
+        if (!g.fed) continue;
+        g.fed.age += ENV_EVERY;
+        if (g.fed.age > g.fed.life) g.fed = null;
+      }
+    }
+  }
+  // how far a geyser is from erupting: 0 asleep, 0..1 rumbling, 1 erupting
+  geyserState(g) {
+    if (g.burst >= 0) return 1;
+    const left = g.next - this.tick;
+    return left < GEYSER_RUMBLE ? 1 - left / GEYSER_RUMBLE : 0;
+  }
+
+  // Now and then a whale dies far above and its carcass settles in deep water:
+  // its meat feeds scavengers for months, and its bones stay long after.
+  maybeWhaleFall() {
+    if (this.opts.whaleFalls === false || this.tick < this.nextWhale) return;
+    this.nextWhale = this.tick + Math.round(WHALE_EVERY * (0.6 + 0.8 * this.rng()));
+    const p = this.terrain.waterSpot(this.rng, 0.45, 1.01, 90);
+    const wh = { x: Math.round(p.x), y: Math.round(p.y), a: Math.round(this.rng() * TAU * 100) / 100, len: Math.round(110 + this.rng() * 60), age: 0, life: WHALE_LIFE };
+    this.whales.push(wh);
+    this.stats.whaleFalls = (this.stats.whaleFalls || 0) + 1;
+    this.mark('milestone', 210, 'whale fall');
+    this.log(`🐋 <b>A whale's carcass</b> sinks to the sea floor in the ${this.region(wh.x, wh.y)}. Scavengers will feed on it for a long time.`, 'milestone');
   }
 
   // a rough name for a place in the pool
@@ -1673,6 +1937,15 @@ export class World {
 
   // A kelp forest: a still patch of cover, away from the vents.
   newKelp(rng) {
+    if (this.terrain) {
+      // kelp forests on the cool, rocky middle depths
+      let p = null;
+      for (let tries = 0; tries < 20; tries++) {
+        p = this.terrain.spotIn(HAB.KELP, rng) || this.terrain.waterSpot(rng, 0.25, 0.55, 60);
+        if (this.kelp.every((k) => Math.hypot(p.x - k.x, p.y - k.y) > 260)) break;
+      }
+      return { x: Math.round(p.x), y: Math.round(p.y), r: Math.round(80 + rng() * 70) };
+    }
     let x = 0, y = 0;
     for (let tries = 0; tries < 30; tries++) {
       x = rng() * this.W;
@@ -1720,8 +1993,17 @@ export class World {
     for (let i = 0; i < this.blooms.length; i++) {
       const b = this.blooms[i];
       this.currentAt(b.x, b.y);
-      b.x = this.wrapX(b.x + this.cx * 1.2 * ENV_EVERY);
-      b.y = this.wrapY(b.y + this.cy * 1.2 * ENV_EVERY);
+      if (this.terrain) {
+        // it drifts with the current, but not up onto the shore
+        const nx = this.wrapX(b.x + this.cx * 1.2 * ENV_EVERY), ny = this.wrapY(b.y + this.cy * 1.2 * ENV_EVERY);
+        if (this.terrain.sdfAt(nx, ny) > 60) {
+          b.x = nx;
+          b.y = ny;
+        }
+      } else {
+        b.x = this.wrapX(b.x + this.cx * 1.2 * ENV_EVERY);
+        b.y = this.wrapY(b.y + this.cy * 1.2 * ENV_EVERY);
+      }
       b.age += ENV_EVERY;
       // spoiled about a fifth of the time: fresh for ~12k ticks, a red tide for ~3k
       if (this.opts.redTides && this.rng() < ENV_EVERY / (b.spoiled ? 3000 : 12000)) {
@@ -1745,8 +2027,11 @@ export class World {
       const p = this.plumes[i];
       p.a += gauss(this.rng) * 0.15;
       const v = p.brine ? 0 : 0.02;
-      p.x = this.wrapX(p.x + Math.cos(p.a) * v * ENV_EVERY);
-      p.y = this.wrapY(p.y + Math.sin(p.a) * v * ENV_EVERY);
+      const nx = this.wrapX(p.x + Math.cos(p.a) * v * ENV_EVERY), ny = this.wrapY(p.y + Math.sin(p.a) * v * ENV_EVERY);
+      if (!this.terrain || this.terrain.depthAt(nx, ny) > 0.45) {
+        p.x = nx;
+        p.y = ny;
+      }
       p.age += ENV_EVERY;
       if (p.age > p.life) this.plumes[i] = this.newPlume(this.rng, false);
     }
@@ -1760,12 +2045,17 @@ export class World {
     const base = 0.45 + (this.opts.climate || 0) + (this.opts.seasons ? 0.1 * this.seasonValue() : 0);
     const plumes = this.plumes.map((p) => ({ x: p.x, y: p.y, s: this.plumeStrength(p), k: 1 / (2 * p.r * p.r) })).filter((p) => p.s > 0.01);
     const vents = this.vents.map((v) => ({ x: v.x, y: v.y, k: 1 / (2 * (v.r * 1.3) ** 2) }));
-    const erupts = (this.eruptions || []).map((e) => ({ x: e.x, y: e.y, h: 0.45 * Math.exp(-e.age / 2500), t: 0.85 * Math.exp(-e.age / 3500), k: 1 / (2 * (e.r * 1.6) ** 2) }));
+    const erupts = [...(this.eruptions || []), ...this.geysers.filter((g) => g.fed).map((g) => g.fed)].map((e) => ({ x: e.x, y: e.y, h: 0.45 * Math.exp(-e.age / 2500), t: 0.85 * Math.exp(-e.age / 3500), k: 1 / (2 * (e.r * 1.6) ** 2) }));
     for (let j = 0; j < R; j++) {
       const y = (j + 0.5) * ENV_CELL;
       for (let i = 0; i < C; i++) {
         const x = (i + 0.5) * ENV_CELL;
-        let t = base + 0.2 * Math.sin((TAU * x) / W + ph[0]) * Math.cos((TAU * y) / H + ph[1]) + 0.08 * Math.sin(TAU * 2 * (x / W + y / H) + ph[2]);
+        let t;
+        if (this.terrain) {
+          const d = this.terrain.depthAt(x, y);
+          const sea = this.opts.seasons ? 0.12 * this.seasonValue() * (1 - d) : 0;
+          t = 0.5 + (this.opts.climate || 0) + sea + 0.2 * (y / H - 0.5) - 0.26 * (d - 0.35) + 0.05 * Math.sin((TAU * x) / W + ph[0]) * Math.cos((TAU * y) / H + ph[1]);
+        } else t = base + 0.2 * Math.sin((TAU * x) / W + ph[0]) * Math.cos((TAU * y) / H + ph[1]) + 0.08 * Math.sin(TAU * 2 * (x / W + y / H) + ph[2]);
         for (const v of vents) {
           const dx = this.wrapDx(x - v.x);
           const dy = this.wrapDy(y - v.y);
@@ -1872,7 +2162,7 @@ export class World {
     const cs = this.creatures;
     const x = c.x;
     const y = c.y;
-    const W = this.W, H = this.H, hW = W / 2, hH = H / 2;
+    const W = this.W, H = this.H, hW = this.bounded ? Infinity : W / 2, hH = this.bounded ? Infinity : H / 2;
     // Relative bearing of a stimulus at offset (dx, dy), without trig: rotate
     // the offset into the creature's frame using its heading's sin and cos.
     const ch = c.hx;
@@ -1955,6 +2245,7 @@ export class World {
     const para = c.parasites;
     const collide = this.opts.collisions !== false;
     const keen = this.opts.eyesGene !== false ? (c.genome.eyes ?? 0) * EYES_GAIN : 0;
+    const dark = this.terrain ? this.sightAt(x, y) : 1; // (1 in daylight)
     let pushX = 0, pushY = 0;
     const cg = this.creatureGrid;
     {
@@ -1981,7 +2272,9 @@ export class World {
             let seen = true;
             if (foreign) {
               const ov = o.vis ?? 1;
-              const v = keen > 0 && ov < 1 ? ov + (1 - ov) * keen : ov;
+              let v = keen > 0 && ov < 1 ? ov + (1 - ov) * keen : ov;
+              // in the dark a stranger is seen from closer by, unless it glows (keen eyes help)
+              if (dark < 1) v *= dark + (1 - dark) * (o.glow > keen ? o.glow : keen);
               seen = d2 < s2 * v * v;
             }
             // bodies that overlap push apart; the lighter one gives way more
@@ -2178,6 +2471,23 @@ export class World {
       inp[64] = (bdy2 * ch - bdx2 * sh) / d;
       inp[65] = (bdx2 * ch + bdy2 * sh) / d;
     } else inp[64] = inp[65] = 0;
+    // the ocean: daylight, depth, the current (against my heading) and the way up the slope
+    if (this.terrain) {
+      const Tr = this.terrain;
+      inp[66] = this.light * 2 - 1;
+      inp[67] = Tr.depthAt(x, y);
+      this.currentAt(x, y);
+      const fx = this.cx, fy = this.cy, fm = Math.sqrt(fx * fx + fy * fy);
+      const fk = fm > 1e-6 ? Math.min(1, fm / 0.5) / fm : 0;
+      inp[68] = (fy * ch - fx * sh) * fk;
+      inp[69] = (fx * ch + fy * sh) * fk;
+      const gx = Tr.depthAt(x - 30, y) - Tr.depthAt(x + 30, y), gy = Tr.depthAt(x, y - 30) - Tr.depthAt(x, y + 30);
+      const gm = Math.sqrt(gx * gx + gy * gy);
+      if (gm > 1e-4) {
+        inp[70] = (gy * ch - gx * sh) / gm;
+        inp[71] = (gx * ch + gy * sh) / gm;
+      } else inp[70] = inp[71] = 0;
+    } else inp[66] = inp[67] = inp[68] = inp[69] = inp[70] = inp[71] = 0;
     if (c.cdx !== undefined && (this.kelp.length || this.bushes.length)) {
       inp[45] = c.covered ? 1 : 0;
       const kd = Math.sqrt(c.cdx * c.cdx + c.cdy * c.cdy) || 1e-6;
@@ -2391,8 +2701,27 @@ export class World {
     c.vx = (c.vx + hx * acc) * 0.9;
     c.vy = (c.vy + hy * acc) * 0.9;
     this.currentAt(c.x, c.y);
-    c.x = (c.x + c.vx + this.cx * 0.5 + (c.pushX || 0) + W) % W;
-    c.y = (c.y + c.vy + this.cy * 0.5 + (c.pushY || 0) + H) % H;
+    if (this.terrain) {
+      const T = this.terrain;
+      let nx = c.x + c.vx + this.cx * 0.5 + (c.pushX || 0), ny = c.y + c.vy + this.cy * 0.5 + (c.pushY || 0);
+      const d = T.sdfAt(nx, ny), r = c.radius;
+      if (d < r) {
+        // pushed back out of the rock, sliding along it
+        T.sdfGrad(nx, ny);
+        nx += T.gx * (r - d);
+        ny += T.gy * (r - d);
+        const vn = c.vx * T.gx + c.vy * T.gy;
+        if (vn < 0) {
+          c.vx -= vn * T.gx;
+          c.vy -= vn * T.gy;
+        }
+      }
+      c.x = nx < 1 ? 1 : nx > W - 1 ? W - 1 : nx;
+      c.y = ny < 1 ? 1 : ny > H - 1 ? H - 1 : ny;
+    } else {
+      c.x = (c.x + c.vx + this.cx * 0.5 + (c.pushX || 0) + W) % W;
+      c.y = (c.y + c.vy + this.cy * 0.5 + (c.pushY || 0) + H) % H;
+    }
     // (only a creature whose nearest pebble is within reach of the next few ticks checks for bumps)
     if (this.pebbles.length && c.pebD < c.radius + 10 + c.maxSpeed * 8 && this.collidePebbles(c, c.radius) && this.opts.bumpDrag) {
       c.vx *= 0.7;
@@ -2800,8 +3129,15 @@ export class World {
   newPebble(rng) {
     let x = 0, y = 0;
     for (let tries = 0; tries < 20; tries++) {
-      x = rng() * this.W;
-      y = rng() * this.H;
+      if (this.terrain) {
+        // shells and stones on the shallow floor
+        const p = this.terrain.waterSpot(rng, 0.02, 0.4, 10);
+        x = p.x;
+        y = p.y;
+      } else {
+        x = rng() * this.W;
+        y = rng() * this.H;
+      }
       if (!(this.leaves.length && this.insideLeaf(x, y, 6)) && !(this.rocks.length && this.insideRock(x, y, 6))) break;
     }
     return { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, r: Math.round((4 + rng() * 2) * 10) / 10, held: 0 };
@@ -3586,6 +3922,9 @@ export class World {
       foodStride: 4,
       envPhase: this.envPhase,
       rocks: this.rocks.flatMap((k) => [Math.round(k.x), Math.round(k.y), k.r]),
+      geysers: this.geysers,
+      whales: this.whales,
+      nextWhale: this.nextWhale,
       food,
       // species records without their per-tick scratch fields (_n, _diet...), numbers rounded
       species: [...this.species.values()].map(({ rep, ...s }) => {
@@ -3681,6 +4020,13 @@ export class World {
         PLASTIC.forEach((i, k) => (cr.w[i] = lw[k]));
         cr.trace = c.trace ? b64ToF32(c.trace) : new Float32Array(PLASTIC.length);
       }
+    }
+    if (o.geysers) w.geysers = o.geysers.map((g) => ({ ...g, fed: g.fed ? { ...g.fed } : null }));
+    if (o.whales) w.whales = o.whales.map((wh) => ({ ...wh }));
+    if (o.nextWhale !== undefined) w.nextWhale = o.nextWhale;
+    if (w.terrain) {
+      w.light = w.daylight();
+      w.flow.update(w.tick);
     }
     w.nextId = o.nextId;
     w.updateSpecies();

@@ -1,7 +1,15 @@
-// Canvas renderer for the world. The world is a torus: zoomed in, the camera
-// pans forever; zoomed out past the pool, the ocean continues around it, dimmed.
+// Renderer. The sea floor and the water are drawn on the GPU (ocean-gl.js);
+// everything that lives and moves is drawn on a 2D canvas above it. The world
+// is drawn exactly once: the ocean has shores, and even the classic pool (a
+// torus) is shown as a single rectangle. Beyond the world is the dark margin
+// of the chart, with a grid reference along its edges.
+import { OceanGL } from './ocean-gl.js?v=202612201246';
+import { Bodies } from './bodies.js?v=202612201246';
+
 const TAU = Math.PI * 2;
 const MAX_ZOOM = 8;
+const HAB_SEAGRASS = 2;
+const GRID_COLS = 10;
 
 export class Renderer {
   constructor(canvas, world) {
@@ -13,8 +21,25 @@ export class Renderer {
     this.effects = [];
     this.glowCache = new Map(); // hue bucket -> pre-rendered glow sprite
     this.insets = { left: 0, top: 0, right: 0, bottom: 0 };
-    this.motes = [];
-    for (let i = 0; i < 260; i++) this.motes.push({ x: Math.random() * world.W, y: Math.random() * world.H, z: 0.3 + Math.random() * 0.7 });
+    this.bodies = new Bodies();
+    this.showTemp = false;
+    this.showContours = false;
+    // the GPU layer goes behind the 2D canvas
+    this.glCanvas = document.createElement('canvas');
+    this.glCanvas.id = 'ocean';
+    this.glCanvas.setAttribute('aria-hidden', 'true');
+    canvas.parentNode.insertBefore(this.glCanvas, canvas);
+    try {
+      this.gl = new OceanGL(this.glCanvas);
+    } catch (err) {
+      console.warn('tidepool: drawing the sea floor without WebGL2', err);
+      this.gl = null;
+      this.glCanvas.remove();
+    }
+    // marine snow: specks drifting at two depths, in screen space with parallax
+    this.snow = [];
+    for (let i = 0; i < 220; i++) this.snow.push({ x: Math.random(), y: Math.random(), k: i < 120 ? 0.55 + Math.random() * 0.3 : 1.25 + Math.random() * 0.35, s: Math.random() });
+    this.t0 = performance.now();
     this.resize();
   }
 
@@ -23,6 +48,7 @@ export class Renderer {
     this.cam.x = world.W / 2;
     this.cam.y = world.H / 2;
     this.effects.length = 0;
+    this.tufts = null;
   }
 
   resize() {
@@ -33,12 +59,14 @@ export class Renderer {
     this.vh = r.height;
     this.canvas.width = Math.round(r.width * dpr);
     this.canvas.height = Math.round(r.height * dpr);
+    // the sea floor needs no retina sharpness: it is drawn at up to 1.25x
+    if (this.gl) this.gl.resize(r.width, r.height, Math.min(dpr, 1.25));
     this.updateCentre();
     this.cam.zoom = this.clamp(this.cam.zoom);
   }
 
   // Screen area not covered by UI panels. The camera centres on it, so a
-  // followed creature never hides behind the panel and the whole pool fits.
+  // followed creature never hides behind a panel and the whole sea fits.
   setInsets(insets) {
     this.insets = insets;
     this.updateCentre();
@@ -51,70 +79,72 @@ export class Renderer {
     this.cy = i.top + this.safeH / 2;
   }
 
-  // zoom at which the whole pool fits in the safe area (with a margin)
+  // zoom at which the whole world fits in the safe area, with its chart margin
   fitZoom() {
-    return Math.min(this.safeW / this.world.W, this.safeH / this.world.H) * 0.94;
+    return Math.min(this.safeW / this.world.W, this.safeH / this.world.H) * 0.92;
   }
-  // zoom at which the whole screen is covered by the (wrapping) world
   coverZoom() {
-    const hx = Math.max(this.cx, this.vw - this.cx);
-    const hy = Math.max(this.cy, this.vh - this.cy);
-    return Math.max((2 * hx) / this.world.W, (2 * hy) / this.world.H);
+    return Math.max(this.safeW / this.world.W, this.safeH / this.world.H);
   }
   minZoom() {
-    return this.fitZoom() * 0.8;
+    return this.fitZoom();
   }
   clamp(z) {
     return Math.min(MAX_ZOOM, Math.max(this.minZoom(), z));
   }
+  // keep the camera over the world: it may show a little of the margin, never wander off
+  clampCam() {
+    const w = this.world, z = this.cam.zoom;
+    const halfW = this.safeW / 2 / z, halfH = this.safeH / 2 / z;
+    const m = 90 / z;
+    this.cam.x = halfW * 2 >= w.W + 2 * m ? w.W / 2 : Math.min(w.W - halfW + m, Math.max(halfW - m, this.cam.x));
+    this.cam.y = halfH * 2 >= w.H + 2 * m ? w.H / 2 : Math.min(w.H - halfH + m, Math.max(halfH - m, this.cam.y));
+  }
 
-  // world <-> screen. wrapDx picks the copy of a point nearest the camera, so
-  // zoomed out the pool is drawn exactly once, centred on the camera.
+  // world <-> screen (no wrapping: there is one world on screen)
   toScreenX(x) {
-    return this.world.wrapDx(x - this.cam.x) * this.cam.zoom + this.cx;
+    return (x - this.cam.x) * this.cam.zoom + this.cx;
   }
   toScreenY(y) {
-    return this.world.wrapDy(y - this.cam.y) * this.cam.zoom + this.cy;
+    return (y - this.cam.y) * this.cam.zoom + this.cy;
   }
   toWorld(sx, sy) {
     const w = this.world;
     const x = (sx - this.cx) / this.cam.zoom + this.cam.x;
     const y = (sy - this.cy) / this.cam.zoom + this.cam.y;
-    return [w.wrapX(x), w.wrapY(y)];
+    return [Math.max(0, Math.min(w.W, x)), Math.max(0, Math.min(w.H, y))];
   }
-  // is a screen point inside the drawn pool? (always true once the world covers the screen)
-  insidePool() {
-    return true; // the wrapping ocean fills the screen at any zoom
+  // is a screen point over the world (not the margin)?
+  insidePool(sx, sy) {
+    if (sx === undefined) return true;
+    const x = (sx - this.cx) / this.cam.zoom + this.cam.x;
+    const y = (sy - this.cy) / this.cam.zoom + this.cam.y;
+    return x >= 0 && y >= 0 && x <= this.world.W && y <= this.world.H;
   }
 
   pan(dxScreen, dyScreen) {
-    const w = this.world;
-    this.cam.x = w.wrapX(this.cam.x - dxScreen / this.cam.zoom);
-    this.cam.y = w.wrapY(this.cam.y - dyScreen / this.cam.zoom);
+    this.cam.x -= dxScreen / this.cam.zoom;
+    this.cam.y -= dyScreen / this.cam.zoom;
+    this.clampCam();
   }
-
-  // Zooming by hand (wheel, pinch, buttons) goes as far out as the whole pool
-  // and a little beyond; the wrapping ocean fills the rest of the screen.
   userClamp(z) {
     return this.clamp(z);
   }
-
   // instant zoom keeping the world point under (sx, sy) fixed
   zoomAt(sx, sy, factor) {
     this.setZoomAround(sx, sy, this.userClamp(this.cam.zoom * factor));
     this.zoomTarget = null;
   }
   setZoomAround(sx, sy, z) {
-    const w = this.world;
     const [wx, wy] = this.toWorldUnwrapped(sx, sy);
     this.cam.zoom = z;
-    this.cam.x = w.wrapX(wx - (sx - this.cx) / z);
-    this.cam.y = w.wrapY(wy - (sy - this.cy) / z);
+    this.cam.x = wx - (sx - this.cx) / z;
+    this.cam.y = wy - (sy - this.cy) / z;
+    this.clampCam();
   }
   toWorldUnwrapped(sx, sy) {
     return [(sx - this.cx) / this.cam.zoom + this.cam.x, (sy - this.cy) / this.cam.zoom + this.cam.y];
   }
-
   // smooth zoom: accumulate into a target that the frame loop eases toward
   zoomSmooth(sx, sy, factor) {
     const base = this.zoomTarget ? this.zoomTarget.zoom : this.cam.zoom;
@@ -125,8 +155,9 @@ export class Renderer {
   }
   fit() {
     this.zoomTo(this.fitZoom());
+    this.cam.x = this.world.W / 2;
+    this.cam.y = this.world.H / 2;
   }
-
   update() {
     const t = this.zoomTarget;
     if (!t) return;
@@ -135,139 +166,140 @@ export class Renderer {
     this.setZoomAround(t.sx, t.sy, next);
     if (next === t.zoom) this.zoomTarget = null;
   }
-
   follow(c) {
     if (!c) return;
     const w = this.world;
-    this.cam.x = w.wrapX(this.cam.x + w.wrapDx(c.x - this.cam.x) * 0.12);
-    this.cam.y = w.wrapY(this.cam.y + w.wrapDy(c.y - this.cam.y) * 0.12);
+    this.cam.x += w.wrapDx(c.x - this.cam.x) * 0.12;
+    this.cam.y += w.wrapDy(c.y - this.cam.y) * 0.12;
+    if (!w.bounded) {
+      this.cam.x = w.wrapX(this.cam.x);
+      this.cam.y = w.wrapY(this.cam.y);
+    }
     // while following, always zoom around the creature (screen centre)
     if (this.zoomTarget) {
       this.zoomTarget.sx = this.cx;
       this.zoomTarget.sy = this.cy;
     }
   }
-
   addEffect(kind, x, y, r) {
     this.effects.push({ kind, x, y, r, t0: performance.now() });
   }
 
   draw(selected, hoverSpecies) {
     this.update();
+    this.clampCam();
     const { ctx, world: w, cam, vw, vh, dpr } = this;
-    const z = cam.zoom;
+    const now = performance.now();
+    const time = (now - this.t0) / 1000;
+    const light = w.terrain ? w.light : 1;
+    // the sea floor
+    let floorDrawn = false;
+    if (this.gl) {
+      if (w.terrain) this.gl.setTerrain(w.terrain);
+      if (this.showTemp && w.envT) this.gl.setTemperature(w.envT, w.envCols, w.envRows, `${w.envVersion}:${w.seed}`);
+      floorDrawn = this.gl.draw({
+        camX: cam.x, camY: cam.y, zoom: cam.zoom, cx: this.cx, cy: this.cy, W: w.W, H: w.H, time,
+        light, dusk: w.terrain ? 1 - Math.abs(2 * light - 1) : 0, ocean: !!w.terrain, showTemp: this.showTemp, contours: this.showContours,
+      });
+    }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-    // The pool is centred on the camera. Zoomed out past its size, the ocean
-    // wraps, so it continues around the pool: one copy per tile that shows on
-    // screen (zoomed in there is just the one).
-    const poolW = w.W * z;
-    const poolH = w.H * z;
-    const px = this.cx - poolW / 2;
-    const py = this.cy - poolH / 2;
-    const tiles = [];
-    for (let ky = -2; ky <= 2; ky++) {
-      for (let kx = -2; kx <= 2; kx++) {
-        const x0 = px + kx * poolW, y0 = py + ky * poolH;
-        if (x0 >= vw || y0 >= vh || x0 + poolW <= 0 || y0 + poolH <= 0) continue;
-        tiles.push([kx, ky, x0, y0]);
-      }
-    }
-
-    // the current carries the motes (moved once a frame)
-    for (const m of this.motes) {
-      const [cx, cy] = w.current(m.x, m.y);
-      m.x = (m.x + cx * 2 * m.z + w.W) % w.W;
-      m.y = (m.y + cy * 2 * m.z + w.H) % w.H;
-    }
-
-    if (tiles.length === 1) {
-      this.drawWater(ctx, 0, 0, vw, vh);
-      this.drawScene(selected, hoverSpecies, (sx, sy, m) => sx > -m && sx < vw + m && sy > -m && sy < vh + m, true);
-    } else {
-      // Zoomed out: draw the pool once into an offscreen canvas and stamp it
-      // into every tile, the copies dimmed (drawing the scene 4-9 times over
-      // cost several milliseconds a frame in a full pool)
-      const off = this.poolCanvas || (this.poolCanvas = document.createElement('canvas'));
-      const cw = Math.max(1, Math.ceil(poolW * dpr)), ch = Math.max(1, Math.ceil(poolH * dpr));
-      if (off.width !== cw || off.height !== ch) {
-        off.width = cw;
-        off.height = ch;
-      }
-      const octx = off.getContext('2d');
-      octx.setTransform(dpr, 0, 0, dpr, -px * dpr, -py * dpr);
-      this.ctx = octx;
-      try {
-        this.drawWater(octx, px, py, poolW, poolH);
-        this.drawScene(selected, hoverSpecies, (sx, sy, m) => sx > px - m && sx < px + poolW + m && sy > py - m && sy < py + poolH + m, false);
-      } finally {
-        this.ctx = ctx;
-      }
-      for (const [, , x0, y0] of tiles) ctx.drawImage(off, x0, y0, poolW, poolH);
-      ctx.fillStyle = 'rgba(2,8,14,0.5)';
-      for (const [kx, ky, x0, y0] of tiles) if (kx || ky) ctx.fillRect(x0, y0, poolW, poolH);
-      ctx.strokeStyle = 'rgba(140,220,230,0.25)';
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(px, py, poolW, poolH);
-      ctx.lineWidth = 1;
-      // the selected creature, on top, in the pool itself
-      if (selected && selected.alive) {
-        if (selected.genome.sense) this.drawSenses(selected);
-        this.drawRing(selected);
-      }
-    }
-
+    ctx.clearRect(0, 0, vw, vh);
+    if (!floorDrawn) this.drawFloorFallback(ctx);
+    const visible = (sx, sy, m) => sx > -m && sx < vw + m && sy > -m && sy < vh + m;
+    this.drawScene(selected, hoverSpecies, visible, time, light);
+    this.drawFrame();
     this.drawEffects();
   }
 
-  // Deep water, and the temperature map when it is on, over a screen rectangle.
-  drawWater(ctx, x, y, width, height) {
-    const { vw, vh, world: w } = this;
-    const g = ctx.createRadialGradient(vw * 0.5, vh * 0.35, 0, vw * 0.5, vh * 0.5, Math.max(vw, vh) * 0.8);
-    g.addColorStop(0, '#0b2a3c');
-    g.addColorStop(1, '#030b14');
-    ctx.fillStyle = g;
-    ctx.fillRect(x, y, width, height);
-    // temperature map: cold water blue, mild water clear, hot water red, drawn
-    // as one tiny image scaled up smoothly, tiled across the wrap
-    if (this.showTemp && w.envT) {
-      const img = this.tempImage();
-      const z = this.cam.zoom, sw = w.W * z, sh = w.H * z;
-      const ox = this.toScreenX(0), oy = this.toScreenY(0);
+  // Without WebGL2: the sea floor as one image, worked out once per world.
+  drawFloorFallback(ctx) {
+    const w = this.world;
+    const x0 = this.toScreenX(0), y0 = this.toScreenY(0), sw = w.W * this.cam.zoom, sh = w.H * this.cam.zoom;
+    ctx.fillStyle = '#05101a';
+    ctx.fillRect(0, 0, this.vw, this.vh);
+    if (w.terrain) {
       ctx.imageSmoothingEnabled = true;
-      for (let kx = -2; kx <= 2; kx++) {
-        for (let ky = -2; ky <= 2; ky++) {
-          const x0 = ox + kx * sw, y0 = oy + ky * sh;
-          if (x0 > x + width || y0 > y + height || x0 + sw < x || y0 + sh < y) continue;
-          ctx.drawImage(img, x0, y0, sw, sh);
-        }
+      ctx.drawImage(this.terrainImage(), x0, y0, sw, sh);
+      if (w.light < 1) {
+        ctx.fillStyle = `rgba(8,18,40,${0.6 * (1 - w.light)})`;
+        ctx.fillRect(x0, y0, sw, sh);
       }
+    } else {
+      const g = ctx.createRadialGradient(this.vw * 0.5, this.vh * 0.35, 0, this.vw * 0.5, this.vh * 0.5, Math.max(this.vw, this.vh) * 0.8);
+      g.addColorStop(0, '#0b2a3c');
+      g.addColorStop(1, '#030b14');
+      ctx.fillStyle = g;
+      ctx.fillRect(x0, y0, sw, sh);
     }
+    if (this.showTemp && w.envT) ctx.drawImage(this.tempImage(), x0, y0, sw, sh);
   }
 
-  // the pulsing ring around the selected creature
+  // The sea floor as a small image (a pixel per cell): for the minimap and the fallback.
+  terrainImage() {
+    const t = this.world.terrain;
+    if (!t) return null;
+    if (this._terImg && this._terImgKey === t) return this._terImg;
+    const cv = document.createElement('canvas');
+    cv.width = t.C;
+    cv.height = t.R;
+    const g = cv.getContext('2d');
+    const img = g.createImageData(t.C, t.R);
+    const d = img.data, src = t.rgba;
+    const HC = [[66, 92, 100], [205, 192, 150], [62, 118, 70], [214, 126, 104], [104, 98, 90], [62, 96, 60], [70, 72, 62], [200, 184, 140], [92, 88, 82]];
+    for (let i = 0, n = t.C * t.R; i < n; i++) {
+      const depth = (src[i * 4] / 255) * 1.6 - 0.6, h = src[i * 4 + 1];
+      let r, gg, b;
+      if (depth < 0) {
+        const hh = -depth;
+        [r, gg, b] = hh < 0.04 ? [222, 204, 158] : hh < 0.25 ? [112, 128, 80] : [132, 124, 112];
+      } else {
+        const c = HC[h] || HC[0];
+        const ab = 1 - Math.exp(-3.6 * (depth + 0.04));
+        const wc = depth < 0.3 ? [56 - depth * 130, 178 - depth * 260, 176 - depth * 150] : depth < 0.65 ? [15 - (depth - 0.3) * 25, 97 - (depth - 0.3) * 165, 130 - (depth - 0.3) * 160] : [6, 40 - (depth - 0.65) * 70, 74 - (depth - 0.65) * 110];
+        r = c[0] * (1 - ab) + wc[0] * ab;
+        gg = c[1] * (1 - ab) + wc[1] * ab;
+        b = c[2] * (1 - ab) + wc[2] * ab;
+      }
+      d[i * 4] = r;
+      d[i * 4 + 1] = gg;
+      d[i * 4 + 2] = b;
+      d[i * 4 + 3] = 255;
+    }
+    g.putImageData(img, 0, 0);
+    this._terImg = cv;
+    this._terImgKey = t;
+    return cv;
+  }
+
+  // The selected creature: four corner ticks that breathe, like a viewfinder.
   drawRing(selected) {
     const { ctx } = this;
     const z = this.cam.zoom;
     const sx = this.toScreenX(selected.x);
     const sy = this.toScreenY(selected.y);
-    const t = performance.now() / 400;
-    ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+    const t = performance.now() / 420;
+    const r = selected.radius * z * 1.9 + 7 + Math.sin(t) * 1.2;
+    const l = Math.max(4, r * 0.38);
+    ctx.strokeStyle = 'rgba(240,250,248,0.9)';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.arc(sx, sy, selected.radius * z + 6 + Math.sin(t) * 1.5, 0, TAU);
+    for (const [ax, ay] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+      ctx.moveTo(sx + ax * r, sy + ay * (r - l));
+      ctx.lineTo(sx + ax * r, sy + ay * r);
+      ctx.lineTo(sx + ax * (r - l), sy + ay * r);
+    }
     ctx.stroke();
     ctx.lineWidth = 1;
   }
 
-  // Everything in the pool, where the camera puts it. The last argument says
-  // whether this is the screen itself (then the selected creature's senses and
-  // ring are drawn here too).
-  drawScene(selected, hoverSpecies, visible, main) {
+  // Everything in the world, where the camera puts it.
+  drawScene(selected, hoverSpecies, visible, time, light) {
     const { ctx, world: w, cam } = this;
     const z = cam.zoom;
+    const ocean = !!w.terrain;
+    const night = 1 - light;
 
-    // toxic seeps: murky clouds
+    // toxic seeps: murky water
     if (w.opts.environment !== false) {
       for (const p of w.plumes) {
         const s = w.plumeStrength(p);
@@ -277,8 +309,8 @@ export class Renderer {
         const r = p.r * 1.9 * z;
         if (!visible(sx, sy, r)) continue;
         const pg = ctx.createRadialGradient(sx, sy, 0, sx, sy, r);
-        pg.addColorStop(0, `rgba(150,165,40,${0.38 * s})`);
-        pg.addColorStop(0.45, `rgba(110,130,35,${0.22 * s})`);
+        pg.addColorStop(0, `rgba(150,165,40,${0.3 * s})`);
+        pg.addColorStop(0.45, `rgba(110,130,35,${0.16 * s})`);
         pg.addColorStop(1, 'rgba(80,100,30,0)');
         ctx.fillStyle = pg;
         ctx.beginPath();
@@ -287,33 +319,30 @@ export class Renderer {
       }
     }
 
-    // vents: warm nutrient upwellings
+    // vents: in the ocean, chimneys in the trench; their warmth glows
     ctx.globalCompositeOperation = 'lighter';
     for (const v of w.vents) {
       const sx = this.toScreenX(v.x);
       const sy = this.toScreenY(v.y);
-      const r = v.r * 1.6 * z;
+      const r = v.r * (ocean ? 1.0 : 1.6) * z;
       if (!visible(sx, sy, r)) continue;
+      const act = v.s ?? 1;
       const vg = ctx.createRadialGradient(sx, sy, 0, sx, sy, r);
-      vg.addColorStop(0, `rgba(40,140,130,${0.04 + 0.14 * (v.s ?? 1)})`);
+      if (ocean) {
+        vg.addColorStop(0, `rgba(255,140,60,${(0.05 + 0.16 * act) * (0.45 + 0.55 * night)})`);
+        vg.addColorStop(0.35, `rgba(60,150,140,${0.03 + 0.07 * act})`);
+      } else vg.addColorStop(0, `rgba(40,140,130,${0.04 + 0.14 * act})`);
       vg.addColorStop(1, 'rgba(40,140,130,0)');
       ctx.fillStyle = vg;
       ctx.beginPath();
       ctx.arc(sx, sy, r, 0, TAU);
       ctx.fill();
     }
-
-    // drifting motes show the current
-    ctx.fillStyle = 'rgba(160,210,230,0.18)';
-    for (const m of this.motes) {
-      const sx = this.toScreenX(m.x);
-      const sy = this.toScreenY(m.y);
-      if (!visible(sx, sy, 2)) continue;
-      const s = m.z * 1.4 * Math.max(0.6, z * 0.7);
-      ctx.fillRect(sx, sy, s, s);
-    }
+    ctx.globalCompositeOperation = 'source-over';
+    if (ocean) this.drawChimneys(visible, time, night);
 
     // plankton blooms drifting in open water: golden, or red when spoiled
+    ctx.globalCompositeOperation = 'lighter';
     for (const b of w.blooms || []) {
       if (b.s < 0.05) continue;
       const sx = this.toScreenX(b.x);
@@ -321,14 +350,13 @@ export class Renderer {
       const r = b.r * 1.5 * z;
       if (!visible(sx, sy, r)) continue;
       const bg = ctx.createRadialGradient(sx, sy, 0, sx, sy, r);
-      bg.addColorStop(0, b.krill ? `rgba(230,120,140,${0.12 * b.s})` : b.spoiled ? `rgba(200,60,50,${0.14 * b.s})` : `rgba(190,170,70,${0.12 * b.s})`);
+      bg.addColorStop(0, b.krill ? `rgba(230,120,140,${0.1 * b.s})` : b.spoiled ? `rgba(200,60,50,${0.12 * b.s})` : `rgba(190,170,70,${0.09 * b.s})`);
       bg.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = bg;
       ctx.beginPath();
       ctx.arc(sx, sy, r, 0, TAU);
       ctx.fill();
     }
-
     // upwellings in their season: cold, rich water, a faint blue
     for (const u of w.upwellings || []) {
       if (u.s < 0.05) continue;
@@ -337,15 +365,14 @@ export class Renderer {
       const r = u.r * 1.4 * z;
       if (!visible(sx, sy, r)) continue;
       const ug = ctx.createRadialGradient(sx, sy, 0, sx, sy, r);
-      ug.addColorStop(0, `rgba(90,175,240,${0.24 * u.s})`);
-      ug.addColorStop(0.5, `rgba(80,160,230,${0.1 * u.s})`);
+      ug.addColorStop(0, `rgba(90,175,240,${0.16 * u.s})`);
       ug.addColorStop(1, 'rgba(80,160,230,0)');
       ctx.fillStyle = ug;
       ctx.beginPath();
       ctx.arc(sx, sy, r, 0, TAU);
       ctx.fill();
     }
-    // eruptions: a fierce glow at first, then warm, rich water slowly cooling
+    // eruptions (the classic pool's volcanoes): a fierce glow at first, then warm water cooling
     for (const e of w.eruptions || []) {
       const sx = this.toScreenX(e.x);
       const sy = this.toScreenY(e.y);
@@ -361,59 +388,51 @@ export class Renderer {
       ctx.arc(sx, sy, r, 0, TAU);
       ctx.fill();
     }
+    ctx.globalCompositeOperation = 'source-over';
 
-    // plankton ((x, y, kind) triples from the simulation's snapshot: kind 1 bloom, 3 red tide)
-    const fs = Math.max(1.1, 2.2 * z);
+    if (ocean) {
+      this.drawSeagrass(visible, time);
+      this.drawWhales(visible);
+      this.drawGeyserFloor(visible, time);
+    }
+
+    // plankton ((x, y, kind) triples: kind 1 bloom, 3 red tide, 4 meat, 8 krill)
+    const fs = Math.max(1, 1.45 * Math.min(z, 2.4));
     const fxy = w.foodXY;
-    const nFood = fxy ? (fxy.length / 3) | 0 : w.food.length;
-    const fX = (i) => (fxy ? fxy[3 * i] : w.food[i].x);
-    const fY = (i) => (fxy ? fxy[3 * i + 1] : w.food[i].y);
-    const fK = (i) => (fxy ? fxy[3 * i + 2] : (w.food[i].t ? 1 : 0) | (w.food[i].bad ? 2 : 0));
-    const FOOD_COLORS = { 0: 'rgba(120,255,170,0.85)', 1: 'rgba(255,214,110,0.9)', 3: 'rgba(255,95,80,0.9)', 4: 'rgba(190,80,70,0.95)', 8: 'rgba(255,150,170,0.95)' };
+    const nFood = fxy ? (fxy.length / 3) | 0 : 0;
+    const FOOD_COLORS = { 0: 'rgba(150,240,190,0.72)', 1: 'rgba(255,214,110,0.8)', 3: 'rgba(255,95,80,0.85)', 4: 'rgba(206,92,76,0.9)', 8: 'rgba(255,160,178,0.9)' };
     const paths = {};
     for (let i = 0; i < nFood; i++) {
-      const kind = fK(i);
-      const sx = this.toScreenX(fX(i));
-      const sy = this.toScreenY(fY(i));
+      const kind = fxy[3 * i + 2];
+      const sx = this.toScreenX(fxy[3 * i]);
+      const sy = this.toScreenY(fxy[3 * i + 1]);
       if (!visible(sx, sy, 4)) continue;
-      const q = kind === 8 ? fs * 2 : fs; // krill is bigger
+      const q = kind === 8 ? fs * 2 : fs;
       (paths[kind] || (paths[kind] = new Path2D())).rect(sx - q / 2, sy - q / 2, q, q);
     }
+    if (night > 0.3) ctx.globalCompositeOperation = 'lighter'; // plankton glows at night
     for (const kind in paths) {
       ctx.fillStyle = FOOD_COLORS[kind] || FOOD_COLORS[0];
       ctx.fill(paths[kind]);
     }
-    if (z > 1.2) {
-      ctx.fillStyle = 'rgba(120,255,170,0.10)';
-      const gr = fs * 1.8;
-      ctx.beginPath();
-      for (let i = 0; i < nFood; i++) {
-        const sx = this.toScreenX(fX(i));
-        const sy = this.toScreenY(fY(i));
-        if (!visible(sx, sy, 6)) continue;
-        ctx.moveTo(sx + gr, sy);
-        ctx.arc(sx, sy, gr, 0, TAU);
-      }
-      ctx.fill();
-    }
-
     ctx.globalCompositeOperation = 'source-over';
+
     this.drawKelpFloor(visible);
     this.drawBushFloor(visible);
     this.drawPebbles(visible);
     this.drawRocks(visible);
-    ctx.globalCompositeOperation = 'lighter';
 
-    // bioluminescence: creatures that signal glow in their species' colour
+    // bioluminescence: creatures that signal glow in their species' colour (brighter in the dark)
+    ctx.globalCompositeOperation = 'lighter';
     for (const c of w.creatures) {
       if (c.glow < 0.08) continue;
       const sx = this.toScreenX(c.x);
       const sy = this.toScreenY(c.y);
-      const r = Math.max(3, c.radius * z * 3.2);
+      const r = Math.max(3, c.radius * z * (3.2 + 1.6 * night));
       if (!visible(sx, sy, r)) continue;
       const sp = w.species.get(c.species);
       const dim = hoverSpecies !== null && hoverSpecies !== c.species ? 0.2 : 1;
-      ctx.globalAlpha = Math.min(1, 0.42 * c.glow * dim);
+      ctx.globalAlpha = Math.min(1, (0.36 + 0.4 * night) * c.glow * dim);
       ctx.drawImage(this.glowSprite(sp ? sp.hue : 0), sx - r, sy - r, r * 2, r * 2);
     }
     ctx.globalAlpha = 1;
@@ -425,67 +444,407 @@ export class Renderer {
       const sy = this.toScreenY(f.y);
       const r = Math.max(4, (10 + age * 0.5) * z);
       if (!visible(sx, sy, r)) continue;
-      const a = 0.45 * (1 - age / 45);
+      const a = 0.4 * (1 - age / 45);
       const g = ctx.createRadialGradient(sx, sy, 0, sx, sy, r);
       g.addColorStop(0, `rgba(255,150,210,${a})`);
       g.addColorStop(1, 'rgba(255,150,210,0)');
       ctx.fillStyle = g;
       ctx.fillRect(sx - r, sy - r, r * 2, r * 2);
     }
-    ctx.lineWidth = 1;
     ctx.globalCompositeOperation = 'source-over';
 
-    // selected creature's senses
-    if (main && selected && selected.alive && selected.genome.sense) this.drawSenses(selected);
+    // the selected creature's senses
+    if (selected && selected.alive && selected.genome.sense) this.drawSenses(selected);
 
-    // creatures
-    // too small on screen for any detail: dots, one path per colour
-    const lod = z < 0.55;
+    // creatures: dots when too small for detail (one path per colour), else bodies
     const dots = new Map();
+    const tx = (x) => this.toScreenX(x), ty = (y) => this.toScreenY(y);
     for (const c of w.creatures) {
       const sx = this.toScreenX(c.x);
       const sy = this.toScreenY(c.y);
       const r = c.radius * z;
-      if (!visible(sx, sy, r * 4 + 4)) continue;
+      if (!visible(sx, sy, r * 5 + 6)) continue;
       const sp = w.species.get(c.species);
       const dim = hoverSpecies !== null && hoverSpecies !== c.species && c !== selected;
-      if (lod || (r < 1.6 && c !== selected)) {
-        const key = c.sick > 0 ? `rgba(180,200,90,${dim ? 0.2 : 1})` : `hsla(${sp ? Math.round(sp.hue) : 0},70%,60%,${dim ? 0.2 : 1})`;
+      const hidden = c.covered || c.crevice || c.inGrass;
+      if (r < 1.25 && c !== selected) {
+        const key = c.sick > 0 ? `rgba(180,200,90,${dim ? 0.2 : hidden ? 0.5 : 1})` : `hsla(${sp ? Math.round(sp.hue) : 0},72%,${night > 0.5 ? 66 : 60}%,${dim ? 0.2 : hidden ? 0.5 : 1})`;
         let p = dots.get(key);
         if (!p) dots.set(key, (p = new Path2D()));
-        const s = Math.max(1.6, r * 1.5);
+        const s = Math.max(1.5, r * 1.6);
         p.moveTo(sx + s, sy);
         p.arc(sx, sy, s, 0, TAU);
-      } else {
-        if (c.sprinting) {
-          // a sprint leaves a streak behind
-          const hx = Math.cos(c.angle), hy = Math.sin(c.angle);
-          const l = r * 4 + 6;
-          ctx.strokeStyle = `hsla(${sp ? sp.hue : 0},85%,78%,${dim ? 0.08 : 0.4})`;
-          ctx.lineWidth = Math.max(1, r * 0.7);
-          ctx.beginPath();
-          ctx.moveTo(sx - hx * r, sy - hy * r);
-          ctx.lineTo(sx - hx * l, sy - hy * l);
-          ctx.stroke();
-          ctx.lineWidth = 1;
-        }
-        this.drawCreature(c, sp, sx, sy, r, dim);
+        continue;
       }
+      const alpha = dim ? 0.18 : hidden && c !== selected ? 0.5 : 1;
+      if (c.sprinting && r > 2) {
+        // a sprint leaves a wake
+        const hx = Math.cos(c.angle), hy = Math.sin(c.angle);
+        const l = r * 5 + 6;
+        ctx.strokeStyle = `rgba(220,245,250,${dim ? 0.05 : 0.22})`;
+        ctx.lineWidth = Math.max(1, r * 0.5);
+        ctx.beginPath();
+        ctx.moveTo(sx - hx * r * 1.4, sy - hy * r * 1.4);
+        ctx.lineTo(sx - hx * l, sy - hy * l);
+        ctx.stroke();
+        ctx.lineWidth = 1;
+      }
+      this.bodies.draw(ctx, c, sp, z, tx, ty, r < 2.6 && c !== selected ? 1 : 2, alpha);
     }
-
     for (const [style, p] of dots) {
       ctx.fillStyle = style;
       ctx.fill(p);
     }
 
-    this.drawKelp(visible);
+    this.drawKelp(visible, time);
     this.drawBushes(visible);
+    if (ocean) this.drawGeyserBursts(visible, time);
+    this.drawSnow(time, ocean);
 
-    if (main && selected && selected.alive) this.drawRing(selected);
+    if (selected && selected.alive) this.drawRing(selected);
   }
 
-  // The temperature map as a small canvas (one pixel per map cell), rebuilt
-  // only when the world's maps change.
+  // ---- the ocean's own things
+  // vent chimneys: a cluster of mineral stacks, each with a hot mouth; smoke drifts off in the current
+  drawChimneys(visible, time, night) {
+    const { ctx, world: w } = this;
+    const z = this.cam.zoom;
+    for (let i = 0; i < w.vents.length; i++) {
+      const v = w.vents[i];
+      const sx = this.toScreenX(v.x), sy = this.toScreenY(v.y);
+      const s = Math.max(1.6, 5 * z);
+      if (!visible(sx, sy, s * 14)) continue;
+      const act = v.s ?? 1;
+      const stacks = [[0, 0, 1], [-1.9, 1.1, 0.75], [1.7, 1.5, 0.6], [0.6, -1.9, 0.55]];
+      // smoke: thin, dark, drifting away
+      if (z > 0.45) {
+        const [cx, cy] = w.current(v.x, v.y);
+        const cl = Math.hypot(cx, cy) || 1;
+        ctx.fillStyle = `rgba(24,26,30,${0.14 * (0.3 + 0.7 * act)})`;
+        ctx.beginPath();
+        for (const [ox, oy, k] of stacks) {
+          for (let n = 0; n < 5; n++) {
+            const age = (time * 0.4 + n / 5 + ox * 0.1 + i * 0.13) % 1;
+            const d = age * s * 9 * k;
+            const px = sx + ox * s + (cx / cl) * d + Math.sin(time * 1.3 + n * 2.1 + ox) * s * 0.6 * age;
+            const py = sy + oy * s + (cy / cl) * d + Math.cos(time + n + oy) * s * 0.6 * age;
+            const r = s * k * (0.35 + age * 1.1);
+            ctx.moveTo(px + r, py);
+            ctx.arc(px, py, r, 0, TAU);
+          }
+        }
+        ctx.fill();
+      }
+      // the stacks (seen from above: a crusted rim around a dark throat)
+      for (const [ox, oy, k] of stacks) {
+        const x = sx + ox * s, y = sy + oy * s, r = s * k;
+        ctx.fillStyle = '#3a342e';
+        ctx.beginPath();
+        ctx.arc(x, y, r * 1.15, 0, TAU);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(196,150,96,0.55)';
+        ctx.beginPath();
+        ctx.arc(x - r * 0.2, y - r * 0.25, r * 0.9, 0, TAU);
+        ctx.fill();
+        ctx.fillStyle = '#17130f';
+        ctx.beginPath();
+        ctx.arc(x, y, r * 0.55, 0, TAU);
+        ctx.fill();
+      }
+      // the hot mouths glow (more so in the dark)
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = `rgba(255,${110 + 70 * act},40,${(0.25 + 0.5 * act) * (0.5 + 0.5 * night)})`;
+      ctx.beginPath();
+      for (const [ox, oy, k] of stacks) {
+        const x = sx + ox * s, y = sy + oy * s;
+        ctx.moveTo(x + s * k * 0.4, y);
+        ctx.arc(x, y, s * k * 0.4, 0, TAU);
+      }
+      ctx.fill();
+      ctx.globalCompositeOperation = 'source-over';
+    }
+  }
+
+  // seagrass: tufts of blades on the meadows, swaying with the current (when close enough to see)
+  buildTufts() {
+    const t = this.world.terrain;
+    const B = 128;
+    const cols = Math.ceil(t.W / B), rows = Math.ceil(t.H / B);
+    const buckets = new Array(cols * rows);
+    let s = 1234567;
+    const rnd = () => ((s = (Math.imul(s, 1103515245) + 12345) & 0x7fffffff) / 0x7fffffff);
+    const step = 3;
+    for (let j = 0; j < t.R; j += step) {
+      for (let i = 0; i < t.C; i += step) {
+        if (t.rgba[(j * t.C + i) * 4 + 1] !== HAB_SEAGRASS) continue;
+        const x = (i + rnd() * step) * t.cell, y = (j + rnd() * step) * t.cell;
+        const k = Math.floor(y / B) * cols + Math.floor(x / B);
+        (buckets[k] || (buckets[k] = [])).push(x, y, rnd() * TAU, 5 + rnd() * 7);
+      }
+    }
+    this.tufts = { B, cols, rows, buckets, key: t };
+  }
+  drawSeagrass(visible, time) {
+    const z = this.cam.zoom;
+    if (z < 0.9) return;
+    const w = this.world;
+    if (!this.tufts || this.tufts.key !== w.terrain) this.buildTufts();
+    const { B, cols, rows, buckets } = this.tufts;
+    const ctx = this.ctx;
+    const [x0, y0] = this.toWorldUnwrapped(0, 0), [x1, y1] = this.toWorldUnwrapped(this.vw, this.vh);
+    const i0 = Math.max(0, Math.floor(x0 / B) - 1), i1 = Math.min(cols - 1, Math.floor(x1 / B) + 1);
+    const j0 = Math.max(0, Math.floor(y0 / B) - 1), j1 = Math.min(rows - 1, Math.floor(y1 / B) + 1);
+    const [fx, fy] = w.current(this.cam.x, this.cam.y);
+    const lean = Math.atan2(fy, fx);
+    const fade = Math.min(1, (z - 0.9) / 0.5);
+    const dark = new Path2D(), lite = new Path2D();
+    for (let j = j0; j <= j1; j++) {
+      for (let i = i0; i <= i1; i++) {
+        const L = buckets[j * cols + i];
+        if (!L) continue;
+        for (let k = 0; k < L.length; k += 4) {
+          const sx = this.toScreenX(L[k]), sy = this.toScreenY(L[k + 1]);
+          if (!visible(sx, sy, 20)) continue;
+          const ph = L[k + 2], len = L[k + 3] * z;
+          for (let b = 0; b < 3; b++) {
+            const a = lean + (b - 1) * 0.5 + Math.sin(time * 1.3 + ph + b) * 0.35;
+            const p = b === 1 ? lite : dark;
+            const bx = sx + (b - 1) * z * 1.2, by = sy;
+            p.moveTo(bx, by);
+            p.quadraticCurveTo(bx + Math.cos(a - 0.4) * len * 0.5, by + Math.sin(a - 0.4) * len * 0.5, bx + Math.cos(a) * len, by + Math.sin(a) * len);
+          }
+        }
+      }
+    }
+    ctx.lineCap = 'round';
+    ctx.lineWidth = Math.max(0.8, 1.3 * z);
+    ctx.strokeStyle = `rgba(38,92,48,${0.75 * fade})`;
+    ctx.stroke(dark);
+    ctx.strokeStyle = `rgba(86,140,70,${0.7 * fade})`;
+    ctx.stroke(lite);
+    ctx.lineCap = 'butt';
+    ctx.lineWidth = 1;
+  }
+
+  // whale falls: the carcass on the sea floor, its flesh wasting away to bones
+  drawWhales(visible) {
+    const { ctx, world: w } = this;
+    const z = this.cam.zoom;
+    for (const wh of w.whales || []) {
+      const sx = this.toScreenX(wh.x), sy = this.toScreenY(wh.y);
+      const L = wh.len * z;
+      if (!visible(sx, sy, L)) continue;
+      const fresh = Math.max(0, 1 - wh.age / wh.life);
+      const ca = Math.cos(wh.a), sa = Math.sin(wh.a);
+      const P = (u, v) => [sx + ca * u * L - sa * v * L, sy + sa * u * L + ca * v * L];
+      // flesh
+      if (fresh > 0.02) {
+        ctx.fillStyle = `rgba(120,62,60,${0.85 * Math.min(1, fresh * 1.6)})`;
+        ctx.beginPath();
+        for (let k = 0; k <= 20; k++) {
+          const u = -0.5 + k / 20;
+          const v = 0.13 * Math.sin(Math.PI * (u + 0.5)) ** 0.7 + 0.01;
+          const [x, y] = P(u, v);
+          if (k === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        for (let k = 20; k >= 0; k--) {
+          const u = -0.5 + k / 20;
+          const v = 0.13 * Math.sin(Math.PI * (u + 0.5)) ** 0.7 + 0.01;
+          const [x, y] = P(u, -v);
+          ctx.lineTo(x, y);
+        }
+        ctx.fill();
+      }
+      // bones: a spine, ribs, a skull
+      ctx.strokeStyle = `rgba(232,224,204,${0.55 + 0.4 * (1 - fresh)})`;
+      ctx.lineWidth = Math.max(0.8, L * 0.012);
+      ctx.beginPath();
+      let [x, y] = P(-0.48, 0);
+      ctx.moveTo(x, y);
+      [x, y] = P(0.38, 0);
+      ctx.lineTo(x, y);
+      for (let k = 0; k < 9; k++) {
+        const u = -0.05 + k * 0.045;
+        const v = 0.11 * Math.sin(Math.PI * (k / 9)) + 0.03;
+        let [ax, ay] = P(u, 0);
+        let [bx, by] = P(u - 0.04, v);
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(bx, by);
+        [bx, by] = P(u - 0.04, -v);
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(bx, by);
+      }
+      ctx.stroke();
+      ctx.fillStyle = `rgba(232,224,204,${0.6 + 0.35 * (1 - fresh)})`;
+      ctx.beginPath();
+      const [hx, hy] = P(0.44, 0);
+      ctx.ellipse(hx, hy, L * 0.08, L * 0.05, wh.a, 0, TAU);
+      ctx.fill();
+      ctx.lineWidth = 1;
+    }
+  }
+
+  // geysers: a crater on the floor that shivers with bubbles as it wakes
+  drawGeyserFloor(visible, time) {
+    const { ctx, world: w } = this;
+    const z = this.cam.zoom;
+    for (const g of w.geysers || []) {
+      const sx = this.toScreenX(g.x), sy = this.toScreenY(g.y);
+      const r = Math.max(3, 16 * z);
+      if (!visible(sx, sy, r * 12)) continue;
+      // warm, rich water after an eruption
+      if (g.fed >= 0) {
+        const heat = Math.exp(-g.fed / 1800);
+        const rr = r * (5 + 6 * Math.min(1, g.fed / 2000));
+        ctx.globalCompositeOperation = 'lighter';
+        const eg = ctx.createRadialGradient(sx, sy, 0, sx, sy, rr);
+        eg.addColorStop(0, `rgba(255,190,120,${0.18 * heat})`);
+        eg.addColorStop(1, 'rgba(255,150,80,0)');
+        ctx.fillStyle = eg;
+        ctx.beginPath();
+        ctx.arc(sx, sy, rr, 0, TAU);
+        ctx.fill();
+        ctx.globalCompositeOperation = 'source-over';
+      }
+      // the crater: a lighter rim of crust around a dark throat
+      ctx.fillStyle = 'rgba(176,160,132,0.55)';
+      ctx.beginPath();
+      for (let k = 0; k <= 12; k++) {
+        const a = (k / 12) * TAU;
+        const rr = r * (1.25 + 0.15 * Math.sin(a * 3 + g.x));
+        if (k === 0) ctx.moveTo(sx + Math.cos(a) * rr, sy + Math.sin(a) * rr);
+        else ctx.lineTo(sx + Math.cos(a) * rr, sy + Math.sin(a) * rr);
+      }
+      ctx.fill();
+      ctx.fillStyle = 'rgba(28,30,32,0.85)';
+      ctx.beginPath();
+      ctx.arc(sx, sy, r * 0.62, 0, TAU);
+      ctx.fill();
+      // rumbling: bubbles streaming up out of the throat
+      if (g.s > 0 && g.burst < 0) {
+        const n = Math.ceil(10 * g.s);
+        ctx.fillStyle = 'rgba(230,248,255,0.7)';
+        ctx.beginPath();
+        for (let k = 0; k < n; k++) {
+          const age = (time * (0.6 + 0.9 * g.s) + k / n) % 1;
+          const a = k * 2.399 + Math.floor(time * 0.6 + k / n) * 0.9;
+          const d = r * (0.3 + age * 2.4);
+          const br = Math.max(0.8, z * (1.4 + 1.6 * (1 - age)));
+          const bx = sx + Math.cos(a) * d, by = sy + Math.sin(a) * d;
+          ctx.moveTo(bx + br, by);
+          ctx.arc(bx, by, br, 0, TAU);
+        }
+        ctx.fill();
+      }
+    }
+  }
+  // an eruption: a churning burst of hot water and bubbles, over everything
+  drawGeyserBursts(visible, time) {
+    const { ctx, world: w } = this;
+    const z = this.cam.zoom;
+    for (const g of w.geysers || []) {
+      if (g.burst < 0) continue;
+      const sx = this.toScreenX(g.x), sy = this.toScreenY(g.y);
+      const f = Math.min(1, g.burst / 140);
+      const R = (40 + 120 * Math.sqrt(f)) * z;
+      if (!visible(sx, sy, R)) continue;
+      const fade = 1 - f;
+      ctx.globalCompositeOperation = 'lighter';
+      const bg = ctx.createRadialGradient(sx, sy, 0, sx, sy, R);
+      bg.addColorStop(0, `rgba(235,250,255,${0.55 * fade + 0.1})`);
+      bg.addColorStop(0.5, `rgba(160,220,235,${0.25 * fade})`);
+      bg.addColorStop(1, 'rgba(120,200,220,0)');
+      ctx.fillStyle = bg;
+      ctx.beginPath();
+      ctx.arc(sx, sy, R, 0, TAU);
+      ctx.fill();
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.fillStyle = `rgba(240,252,255,${0.75 * fade + 0.15})`;
+      ctx.beginPath();
+      for (let k = 0; k < 46; k++) {
+        const a = k * 2.399963 + g.x;
+        const d = R * (0.15 + 0.85 * (((k * 0.618 + f * 2.5) % 1)));
+        const br = Math.max(0.8, z * (1.2 + (k % 4)));
+        const bx = sx + Math.cos(a) * d, by = sy + Math.sin(a) * d;
+        ctx.moveTo(bx + br, by);
+        ctx.arc(bx, by, br, 0, TAU);
+      }
+      ctx.fill();
+    }
+  }
+
+  // marine snow: specks drifting with the current at two depths (the near ones move faster as the camera pans)
+  drawSnow(time, ocean) {
+    const { ctx, world: w, vw, vh } = this;
+    const z = this.cam.zoom;
+    const [fx, fy] = w.current(this.cam.x, this.cam.y);
+    const dt = 1 / 60;
+    ctx.fillStyle = ocean ? 'rgba(225,240,238,0.22)' : 'rgba(160,210,230,0.18)';
+    ctx.beginPath();
+    for (const m of this.snow) {
+      m.x += (fx * 1.5 * dt * m.k * 60) / Math.max(400, vw / z) / 60;
+      m.y += (fy * 1.5 * dt * m.k * 60) / Math.max(400, vh / z) / 60;
+      // position in a tile that slides with the camera (scaled by its parallax)
+      const px = ((m.x * (vw + 40) - this.cam.x * z * m.k) % (vw + 40) + (vw + 40)) % (vw + 40) - 20;
+      const py = ((m.y * (vh + 40) - this.cam.y * z * m.k) % (vh + 40) + (vh + 40)) % (vh + 40) - 20;
+      const s = (m.k > 1 ? 1.6 : 0.9) * (0.6 + m.s * 0.8);
+      ctx.rect(px, py, s, s);
+    }
+    ctx.fill();
+  }
+
+  // the chart frame: the edge of the world, with a grid reference in the margin
+  drawFrame() {
+    const { ctx, world: w } = this;
+    const z = this.cam.zoom;
+    const x0 = this.toScreenX(0), y0 = this.toScreenY(0), x1 = this.toScreenX(w.W), y1 = this.toScreenY(w.H);
+    if (x0 > 0 || y0 > 0 || x1 < this.vw || y1 < this.vh) {
+      ctx.strokeStyle = 'rgba(170,215,220,0.28)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(Math.round(x0) - 0.5, Math.round(y0) - 0.5, Math.round(x1 - x0) + 1, Math.round(y1 - y0) + 1);
+      ctx.strokeStyle = 'rgba(170,215,220,0.12)';
+      ctx.strokeRect(Math.round(x0) - 4.5, Math.round(y0) - 4.5, Math.round(x1 - x0) + 9, Math.round(y1 - y0) + 9);
+      // grid reference: letters along the top and bottom, numbers down the sides
+      const cell = w.W / GRID_COLS;
+      const rows = Math.round(w.H / cell);
+      const ch = w.H / rows;
+      ctx.fillStyle = 'rgba(170,215,220,0.5)';
+      ctx.font = '500 11px "Alegreya Sans", system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.strokeStyle = 'rgba(170,215,220,0.3)';
+      ctx.beginPath();
+      for (let i = 0; i <= GRID_COLS; i++) {
+        const x = Math.round(x0 + i * cell * z) + 0.5;
+        ctx.moveTo(x, y0 - 4);
+        ctx.lineTo(x, y0 - 10);
+        ctx.moveTo(x, y1 + 4);
+        ctx.lineTo(x, y1 + 10);
+      }
+      for (let j = 0; j <= rows; j++) {
+        const y = Math.round(y0 + j * ch * z) + 0.5;
+        ctx.moveTo(x0 - 4, y);
+        ctx.lineTo(x0 - 10, y);
+        ctx.moveTo(x1 + 4, y);
+        ctx.lineTo(x1 + 10, y);
+      }
+      ctx.stroke();
+      for (let i = 0; i < GRID_COLS; i++) {
+        const x = x0 + (i + 0.5) * cell * z;
+        const L = String.fromCharCode(65 + i);
+        if (y0 > 22) ctx.fillText(L, x, y0 - 14);
+        if (y1 < this.vh - 22) ctx.fillText(L, x, y1 + 15);
+      }
+      for (let j = 0; j < rows; j++) {
+        const y = y0 + (j + 0.5) * ch * z;
+        if (x0 > 22) ctx.fillText(String(j + 1), x0 - 15, y);
+        if (x1 < this.vw - 22) ctx.fillText(String(j + 1), x1 + 15, y);
+      }
+    }
+  }
+
+  // The temperature map as a small canvas (fallback drawing only).
   tempImage() {
     const w = this.world;
     if (!this.tempCanvas || this.tempCanvas.width !== w.envCols || this.tempCanvas.height !== w.envRows) {
@@ -532,18 +891,18 @@ export class Renderer {
     return s;
   }
 
-  // Kelp: a dark bed under the creatures and swaying blades over them, so
+  // Kelp: a shadowed bed under the creatures and swaying fronds over them, so
   // whatever hides inside is half-hidden on screen too.
   kelpBlades(k) {
     if (k.blades) return k.blades;
     let s = (Math.round(k.x) * 73856093) ^ (Math.round(k.y) * 19349663);
     const rnd = () => ((s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
-    const n = Math.round((k.r * k.r) / 170);
+    const n = Math.round((k.r * k.r) / 150);
     k.blades = [];
     for (let i = 0; i < n; i++) {
       const rr = k.r * Math.sqrt(rnd()) * 0.95;
       const a = rnd() * TAU;
-      k.blades.push({ x: Math.cos(a) * rr, y: Math.sin(a) * rr, a: rnd() * TAU, len: 12 + rnd() * 20, ph: rnd() * TAU });
+      k.blades.push({ x: Math.cos(a) * rr, y: Math.sin(a) * rr, a: rnd() * TAU, len: 14 + rnd() * 24, ph: rnd() * TAU });
     }
     return k.blades;
   }
@@ -556,24 +915,24 @@ export class Renderer {
       const r = k.r * z * 1.1;
       if (!visible(sx, sy, r)) continue;
       const g = ctx.createRadialGradient(sx, sy, 0, sx, sy, r);
-      g.addColorStop(0, 'rgba(20,45,22,0.55)');
-      g.addColorStop(0.8, 'rgba(18,40,20,0.35)');
-      g.addColorStop(1, 'rgba(18,40,20,0)');
+      g.addColorStop(0, 'rgba(18,42,22,0.5)');
+      g.addColorStop(0.8, 'rgba(16,38,20,0.3)');
+      g.addColorStop(1, 'rgba(16,38,20,0)');
       ctx.fillStyle = g;
       ctx.beginPath();
       ctx.arc(sx, sy, r, 0, TAU);
       ctx.fill();
     }
   }
-  drawKelp(visible) {
+  drawKelp(visible, time) {
     const { ctx, world: w } = this;
     if (!w.kelp || !w.kelp.length) return;
     const z = this.cam.zoom;
-    const t = performance.now() / 1400;
+    const t = time / 1.4;
     ctx.lineCap = 'round';
     for (const [shade, width, alpha] of [
-      ['60,105,48', 3.2, 0.55],
-      ['95,140,62', 1.4, 0.6],
+      ['58,98,44', 3.4, 0.6],
+      ['104,140,58', 1.5, 0.65],
     ]) {
       ctx.strokeStyle = `rgba(${shade},${alpha})`;
       ctx.lineWidth = Math.max(0.8, width * z);
@@ -593,21 +952,40 @@ export class Renderer {
       }
       ctx.stroke();
     }
+    // floats: the gas bladders that hold the fronds up
+    if (z > 1.2) {
+      ctx.fillStyle = 'rgba(150,170,70,0.7)';
+      ctx.beginPath();
+      for (const k of w.kelp) {
+        const sx = this.toScreenX(k.x);
+        const sy = this.toScreenY(k.y);
+        if (!visible(sx, sy, (k.r + 30) * z)) continue;
+        for (const b of this.kelpBlades(k)) {
+          const a = b.a + Math.sin(t + b.ph) * 0.5;
+          const x = sx + b.x * z + Math.cos(a) * b.len * z, y = sy + b.y * z + Math.sin(a) * b.len * z;
+          const r = 1.3 * z;
+          ctx.moveTo(x + r, y);
+          ctx.arc(x, y, r, 0, TAU);
+        }
+      }
+      ctx.fill();
+    }
     ctx.lineCap = 'butt';
     ctx.lineWidth = 1;
   }
 
-  // Bushes: a dark bed under the creatures, and the leaves (the same solid
-  // leaves the creatures bump into) over them; the gaps show who squeezed in.
+  // Bushes (in the ocean: coral heads): a bed under the creatures, and the
+  // branches (the same solid leaves creatures bump into) over them.
   drawBushFloor(visible) {
     const { ctx, world: w } = this;
     const z = this.cam.zoom;
+    const ocean = !!w.terrain;
     for (const b of w.bushes || []) {
       const sx = this.toScreenX(b.x);
       const sy = this.toScreenY(b.y);
       const r = b.r * z * 1.05;
       if (!visible(sx, sy, r)) continue;
-      ctx.fillStyle = 'rgba(16,36,18,0.75)';
+      ctx.fillStyle = ocean ? 'rgba(70,40,48,0.55)' : 'rgba(16,36,18,0.75)';
       ctx.beginPath();
       ctx.arc(sx, sy, r, 0, TAU);
       ctx.fill();
@@ -617,29 +995,51 @@ export class Renderer {
     const { ctx, world: w } = this;
     if (!w.leaves || !w.leaves.length) return;
     const z = this.cam.zoom;
-    const paths = [new Path2D(), new Path2D()];
+    const ocean = !!w.terrain;
+    const CORAL = ['rgba(232,122,110,0.95)', 'rgba(244,170,96,0.95)', 'rgba(176,112,196,0.95)', 'rgba(236,206,120,0.95)'];
+    const n = ocean ? 4 : 2;
+    const paths = [];
+    for (let i = 0; i < n; i++) paths.push(new Path2D());
+    const tips = new Path2D();
     for (let i = 0; i < w.leaves.length; i++) {
       const l = w.leaves[i];
       const sx = this.toScreenX(l.x);
       const sy = this.toScreenY(l.y);
       const rx = l.r * 1.15 * z, ry = l.r * 0.8 * z;
       if (!visible(sx, sy, rx + 2)) continue;
-      const a = (i * 2.399963) % Math.PI; // the golden angle: every leaf turned its own way
-      const p = paths[i & 1];
+      const a = (i * 2.399963) % Math.PI;
+      // in the ocean each coral head has its own colour (by where it grows)
+      const k = ocean ? Math.abs(Math.round(l.x / 97) * 7 + Math.round(l.y / 89) * 3 + (i & 1)) % n : i & 1;
+      const p = paths[k];
       p.moveTo(sx + rx * Math.cos(a), sy + rx * Math.sin(a));
       p.ellipse(sx, sy, Math.max(0.8, rx), Math.max(0.6, ry), a, 0, TAU);
+      if (ocean && z > 1.4) {
+        const tr = Math.max(0.6, rx * 0.28);
+        tips.moveTo(sx + rx * 0.6 * Math.cos(a) + tr, sy + rx * 0.6 * Math.sin(a));
+        tips.arc(sx + rx * 0.6 * Math.cos(a), sy + rx * 0.6 * Math.sin(a), tr, 0, TAU);
+      }
     }
-    ctx.fillStyle = 'rgba(44,90,40,0.95)';
-    ctx.fill(paths[0]);
-    ctx.fillStyle = 'rgba(68,116,52,0.95)';
-    ctx.fill(paths[1]);
+    if (ocean) {
+      for (let i = 0; i < n; i++) {
+        ctx.fillStyle = CORAL[i];
+        ctx.fill(paths[i]);
+      }
+      ctx.fillStyle = 'rgba(255,240,226,0.45)';
+      ctx.fill(tips);
+    } else {
+      ctx.fillStyle = 'rgba(44,90,40,0.95)';
+      ctx.fill(paths[0]);
+      ctx.fillStyle = 'rgba(68,116,52,0.95)';
+      ctx.fill(paths[1]);
+    }
   }
 
-  // Pebbles: loose grey stones (a creature may carry one in front of it).
+  // Pebbles: loose stones (in the ocean, pale shell and stone); a creature may carry one.
   drawPebbles(visible) {
     const { ctx, world: w } = this;
     if (!w.pebbles || !w.pebbles.length) return;
     const z = this.cam.zoom;
+    const ocean = !!w.terrain;
     const dark = new Path2D(), light = new Path2D();
     for (const p of w.pebbles) {
       const sx = this.toScreenX(p.x);
@@ -651,9 +1051,9 @@ export class Renderer {
       light.moveTo(sx - r * 0.25 + r * 0.45, sy - r * 0.3);
       light.arc(sx - r * 0.25, sy - r * 0.3, r * 0.45, 0, TAU);
     }
-    ctx.fillStyle = '#56656c';
+    ctx.fillStyle = ocean ? '#9a9284' : '#56656c';
     ctx.fill(dark);
-    ctx.fillStyle = 'rgba(160,178,184,0.55)';
+    ctx.fillStyle = ocean ? 'rgba(236,228,210,0.6)' : 'rgba(160,178,184,0.55)';
     ctx.fill(light);
   }
   drawRocks(visible) {
@@ -673,25 +1073,11 @@ export class Renderer {
       ctx.fillStyle = color;
       ctx.fill();
     };
-    // Layered fills instead of per-stone outlines: each layer is the union of
-    // all stones, so neighbouring stones merge into one seamless reef with a
-    // lit rim only on its outer edge.
+    // layered fills: neighbouring stones merge into one reef with a lit rim on its outer edge
     const rim = Math.max(1, 1.6 * z);
-    pass(2 * z, 2.5 * z, 0, 'rgba(0,0,0,0.35)'); // drop shadow
-    pass(0, 0, 0, '#3a5560'); // rim
-    pass(rim * 0.5, rim * 0.6, rim, '#1c2e37'); // body, nudged so the lit rim sits top-left
-    if (z > 1.3) {
-      ctx.fillStyle = 'rgba(140,190,200,0.07)';
-      for (const k of w.rocks) {
-        const sx = this.toScreenX(k.x);
-        const sy = this.toScreenY(k.y);
-        const r = k.r * z;
-        if (!visible(sx, sy, r)) continue;
-        ctx.beginPath();
-        ctx.arc(sx - r * 0.25, sy - r * 0.3, r * 0.3, 0, TAU);
-        ctx.fill();
-      }
-    }
+    pass(2 * z, 2.5 * z, 0, 'rgba(0,0,0,0.35)');
+    pass(0, 0, 0, '#5d6a66');
+    pass(rim * 0.5, rim * 0.6, rim, '#3a4340');
   }
 
   drawSenses(s) {
@@ -716,9 +1102,7 @@ export class Renderer {
     if (s.seePeer && s.seePeer.alive && s.seePeer !== s.seeThreat) {
       line(s.seePeer, s.seePeer.species === s.species ? 'rgba(140,190,255,0.5)' : 'rgba(255,220,150,0.45)');
     }
-    if (s.genome.diet > 0.3 && s.seePrey && s.seePrey.alive && s.seePrey !== s.seePeer) {
-      line(s.seePrey, 'rgba(255,170,80,0.7)');
-    }
+    if (s.genome.diet > 0.3 && s.seePrey && s.seePrey.alive && s.seePrey !== s.seePeer) line(s.seePrey, 'rgba(255,170,80,0.7)');
     if (s.seeThreat && s.seeThreat.alive) {
       ctx.lineWidth = 1.5;
       ctx.setLineDash([3, 3]);
@@ -754,148 +1138,18 @@ export class Renderer {
         ctx.arc(sx, sy, r, 0, TAU);
         ctx.fill();
         ctx.globalCompositeOperation = 'source-over';
-        ctx.strokeStyle = `rgba(255,200,150,${0.8 * (1 - t)})`;
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.arc(sx, sy, r, 0, TAU);
-        ctx.stroke();
-        ctx.lineWidth = 1;
       } else if (e.kind === 'release') {
         const r = e.r * z * (0.2 + t);
-        ctx.strokeStyle = `rgba(180,255,230,${0.7 * (1 - t)})`;
-        ctx.lineWidth = 2;
-        for (let k = 0; k < 2; k++) {
-          ctx.beginPath();
-          ctx.arc(sx, sy, r * (1 - k * 0.35), 0, TAU);
-          ctx.stroke();
-        }
-        ctx.lineWidth = 1;
-      }
-    }
-  }
-
-  drawCreature(c, sp, sx, sy, r, dim) {
-    const ctx = this.ctx;
-    if (c.puffed) r *= 1.5;
-    const hue = sp ? sp.hue : 0;
-    const e = Math.max(0, Math.min(1, c.energy / c.cap));
-    const light = 42 + e * 26;
-    const diet = c.genome.diet;
-    const a = c.angle;
-    const ca = Math.cos(a);
-    const sa = Math.sin(a);
-
-    ctx.globalAlpha = dim ? 0.18 : 1;
-
-    // tail: a wiggling filament whose beat follows thrust
-    const tailLen = r * (1.6 + c.thrust * 1.2);
-    ctx.strokeStyle = `hsla(${hue},70%,${light}%,0.7)`;
-    ctx.lineWidth = Math.max(1, r * 0.35);
-    ctx.beginPath();
-    ctx.moveTo(sx - ca * r * 0.8, sy - sa * r * 0.8);
-    const segs = 5;
-    for (let i = 1; i <= segs; i++) {
-      const t = i / segs;
-      const wig = Math.sin(c.phase - t * 3) * r * 0.5 * t;
-      ctx.lineTo(sx - ca * (r * 0.8 + tailLen * t) - sa * wig, sy - sa * (r * 0.8 + tailLen * t) + ca * wig);
-    }
-    ctx.stroke();
-
-    // body: elongated for carnivores, round for grazers
-    const elong = 1 + diet * 0.6;
-    ctx.fillStyle = c.sick > 0 ? `hsl(${hue},18%,${light - 8}%)` : `hsl(${hue},${55 + diet * 25}%,${light + c.glow * 12}%)`;
-    ctx.beginPath();
-    ctx.ellipse(sx, sy, r * elong, r / Math.sqrt(elong), a, 0, TAU);
-    ctx.fill();
-    // armour: a dark shell around the body
-    if (c.armour > 0.15 && r > 1.5) {
-      ctx.strokeStyle = `hsla(${hue},20%,22%,${0.45 + c.armour * 0.45})`;
-      ctx.lineWidth = Math.max(1, r * 0.45 * c.armour);
-      ctx.stroke();
-    }
-    // poison: pale spines
-    if (c.poison > 0.15 && r > 1.5) {
-      const n = 8, sl = r * (0.35 + c.poison * 0.6);
-      ctx.strokeStyle = `hsla(${hue},40%,82%,${0.4 + c.poison * 0.5})`;
-      ctx.lineWidth = Math.max(0.8, r * 0.14);
-      ctx.beginPath();
-      for (let i = 0; i < n; i++) {
-        const t = a + ((i + 0.5) / n) * TAU;
-        const ux = Math.cos(t), uy = Math.sin(t);
-        ctx.moveTo(sx + ux * r * 0.95, sy + uy * r * 0.95);
-        ctx.lineTo(sx + ux * (r * 0.95 + sl), sy + uy * (r * 0.95 + sl));
-      }
-      ctx.stroke();
-    }
-
-    // predators get jaws
-    if (diet > 0.3 && r > 2) {
-      const jaw = r * (0.5 + diet * 0.7);
-      const fx = sx + ca * r * elong * 0.9;
-      const fy = sy + sa * r * elong * 0.9;
-      const open = 0.5 + Math.sin(c.phase * 0.7) * 0.2;
-      ctx.strokeStyle = `hsl(${hue},80%,${light + 15}%)`;
-      ctx.lineWidth = Math.max(1, r * 0.22);
-      ctx.beginPath();
-      ctx.moveTo(fx, fy);
-      ctx.lineTo(fx + Math.cos(a + open) * jaw, fy + Math.sin(a + open) * jaw);
-      ctx.moveTo(fx, fy);
-      ctx.lineTo(fx + Math.cos(a - open) * jaw, fy + Math.sin(a - open) * jaw);
-      ctx.stroke();
-    }
-
-    // disease: a sickly, slowly turning ring of spores
-    if (c.sick > 0) {
-      ctx.strokeStyle = 'rgba(190,215,90,0.85)';
-      ctx.lineWidth = Math.max(1, r * 0.18);
-      ctx.setLineDash([Math.max(1.5, r * 0.4), Math.max(2, r * 0.5)]);
-      ctx.lineDashOffset = -c.phase * 2;
-      ctx.beginPath();
-      ctx.arc(sx, sy, r * elong + Math.max(2, r * 0.6), 0, TAU);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.lineDashOffset = 0;
-    }
-
-    // parasites: dark specks that multiply with the load
-    if (c.parasites > 0.25 && r > 2.2) {
-      const n = c.parasites > 0.7 ? 3 : c.parasites > 0.45 ? 2 : 1;
-      ctx.fillStyle = 'rgba(30,20,10,0.75)';
-      for (let k = 0; k < n; k++) {
-        const ang = a + 2.1 + k * 1.9 + (c.id % 7);
-        const rr = r * 0.55;
+        ctx.globalCompositeOperation = 'lighter';
+        const g = ctx.createRadialGradient(sx, sy, 0, sx, sy, r);
+        g.addColorStop(0, `rgba(180,255,230,${0.35 * (1 - t)})`);
+        g.addColorStop(1, 'rgba(180,255,230,0)');
+        ctx.fillStyle = g;
         ctx.beginPath();
-        ctx.arc(sx + Math.cos(ang) * rr * elong * 0.8, sy + Math.sin(ang) * rr, Math.max(0.6, r * 0.16), 0, TAU);
+        ctx.arc(sx, sy, r, 0, TAU);
         ctx.fill();
+        ctx.globalCompositeOperation = 'source-over';
       }
     }
-
-    // looking for a partner: a faint pink halo
-    if (c.seeking > 0 && r > 2) {
-      ctx.strokeStyle = 'rgba(255,150,210,0.55)';
-      ctx.lineWidth = Math.max(0.8, r * 0.14);
-      ctx.beginPath();
-      ctx.arc(sx, sy, r * elong + Math.max(2.5, r * 0.8), 0, TAU);
-      ctx.stroke();
-    }
-
-    // eye
-    if (r > 2.5) {
-      ctx.fillStyle = 'rgba(5,15,25,0.85)';
-      ctx.beginPath();
-      ctx.arc(sx + ca * r * 0.45 * elong, sy + sa * r * 0.45 * elong, Math.max(0.8, r * 0.22), 0, TAU);
-      ctx.fill();
-    }
-    ctx.globalAlpha = 1;
-    ctx.lineWidth = 1;
   }
-}
-
-function roundRect(ctx, x, y, w, h, r) {
-  ctx.moveTo(x + r, y);
-  ctx.arcTo(x + w, y, x + w, y + h, r);
-  ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r);
-  ctx.arcTo(x, y, x + w, y, r);
-  ctx.closePath();
 }

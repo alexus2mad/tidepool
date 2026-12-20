@@ -12,6 +12,8 @@ export const CR = 14;
 const TICKS_PER_SEC = 60; // 1x is the same speed on every display
 const SUMMARY_MS = 250; // species, history, events: a few times a second is plenty
 const SAVE_MS = 20000;
+const OCEAN_SLOT = 'ocean';
+const CLASSIC_SLOT = 'current';
 
 export const seedFromName = (name) => (/^\d+$/.test(name) ? Number(name) >>> 0 : hashString(name));
 
@@ -83,10 +85,25 @@ export class SimHost {
           return this.command(m.op, m.args || {});
         case 'save':
           return await this.save();
+        case 'resumeClassic':
+          return await this.resumeClassic();
       }
     } catch (err) {
       this.fail(err);
     }
+  }
+
+  // back to the pool saved before the ocean (or the last classic pool)
+  async resumeClassic() {
+    if (!storageAvailable()) return;
+    const rec = await loadRecord(CLASSIC_SLOT);
+    if (!rec) return this.post({ type: 'warn', message: 'There is no classic pool saved in this browser.' });
+    await this.save(); // keep the ocean where it is
+    this.world = World.deserialize(rec.world);
+    this.seedName = rec.seedName;
+    this.afterWorldChange();
+    this.post({ type: 'ready', resumed: true, seedName: this.seedName, opts: this.world.opts, year: this.world.year(), pop: this.world.creatures.length, classicSave: this.classicSave });
+    this.start();
   }
 
   fail(err) {
@@ -96,12 +113,19 @@ export class SimHost {
 
   // Resume the saved pool unless the page asked for a different seed;
   // otherwise start a new world (named by the page).
+  // The ocean and the classic pool are saved in separate slots: a pool from
+  // before the ocean stays saved, and can be resumed from the world menu.
   async init({ seedName, fallbackName, scenario, legacy }) {
     let rec = null;
     let migrated = false;
+    this.classicSave = null;
     if (storageAvailable()) {
       try {
-        rec = await loadRecord();
+        rec = await loadRecord(OCEAN_SLOT);
+      } catch {}
+      try {
+        const old = await loadRecord(CLASSIC_SLOT);
+        if (old && old.world) this.classicSave = { seedName: old.seedName, tick: old.world.tick, savedAt: old.savedAt, pop: (old.world.creatures || []).length };
       } catch {}
     }
     if (!rec && legacy) {
@@ -115,7 +139,7 @@ export class SimHost {
         this.world = World.deserialize(rec.world);
         this.seedName = rec.seedName;
         this.afterWorldChange();
-        this.post({ type: 'ready', resumed: true, migrated, seedName: this.seedName, opts: this.world.opts, year: this.world.year(), pop: this.world.creatures.length });
+        this.post({ type: 'ready', resumed: true, migrated, seedName: this.seedName, opts: this.world.opts, year: this.world.year(), pop: this.world.creatures.length, classicSave: this.classicSave });
         if (migrated) this.save();
         this.start();
         return;
@@ -134,7 +158,8 @@ export class SimHost {
     this.world = w;
     this.seedName = seedName;
     this.afterWorldChange();
-    this.post({ type: 'ready', resumed: false, seedName, opts: w.opts });
+    this.post({ type: 'ready', resumed: false, seedName, opts: w.opts, classicSave: this.classicSave, firstOcean: !!(w.opts.ocean && this.classicSave && !this.oceanSeen) });
+    if (w.opts.ocean) this.oceanSeen = true;
     this.start();
     this.save();
   }
@@ -232,7 +257,9 @@ export class SimHost {
     if (!this.world || !storageAvailable() || this.saving) return;
     this.saving = true;
     try {
-      const r = await saveRecord({ seedName: this.seedName, savedAt: Date.now(), world: this.world.serialize() });
+      const slot = this.world.opts.ocean ? OCEAN_SLOT : CLASSIC_SLOT;
+      const r = await saveRecord({ seedName: this.seedName, savedAt: Date.now(), world: this.world.serialize() }, slot);
+      if (slot === CLASSIC_SLOT) this.classicSave = { seedName: this.seedName, tick: this.world.tick, savedAt: Date.now(), pop: this.world.creatures.length };
       this.post({ type: 'saved', ok: true, tick: this.world.tick, bytes: r.bytes, raw: r.raw });
     } catch (err) {
       this.post({ type: 'saved', ok: false, error: String((err && err.message) || err) });
@@ -261,7 +288,7 @@ export class SimHost {
       cr[o + 8] = c.thrust;
       cr[o + 9] = c.phase;
       cr[o + 10] = c.genome.diet;
-      cr[o + 11] = (c.sick > 0 ? 1 : 0) | (c.seeking > 0 ? 2 : 0) | (c.covered ? 4 : 0) | (c.sprinting ? 8 : 0) | (Math.round((c.genome.poison ?? 0) * 7) << 4) | (Math.round((c.genome.armour ?? 0) * 7) << 7) | (c.nausea > 0 ? 1024 : 0) | (c.cover === 2 ? 2048 : 0) | (c.crowd > 1 ? 4096 : 0) | (c.puffed ? 8192 : 0) | (c.carrying >= 0 ? 16384 : 0);
+      cr[o + 11] = (c.sick > 0 ? 1 : 0) | (c.seeking > 0 ? 2 : 0) | (c.covered ? 4 : 0) | (c.sprinting ? 8 : 0) | (Math.round((c.genome.poison ?? 0) * 7) << 4) | (Math.round((c.genome.armour ?? 0) * 7) << 7) | (c.nausea > 0 ? 1024 : 0) | (c.cover === 2 ? 2048 : 0) | (c.crowd > 1 ? 4096 : 0) | (c.puffed ? 8192 : 0) | (c.carrying >= 0 ? 16384 : 0) | (c.cover === 3 ? 32768 : 0) | (c.cover === 4 ? 65536 : 0);
       cr[o + 12] = c.parasites;
       cr[o + 13] = c.age;
     }
@@ -290,7 +317,26 @@ export class SimHost {
       eruptions: (w.eruptions || []).map((e) => ({ x: e.x, y: e.y, r: e.r, age: e.age, s: w.eruptionStrength(e) })),
       pebbles: (w.pebbles || []).flatMap((p) => [Math.round(p.x), Math.round(p.y), p.r]),
     };
+    if (w.terrain) {
+      // the ocean: time of day, geysers, whale falls; the sea floor itself once per world; the currents now and then
+      snap.ocean = {
+        light: w.light,
+        day: w.dayPhase(),
+        geysers: w.geysers.map((g) => ({ x: g.x, y: g.y, s: w.geyserState(g), burst: g.burst, fed: g.fed ? g.fed.age : -1 })),
+        whales: w.whales.map((wh) => ({ x: wh.x, y: wh.y, a: wh.a, len: wh.len, age: wh.age, life: wh.life })),
+      };
+    }
     const transfer = [cr.buffer, fd.buffer];
+    if (w.terrain && this.sent.terrain !== w.terrain) {
+      snap.terrain = packTerrain(w.terrain);
+      transfer.push(snap.terrain.rgba.buffer);
+      this.sent.terrain = w.terrain;
+    }
+    if (w.flow && this.sent.flowTick !== Math.floor(w.tick / 150)) {
+      snap.flow = { C: w.flow.C, R: w.flow.R, cell: 40, u: new Float32Array(w.flow.u), v: new Float32Array(w.flow.v) };
+      transfer.push(snap.flow.u.buffer, snap.flow.v.buffer);
+      this.sent.flowTick = Math.floor(w.tick / 150);
+    }
     if (w.envVersion !== this.sent.envVersion) {
       snap.env = { version: w.envVersion, T: new Float32Array(w.envT), cols: w.envCols, rows: w.envRows };
       transfer.push(snap.env.T.buffer);
@@ -392,6 +438,7 @@ export class SimHost {
       species.push({
         id: s.id, name: s.name, hue: s.hue, count: s.count, peak: s.peak, born: s.born, extinct: s.extinct, parent: s.parent,
         diet: s.diet, invader: s.invader, plagueActive: s.plagueActive, plagues: s.plagues, tox: s.tox, tOpt: s.tOpt,
+        size: s.rep ? Math.round(s.rep.size * 100) / 100 : 3, eyes: s.rep ? Math.round((s.rep.eyes ?? 0) * 100) / 100 : 0, armour: s.rep ? Math.round((s.rep.armour ?? 0) * 100) / 100 : 0, poison: s.rep ? Math.round((s.rep.poison ?? 0) * 100) / 100 : 0,
       });
     }
     // the living can hold records too
@@ -421,4 +468,20 @@ export class SimHost {
       seedName: this.seedName,
     };
   }
+}
+
+// The sea floor for the page, packed into one RGBA image (a cell per pixel):
+// depth (-0.6..1 in 0..255), habitat id, distance to rock or shore (-64..64 px,
+// half-px steps) and how enclosed by rock the spot is.
+export function packTerrain(t) {
+  const n = t.C * t.R;
+  const rgba = new Uint8Array(n * 4);
+  for (let i = 0; i < n; i++) {
+    const d = t.depth[i], sd = t.sdf[i];
+    rgba[i * 4] = Math.max(0, Math.min(255, Math.round(((d + 0.6) / 1.6) * 255)));
+    rgba[i * 4 + 1] = t.hab[i];
+    rgba[i * 4 + 2] = Math.max(0, Math.min(255, Math.round((Math.max(-64, Math.min(63.5, sd)) + 64) * 2)));
+    rgba[i * 4 + 3] = t.encl[i];
+  }
+  return { W: t.W, H: t.H, C: t.C, R: t.R, cell: t.cell, rgba, boulders: t.boulders, islands: t.islands };
 }
