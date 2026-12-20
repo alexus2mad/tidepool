@@ -1,8 +1,8 @@
 // tidepool — simulation core. Pure logic, no DOM: runs in the browser and in Node.
-import { mulberry32, gauss, f32ToB64, b64ToF32, quantToB64, b64ToQuant } from './rng.js?v=202612192354';
-import { think, migrateWeights, N_IN, N_HID, N_OUT, N_WEIGHTS, IN, OUT, DEFAULT_BIAS, V2_INPUTS, V2_OUTPUTS, outputBiasIndex, N_BLOCKS, BLOCK_OF } from './brain.js?v=202612192354';
-import { makeSpeciesName } from './names.js?v=202612192354';
-import { probe, INSTINCT_THRESHOLD } from './probe.js?v=202612192354';
+import { mulberry32, gauss, f32ToB64, b64ToF32, quantToB64, b64ToQuant } from './rng.js?v=202612200542';
+import { think, migrateWeights, N_IN, N_HID, N_OUT, N_WEIGHTS, IN, OUT, DEFAULT_BIAS, V2_INPUTS, V2_OUTPUTS, outputBiasIndex, N_BLOCKS, BLOCK_OF } from './brain.js?v=202612200542';
+import { makeSpeciesName } from './names.js?v=202612200542';
+import { probe, INSTINCT_THRESHOLD } from './probe.js?v=202612200542';
 
 export const DEFAULTS = {
   // a bigger ocean holds more creatures, and so more species (tested against 2400 x 1500)
@@ -63,6 +63,26 @@ export const DEFAULTS = {
   sprint: true, // a burst of speed from a stamina reserve that refills slowly
   agility: true, // small bodies turn faster than big ones
   defences: true, // poison and armour genes work (they always cost upkeep)
+  // where plankton comes from (besides vents and blooms)
+  scatter: 0.06, // a little grows anywhere (it used to be a fifth of all plankton)
+  kelpShare: 0.05, // some grows in the kelp
+  ventCycles: true, // vents wax and wane over long cycles, so the richest places move
+  upwellings: 3, // regions where rich water wells up at their own time of year
+  eruptions: true, // now and then a volcano erupts: deadly at its centre, then a pulse of food around it
+  eruptEvery: 12000, // mean ticks between eruptions
+  smell: true, // creatures can smell where food is richer, far beyond sight
+  bushes: 30, // dense thickets to hide in, mostly near food
+  // social choices are the brain's own; true brings back the old rules
+  // (kin eaten only when starving, food given only to hungry kin)
+  oldSocial: false,
+  kinReflex: true, // the first cell is born sparing its own kind unless starving (an instinct evolution can drop)
+  keepGrowing: true, // a grown creature keeps putting a share of what it eats into its body (up to twice its adult size)
+  longLife: true, // a creature that eats steadily ages more slowly
+  shrink: true, // a starving body feeds on itself: it shrinks and burns the lost mass
+  puffing: true, // a creature may puff itself up: too big to swallow for a while, but slow and costly
+  pebbles: 250, // loose stones on the seabed: solid, and a creature may carry them
+  attacks: true, // any creature may choose to fight whoever it touches
+  cleaning: true, // a creature may choose to pick parasites off whoever it touches, and eat them
   speciesThreshold: 1.35, // how far a clone line drifts before it counts as a new species (tested: 1.6 did not make species live longer, only fewer)
 };
 
@@ -155,7 +175,48 @@ const SPREADS = [
   ['wary', 'hunters', 'shun glowing prey'],
   ['hide', 'grazers', 'hide in kelp when threatened'],
   ['dash', 'creatures', 'sprint away from danger'],
+  ['smell', 'creatures', 'follow the smell of food'],
+  ['spare', 'hunters', 'spare their own kind'],
+  ['fight', 'creatures', 'fight strangers'],
+  ['help', 'creatures', 'feed the hungry'],
+  ['cleaner', 'creatures', 'clean others of parasites'],
+  ['crowd', 'creatures', 'leave crowded cover'],
+  ['puff', 'creatures', 'puff themselves up at danger'],
+  ['carry', 'creatures', 'pick up pebbles'],
 ];
+// Where plankton grows: each source's weight (they are shares of all plankton)
+const VENT_W = 0.42; // all vents together, at full activity
+const UPWELL_W = 0.18; // each upwelling, at its peak (tested: 0.25 piled a fifth of all plankton into one patch)
+const ERUPT_W = 0.4; // an eruption at its peak
+const ERUPT_BLAST = 55; // radius of the deadly blast (scaled by the eruption's power)
+const SMELL_BLUR = 3; // box-blur radius of the smell of food, in map cells (three passes)
+// Bushes: dense cover
+const BUSH_HIDE = 0.12; // inside a bush, strangers see you at this share of their range (less if you keep still)
+const BUSH_STRIKE = 0.5; // strikes and bites into a bush land this much as often / as hard
+const BUSH_FOOD_W = 0.3; // plankton growing inside bushes, in their gaps (all together, in proportion to their size)
+const BUSH_ROOM = 0.04; // a bush holds bodies filling this share of it; half full it hides them fully, at one and a half times full not at all
+const LEAF_GAP = 7; // the gaps between a bush's leaves: bodies narrower than this slip through, bigger ones cannot get in
+const LEAF_R = 5.5; // a leaf's radius (each varies a little)
+const CROWD_COST = 0.002; // energy per tick (per unit of capacity) of being packed into an overfull bush, felt as pain
+// Fighting and cleaning
+const ATTACK_DAMAGE = 0.6; // energy an attack takes, per unit of the attacker's size^2
+const ATTACK_COST = 0.08; // energy it costs the attacker, per unit of size^2
+const ATTACK_COOLDOWN = 15;
+const CLEAN_RATE = 0.02; // parasite load picked off per tick of cleaning
+const CLEAN_FOOD = 30; // energy a cleaner gets per unit of parasites it eats
+// Growing as they eat
+const MAX_GROWTH = 2; // a grown creature may keep growing to this many times its adult size
+const LONG_LIFE = 3; // eating steadily, a creature can live up to this many times its natural lifespan
+// (tested: growing on only above 70% energy left almost no time for it, since
+// creatures breed as soon as they pass 80%; a fixed 15% of every meal made
+// everyone grow big at once and whole populations starved: it is a gene now)
+// Defences
+const PUFF_SIZE = 1.5; // puffed up, a creature counts (and looks) this much bigger
+const PUFF_COST = 0.003; // energy per tick of being puffed (times capacity)
+const PUFF_SLOW = 0.5; // and it swims this much slower
+const PEBBLE_CELL = 100; // lookup grid for pebbles (one cell each; queries look at the 3x3 around)
+const PEBBLE_CARRY_COST = 0.0015; // energy per tick of carrying one (times capacity)
+const PEBBLE_SENSE = 40; // how far a pebble can be made out (only up close: an always-on sense adds noise)
 const POISON = 0.5; // eating a fully toxic body costs this share of the prey's capacity
 // Learning by trial and error: a creature that learns adds a small random
 // wobble to its turning and swimming. When things go better than usual
@@ -194,6 +255,8 @@ function extinctionReason(lastCauses) {
     {
       eaten: 'hunted to the last',
       mobbed: 'torn apart by swarms',
+      eruption: 'buried by an eruption',
+      attacked: 'killed in fights',
       'toxic prey': 'poisoned by what it ate',
       plague: 'wiped out by plague',
       poisoned: 'poisoned by the water',
@@ -264,6 +327,7 @@ export function randomGenome(rng) {
     learn: 0,
     poison: 0,
     armour: 0,
+    grow: 0.04,
   };
 }
 
@@ -287,11 +351,11 @@ export function firstCellGenome(rng) {
   w[2 * N_IN + IN.toxinDir] = 2.0;
   w[outputBiasIndex(OUT.turn) + 1 + 2] = -1.0;
   // born by a hot vent, it is comfortable in warm water
-  return { w, size: 3.4, sense: 95, diet: 0.08, osc: 0.03 + rng() * 0.03, sexual: 0, imm: (rng() * 256) | 0, tOpt: 0.65, tWidth: 0.2, tox: 0, learn: 0, poison: 0, armour: 0 };
+  return { w, size: 3.4, sense: 95, diet: 0.08, osc: 0.03 + rng() * 0.03, sexual: 0, imm: (rng() * 256) | 0, tOpt: 0.65, tWidth: 0.2, tox: 0, learn: 0, poison: 0, armour: 0, grow: 0.04 };
 }
 
 export function cloneGenome(g) {
-  return { w: new Float32Array(g.w), size: g.size, sense: g.sense, diet: g.diet, osc: g.osc, sexual: g.sexual, imm: g.imm, tOpt: g.tOpt, tWidth: g.tWidth, tox: g.tox, learn: g.learn, poison: g.poison ?? 0, armour: g.armour ?? 0 };
+  return { w: new Float32Array(g.w), size: g.size, sense: g.sense, diet: g.diet, osc: g.osc, sexual: g.sexual, imm: g.imm, tOpt: g.tOpt, tWidth: g.tWidth, tox: g.tox, learn: g.learn, poison: g.poison ?? 0, armour: g.armour ?? 0, grow: g.grow ?? 0.04 };
 }
 
 export function mutate(g, rng, rate) {
@@ -302,7 +366,7 @@ export function mutate(g, rng, rate) {
     if (rng() < p) w[i] += gauss(rng) * 0.4;
     else if (rng() < 0.002 * rate) w[i] = gauss(rng) * 0.8;
   }
-  c.size = clamp(c.size + gauss(rng) * 0.22 * rate, 2, 9);
+  c.size = clamp(c.size + gauss(rng) * 0.22 * rate, 2, 12);
   c.sense = clamp(c.sense + gauss(rng) * 6 * rate, 30, 200);
   c.diet = clamp(c.diet + gauss(rng) * 0.035 * rate, 0, 1);
   c.osc = clamp(c.osc + gauss(rng) * 0.004 * rate, 0.004, 0.2);
@@ -313,6 +377,7 @@ export function mutate(g, rng, rate) {
   if (rng() < 0.15 * rate) c.learn = clamp(c.learn + gauss(rng) * 0.06, 0, 1);
   if (rng() < 0.2 * rate) c.poison = clamp(c.poison + gauss(rng) * 0.05, 0, 1);
   if (rng() < 0.2 * rate) c.armour = clamp(c.armour + gauss(rng) * 0.05, 0, 1);
+  if (rng() < 0.2 * rate) c.grow = clamp(c.grow + gauss(rng) * 0.02, 0, 0.3);
   if (rng() < 0.02 * rate) {
     const k = ((rng() * 4) | 0) * 2;
     c.imm = (c.imm & ~(3 << k)) | (((rng() * 4) | 0) << k);
@@ -355,6 +420,7 @@ export function crossover(a, b, rng, mode = 'blocks') {
     learn: either(a.learn, b.learn),
     poison: either(a.poison ?? 0, b.poison ?? 0),
     armour: either(a.armour ?? 0, b.armour ?? 0),
+    grow: either(a.grow ?? 0.04, b.grow ?? 0.04),
   };
 }
 
@@ -382,11 +448,11 @@ export function geneticDistance(a, b) {
 export function encodeGenome(g) {
   // weights as 16-bit steps of 1/2048 (half the size of float32; older saves use w)
   const r4 = (v) => Math.round(v * 10000) / 10000;
-  return { q: quantToB64(g.w), size: r4(g.size), sense: r4(g.sense), diet: r4(g.diet), osc: r4(g.osc), s: r4(g.sexual), m: g.imm, tO: r4(g.tOpt), tW: r4(g.tWidth), tx: r4(g.tox), l: r4(g.learn), po: r4(g.poison ?? 0), ar: r4(g.armour ?? 0) };
+  return { q: quantToB64(g.w), size: r4(g.size), sense: r4(g.sense), diet: r4(g.diet), osc: r4(g.osc), s: r4(g.sexual), m: g.imm, tO: r4(g.tOpt), tW: r4(g.tWidth), tx: r4(g.tox), l: r4(g.learn), po: r4(g.poison ?? 0), ar: r4(g.armour ?? 0), gr: r4(g.grow ?? 0.04) };
 }
 export function decodeGenome(o) {
   const w = migrateWeights(o.q ? b64ToQuant(o.q) : b64ToF32(o.w));
-  return { w, size: +o.size, sense: +o.sense, diet: +o.diet, osc: +o.osc, sexual: clamp(+(o.s ?? 0), 0, 1), imm: (o.m ?? 0) & 255, tOpt: clamp(+(o.tO ?? 0.5), 0, 1), tWidth: clamp(+(o.tW ?? 0.18), 0.05, 0.5), tox: clamp(+(o.tx ?? 0), 0, 1), learn: clamp(+(o.l ?? 0), 0, 1), poison: clamp(+(o.po ?? 0), 0, 1), armour: clamp(+(o.ar ?? 0), 0, 1) };
+  return { w, size: +o.size, sense: +o.sense, diet: +o.diet, osc: +o.osc, sexual: clamp(+(o.s ?? 0), 0, 1), imm: (o.m ?? 0) & 255, tOpt: clamp(+(o.tO ?? 0.5), 0, 1), tWidth: clamp(+(o.tW ?? 0.18), 0.05, 0.5), tox: clamp(+(o.tx ?? 0), 0, 1), learn: clamp(+(o.l ?? 0), 0, 1), poison: clamp(+(o.po ?? 0), 0, 1), armour: clamp(+(o.ar ?? 0), 0, 1), grow: clamp(+(o.gr ?? 0.04), 0, 0.3) };
 }
 
 // Shareable DNA codes: a creature's genome plus its species' name and colour.
@@ -580,6 +646,19 @@ export class World {
     this.plumes = [];
     this.blooms = [];
     this.kelp = []; // kelp forests {x, y, r}
+    this.bushes = []; // dense thickets {x, y, r, age, life}
+    this.upwellings = []; // {x, y, r, peak}: rich water wells up once a year
+    this.eruptions = []; // {x, y, r, age, life, power}
+    this.nextEruption = 0;
+    this.coverVersion = 0;
+    this.leaves = []; // every bush leaf {x, y, r}: solid
+    this.leafCells = new Map();
+    this.leafCache = new WeakMap(); // bush -> its leaves (worked out from the bush, not saved)
+    this.pebbles = []; // loose stones {x, y, r, held}
+    this.pebbleCells = new Map();
+    this.pebblesDirty = true;
+    this.sources = null; // where plankton grows now, with cumulative weights
+    this.smellMap = null;
     this.envPhase = [0, 0, 0];
     if (empty) return;
     for (let i = 0; i < this.opts.vents; i++) {
@@ -588,14 +667,22 @@ export class World {
         y: this.rng() * this.H,
         a: this.rng() * TAU,
         r: 90 + this.rng() * 90,
+        per: 40000 + this.rng() * 50000, // its long cycle of activity
+        ph: i === 0 ? Math.PI / 2 : this.rng() * TAU, // (the first vent, where life begins, starts at its peak)
       });
     }
     this.seedEnvironment(this.rng);
     for (let i = 0; i < (this.opts.kelp | 0); i++) this.kelp.push(this.newKelp(this.rng));
+    for (let i = 0; i < (this.opts.upwellings | 0); i++) this.upwellings.push(this.newUpwelling(this.rng, i));
+    for (let i = 0; i < (this.opts.bushes | 0); i++) this.bushes.push(this.newBush(this.rng, true));
+    this.rebuildLeaves();
+    for (let i = 0; i < (this.opts.pebbles | 0); i++) this.pebbles.push(this.newPebble(this.rng));
+    this.nextEruption = 6000 + this.rng() * (this.opts.eruptEvery ?? 12000);
     this.blooms = [];
     for (let i = 0; i < (this.opts.blooms | 0); i++) this.blooms.push(this.newBloom(this.rng, true, i === 0 && this.opts.krill !== false));
     const area = (this.W * this.H) / (2400 * 1500);
     for (let i = 0; i < Math.round(900 * area); i++) this.spawnPellet();
+    this.rebuildSmell();
     if (this.opts.origin === 'cell') {
       // Life begins once: a single cell by a vent. Everything descends from it.
       this.firstCell = firstCellGenome(this.rng);
@@ -603,6 +690,15 @@ export class World {
       // it is born comfortable at its own vent (tested: a warm-loving first cell nearly froze in the ice age)
       this.envSample(v.x, v.y);
       this.firstCell.tOpt = clamp(this.eT, 0.15, 0.85);
+      // its other instinct: it does not bite its own kind. It only matters once a lineage eats
+      // meat, and evolution can drop it (without it, a hunter's first instinct, to bite whatever
+      // it touches, falls on its own young)
+      if (this.opts.kinReflex !== false) {
+        this.firstCell.w[3 * N_IN + IN.kinFlag] = 2.0;
+        this.firstCell.w[3 * N_IN + IN.energy] = 1.6; // (unless it is starving)
+        this.firstCell.w[3 * N_IN + IN.bias] = -0.2;
+        this.firstCell.w[outputBiasIndex(OUT.bite) + 1 + 3] = -2.0;
+      }
       const n = Math.max(1, this.opts.originCells | 0);
       for (let i = 0; i < n; i++) {
         const g = i === 0 ? cloneGenome(this.firstCell) : mutate(this.firstCell, this.rng, 1);
@@ -689,21 +785,32 @@ export class World {
   }
 
   spawnPellet(x, y, e = PELLET_ENERGY, kind = 0) {
-    let t = kind, bad = 0, bl = null;
+    let t = kind, bad = 0, sheltered = 0;
     if (x === undefined) {
-      // most plankton grows at the vents, a share in the drifting blooms
-      // (tested: with vents alone, ~90% of life crowded around them), the rest anywhere
-      const r = this.rng();
-      const ventShare = this.blooms.length ? 0.5 : 0.78;
-      if (r < ventShare && this.vents.length) {
-        const v = this.vents[Math.floor(this.rng() * this.vents.length)];
+      // plankton grows where something feeds it: vents (each waxing and waning
+      // over its own cycle), drifting blooms, upwellings in their season, the
+      // aftermath of eruptions, the kelp; only a little anywhere
+      if (!this.sources) this.rebuildSources();
+      const src = this.sources;
+      const total = src.length ? src[src.length - 1].w : 0;
+      const r = this.rng() * (total + (this.opts.scatter ?? 0.06));
+      let s = null;
+      if (r < total) {
+        for (const q of src) {
+          if (r < q.w) {
+            s = q;
+            break;
+          }
+        }
+      }
+      if (s && s.kind === 0) {
+        const v = s.ref;
         const rr = v.r * Math.abs(gauss(this.rng)) * 0.8;
         const aa = this.rng() * TAU;
         x = v.x + Math.cos(aa) * rr;
         y = v.y + Math.sin(aa) * rr;
-      } else if (r < ventShare + this.opts.bloomShare && this.blooms.length && (bl = this.pickBloom())) {
-        // blooms are picked in proportion to their strength (tested: discarding
-        // a weak bloom's share starved worlds: ~11% of all food was lost)
+      } else if (s && s.kind === 1) {
+        const bl = s.ref;
         const rr = bl.r * Math.abs(gauss(this.rng)) * 0.7;
         const aa = this.rng() * TAU;
         x = bl.x + Math.cos(aa) * rr;
@@ -715,8 +822,31 @@ export class World {
           t = 1;
           bad = bl.spoiled && !bl.krill ? 1 : 0;
         }
-      } else if (this.kelp.length && this.rng() < (this.opts.kelpFood ?? 0)) {
-        const k = this.kelp[Math.floor(this.rng() * this.kelp.length)];
+      } else if (s && s.kind === 2) {
+        const u = s.ref;
+        const rr = u.r * 0.6 * Math.abs(gauss(this.rng)); // thinning out toward its edge, not a hard-edged disk
+        const aa = this.rng() * TAU;
+        x = u.x + Math.cos(aa) * rr;
+        y = u.y + Math.sin(aa) * rr;
+      } else if (s && s.kind === 3) {
+        // nutrients spread outward from the eruption over its first few thousand ticks
+        const e = s.ref;
+        const rr = e.r * 0.8 + e.r * 2 * Math.min(1, e.age / 2500) * Math.abs(gauss(this.rng));
+        const aa = this.rng() * TAU;
+        x = e.x + Math.cos(aa) * rr;
+        y = e.y + Math.sin(aa) * rr;
+      } else if (s && s.kind === 5) {
+        const b = s.ref;
+        for (let k = 0; k < 6; k++) {
+          const rr = b.r * 0.9 * Math.sqrt(this.rng());
+          const aa = this.rng() * TAU;
+          x = b.x + Math.cos(aa) * rr;
+          y = b.y + Math.sin(aa) * rr;
+          if (!this.leaves.length || !this.insideLeaf(this.wrapX(x), this.wrapY(y), 1)) break;
+        }
+        sheltered = 1; // the foliage shelters it from the current
+      } else if (s && s.kind === 4) {
+        const k = s.ref;
         const rr = k.r * Math.sqrt(this.rng());
         const aa = this.rng() * TAU;
         x = k.x + Math.cos(aa) * rr;
@@ -729,7 +859,8 @@ export class World {
     x = this.wrapX(x);
     y = this.wrapY(y);
     if (this.rocks.length && this.insideRock(x, y, 1)) return; // nothing grows inside rock
-    this.food.push({ x, y, e, alive: true, t, bad, born: this.tick });
+    if (this.leaves.length && this.insideLeaf(x, y, 1)) return; // or inside a leaf
+    this.food.push(sheltered ? { x, y, e, alive: true, t, bad, born: this.tick, sh: 1 } : { x, y, e, alive: true, t, bad, born: this.tick });
   }
 
   newSpecies(genome, parentId, hue, name) {
@@ -788,6 +919,12 @@ export class World {
       turn: 0,
       glow: 0,
       stamina: 1, // sprint reserve, 0..1
+      hurt: 0, // recent pain, fading
+      intake: 0,
+      fed: 0.5,
+      carrying: -1, // the pebble it carries
+      puffed: false,
+      look: size, // how big it looks (puffed up, bigger)
       winded: false, // spent: no sprinting until it has caught its breath
       sprinting: false,
       still: 0, // ticks spent lying still
@@ -829,6 +966,8 @@ export class World {
     };
     c.hx = Math.cos(c.angle);
     c.hy = Math.sin(c.angle);
+    c.baseLife = opts.baseLife ?? c.lifespan; // its natural lifespan (eating steadily stretches it)
+    c.physSize = c.size;
     this.creatures.push(c);
     return c;
   }
@@ -916,6 +1055,7 @@ export class World {
   }
 
   die(c, cause) {
+    if (c.carrying >= 0) this.dropPebble(c);
     if (cause === 'starved' && c.nausea > 0) cause = 'toxic prey';
     if (c.sick > 0 && cause === 'starved') cause = 'plague';
     else if (cause === 'starved' && this.opts.environment) {
@@ -984,12 +1124,16 @@ export class World {
       v.y = (v.y + Math.sin(v.a) * 0.12 + H) % H;
     }
 
+    // eruptions, bushes, plankton sources and the smell of food
+    if (this.tick % ENV_EVERY === 0) this.advanceWorld();
+
     // the water itself: seeps drift, and the maps follow vents, seeps and seasons
     if (this.opts.environment && this.tick % ENV_EVERY === 0) {
       this.advancePlumes();
       this.rebuildEnvMaps();
     }
     if (this.blooms.length && this.tick % ENV_EVERY === 0) this.advanceBlooms();
+    if (this.pebblesDirty && this.pebbles.length) this.rebuildPebbles();
     if (this.scents.length && this.tick % 10 === 0) this.scents = this.scents.filter((sc) => this.tick - sc.t < SCENT_TTL);
 
     // food growth follows the seasons
@@ -1007,10 +1151,11 @@ export class World {
         f.alive = false; // meat rots away
         continue;
       }
+      if (f.sh) continue; // plankton in a bush stays put
       this.currentAt(f.x, f.y);
       f.x = (f.x + this.cx * 1.2 + W) % W;
       f.y = (f.y + this.cy * 1.2 + H) % H;
-      if (this.rocks.length) this.collideRocks(f, 1);
+      if (this.rocks.length) this.collideRocks(f, 1); // (tiny plankton drifts through foliage)
     }
 
     // rebuild spatial grids
@@ -1019,12 +1164,38 @@ export class World {
     this.creatureGrid.build(cs);
 
     // how visible each creature is this tick: cover and stillness hide it
-    const kelpOn = this.kelp.length > 0;
+    const coverOn = this.kelp.length > 0 || this.bushes.length > 0;
     const stealth = this.opts.stealth !== false;
+    const nb = this.bushes.length;
+    const load = this.bushLoad && this.bushLoad.length === nb ? this.bushLoad.fill(0) : (this.bushLoad = new Float32Array(nb));
     for (let i = 0; i < cs.length; i++) {
       const c = cs[i];
-      c.covered = kelpOn && this.inKelp(c.x, c.y);
-      let vis = c.covered ? KELP_HIDE : 1;
+      c.cover = coverOn ? this.coverAt(c.x, c.y) : 0;
+      c.covered = c.cover > 0;
+      c.bushIdx = c.cover === 2 ? this.coverBush : -1;
+      if (c.bushIdx >= 0) load[c.bushIdx] += c.radius * c.radius;
+      if (coverOn) {
+        c.cdx = this.coverDx;
+        c.cdy = this.coverDy;
+        c.cd = this.coverD;
+      }
+    }
+    for (let i = 0; i < cs.length; i++) {
+      const c = cs[i];
+      // how full its bush is (1 = full); an overfull bush gives its occupants away, and is uncomfortable
+      c.crowd = 0;
+      let bushHide = BUSH_HIDE;
+      if (c.bushIdx >= 0) {
+        const b = this.bushes[c.bushIdx];
+        c.crowd = load[c.bushIdx] / (BUSH_ROOM * b.r * b.r);
+        bushHide = BUSH_HIDE + (1 - BUSH_HIDE) * clamp(c.crowd - 0.5, 0, 1);
+        if (c.crowd > 1) {
+          const hurt = (c.crowd - 1) * CROWD_COST * c.cap;
+          c.energy -= hurt;
+          c.pain += hurt;
+        }
+      }
+      let vis = c.cover === 2 ? bushHide : c.cover === 1 ? KELP_HIDE : 1;
       if (stealth) {
         const sp = Math.sqrt(c.vx * c.vx + c.vy * c.vy) / (c.maxSpeed * 0.35);
         vis *= STILL_HIDE + (1 - STILL_HIDE) * (sp > 1 ? 1 : sp);
@@ -1040,6 +1211,7 @@ export class World {
       const c = cs[i];
       if (!c.alive) continue;
       c.age++;
+      if (this.opts.longLife !== false && c.fed > 0.45 && c.lifespan < c.baseLife * LONG_LIFE) c.lifespan += (c.fed - 0.45) * 2.5; // eating steadily, it ages more slowly
       if (c.energy <= 0) this.die(c, 'starved');
       else if (c.age > c.lifespan) this.die(c, 'old age');
       else if (c.age > 150 && c.sick === 0 && c.size >= c.genome.size * 0.98 && c.energy > c.cap * (this.opts.mateMood ?? MATE_MOOD)) {
@@ -1137,6 +1309,346 @@ export class World {
     return { x, y, r: 110 + rng() * 90, life, age: initial ? rng() * life * 0.5 : 0, spoiled: false, krill };
   }
 
+  // Where plankton grows now, and how much: each source with a cumulative
+  // weight (pure: it follows the vents' cycles, the blooms, the seasons and the
+  // eruptions). Rebuilt every ENV_EVERY ticks.
+  rebuildSources() {
+    const src = [];
+    let total = 0;
+    const add = (kind, ref, w) => {
+      if (!(w > 0)) return;
+      total += w;
+      src.push({ kind, ref, w: total });
+    };
+    const nv = Math.max(1, this.vents.length);
+    for (const v of this.vents) add(0, v, ((this.opts.ventShare ?? VENT_W) / nv) * this.ventActivity(v));
+    // blooms in proportion to their strength (tested: discarding a weak bloom's
+    // share starved worlds: ~11% of all food was lost)
+    const nb = Math.max(1, this.blooms.length);
+    for (const b of this.blooms) add(1, b, ((this.opts.bloomShare ?? 0.3) / nb) * 1.5 * this.bloomStrength(b));
+    for (const u of this.upwellings) add(2, u, UPWELL_W * this.upwellingStrength(u));
+    for (const e of this.eruptions) add(3, e, ERUPT_W * e.power * this.eruptionStrength(e));
+    const nk = Math.max(1, this.kelp.length);
+    for (const k of this.kelp) add(4, k, (this.opts.kelpShare ?? 0.05) / nk);
+    let area = 0;
+    for (const b of this.bushes) area += b.r * b.r;
+    if (area > 0) for (const b of this.bushes) add(5, b, ((this.opts.bushFood ?? BUSH_FOOD_W) * b.r * b.r) / area);
+    this.sources = src;
+  }
+
+  // how active a vent is now (0.15..1), over its own long cycle
+  ventActivity(v) {
+    if (this.opts.ventCycles === false || v.per === undefined) return 1;
+    return 0.15 + 0.85 * (0.5 + 0.5 * Math.sin(v.ph + (TAU * this.tick) / v.per));
+  }
+
+  // A region of open ocean where rich water wells up at one time of year.
+  newUpwelling(rng, i) {
+    let x = 0, y = 0;
+    for (let tries = 0; tries < 40; tries++) {
+      x = rng() * this.W;
+      y = rng() * this.H;
+      const fromVents = this.vents.every((v) => Math.hypot(this.wrapDx(x - v.x), this.wrapDy(y - v.y)) > v.r + 250);
+      const fromOthers = this.upwellings.every((u) => Math.hypot(this.wrapDx(x - u.x), this.wrapDy(y - u.y)) > 600);
+      if (fromVents && fromOthers) break;
+    }
+    const n = Math.max(1, this.opts.upwellings | 0);
+    return { x: Math.round(x), y: Math.round(y), r: Math.round(150 + rng() * 80), peak: (i / n + rng() * 0.1) % 1 };
+  }
+
+  // how strongly an upwelling flows now (0..1): once a year, at its own season
+  upwellingStrength(u) {
+    const c = Math.cos(TAU * (this.seasonPhase() - u.peak));
+    return c > 0 ? c * c : 0;
+  }
+
+  // how much food an eruption gives off now (0..1): a fast rise, a long fade
+  eruptionStrength(e) {
+    return e.age < 400 ? e.age / 400 : Math.exp(-(e.age - 400) / (e.life * 0.35));
+  }
+
+  // A dense bush: small, mostly near where plankton grows, some anywhere.
+  newBush(rng, initial) {
+    const anchors = [...this.vents, ...this.upwellings];
+    let x, y;
+    if (anchors.length && rng() < 0.75) {
+      const a = anchors[Math.floor(rng() * anchors.length)];
+      const d = a.r + 30 + rng() * 140;
+      const t = rng() * TAU;
+      x = a.x + Math.cos(t) * d;
+      y = a.y + Math.sin(t) * d;
+    } else {
+      x = rng() * this.W;
+      y = rng() * this.H;
+    }
+    const life = 40000 + rng() * 50000;
+    return { x: Math.round(this.wrapX(x)), y: Math.round(this.wrapY(y)), r: Math.round(28 + rng() * 32), life: Math.round(life), age: initial ? Math.round(rng() * life) : 0 };
+  }
+
+  // What cover is at (x, y): 0 none, 1 kelp, 2 a bush. Also leaves coverDx/coverDy
+  // (toward the nearest cover's centre) and coverD (the distance to its edge).
+  coverAt(x, y) {
+    let kind = 0, best = Infinity;
+    for (const k of this.kelp) {
+      const dx = this.wrapDx(k.x - x), dy = this.wrapDy(k.y - y);
+      const d = Math.sqrt(dx * dx + dy * dy);
+      if (d < k.r && kind === 0) kind = 1;
+      if (d - k.r < best) {
+        best = d - k.r;
+        this.coverDx = dx;
+        this.coverDy = dy;
+      }
+    }
+    this.coverBush = -1;
+    for (let i = 0; i < this.bushes.length; i++) {
+      const b = this.bushes[i];
+      const dx = this.wrapDx(b.x - x), dy = this.wrapDy(b.y - y);
+      const d = Math.sqrt(dx * dx + dy * dy);
+      if (d < b.r && kind !== 2) {
+        kind = 2;
+        this.coverBush = i;
+      }
+      if (d - b.r < best) {
+        best = d - b.r;
+        this.coverDx = dx;
+        this.coverDy = dy;
+      }
+    }
+    this.coverD = best;
+    return kind;
+  }
+
+  // A bush's leaves: solid discs on a slightly jittered honeycomb, with gaps of
+  // about LEAF_GAP between neighbours. Worked out from the bush itself.
+  bushLeaves(b) {
+    let leaves = this.leafCache.get(b);
+    if (leaves) return leaves;
+    const rnd = mulberry32(((Math.round(b.x) * 73856093) ^ (Math.round(b.y) * 19349663) ^ (Math.round(b.r) * 83492791)) >>> 0);
+    const D = 2 * LEAF_R + LEAF_GAP;
+    const rowH = (D * Math.sqrt(3)) / 2;
+    const n = Math.ceil(b.r / rowH) + 1;
+    leaves = [];
+    for (let j = -n; j <= n; j++) {
+      const oy = j * rowH;
+      const shift = (j & 1) * (D / 2);
+      for (let i = -n - 1; i <= n + 1; i++) {
+        const lr = LEAF_R * (0.95 + rnd() * 0.1);
+        const x = i * D + shift + (rnd() - 0.5) * 1.5;
+        const y = oy + (rnd() - 0.5) * 1.5;
+        const lim = b.r - lr * 0.5;
+        if (x * x + y * y > lim * lim) continue;
+        leaves.push({ x: this.wrapX(b.x + x), y: this.wrapY(b.y + y), r: lr });
+      }
+    }
+    this.leafCache.set(b, leaves);
+    return leaves;
+  }
+
+  // every leaf, and a lookup grid for collisions (rebuilt when the bushes change)
+  rebuildLeaves() {
+    const cols = this.rockCols, rows = Math.ceil(this.H / CELL);
+    const cells = new Map();
+    const all = [];
+    for (const b of this.bushes) for (const l of this.bushLeaves(b)) all.push(l);
+    all.forEach((l, i) => {
+      const m = l.r + 12; // the widest body that could touch it
+      const x0 = Math.floor((l.x - m) / CELL), x1 = Math.floor((l.x + m) / CELL);
+      const y0 = Math.floor((l.y - m) / CELL), y1 = Math.floor((l.y + m) / CELL);
+      for (let gy = y0; gy <= y1; gy++) {
+        for (let gx = x0; gx <= x1; gx++) {
+          const key = (((gy % rows) + rows) % rows) * cols + (((gx % cols) + cols) % cols);
+          let list = cells.get(key);
+          if (!list) cells.set(key, (list = []));
+          list.push(i);
+        }
+      }
+    });
+    this.leaves = all;
+    this.leafCells = cells;
+    this.leavesFor = this.coverVersion;
+  }
+  leavesNear(x, y) {
+    return this.leafCells.get(Math.floor(y / CELL) * this.rockCols + Math.floor(x / CELL));
+  }
+  insideLeaf(x, y, pad = 0) {
+    const list = this.leavesNear(x, y);
+    if (!list) return false;
+    for (const i of list) {
+      const l = this.leaves[i];
+      const dx = this.wrapDx(x - l.x);
+      const dy = this.wrapDy(y - l.y);
+      if (dx * dx + dy * dy < (l.r + pad) * (l.r + pad)) return true;
+    }
+    return false;
+  }
+  // push a body out of any leaf it overlaps (nothing passes through a leaf)
+  collideLeaves(o, radius) {
+    const list = this.leavesNear(o.x, o.y);
+    if (!list) return false;
+    let hit = false;
+    for (const i of list) {
+      const l = this.leaves[i];
+      const dx = this.wrapDx(o.x - l.x);
+      const dy = this.wrapDy(o.y - l.y);
+      const min = l.r + radius;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < min * min) {
+        const d = Math.sqrt(d2) || 0.01;
+        o.x = this.wrapX(l.x + (dx / d) * min);
+        o.y = this.wrapY(l.y + (dy / d) * min);
+        hit = true;
+      }
+    }
+    return hit;
+  }
+
+  // The world's slow changes, every ENV_EVERY ticks: eruptions start and fade,
+  // bushes wither and new ones sprout near food, and the plankton sources and
+  // the smell of food are brought up to date.
+  advanceWorld() {
+    this.maybeErupt();
+    for (let i = this.eruptions.length - 1; i >= 0; i--) {
+      const e = this.eruptions[i];
+      e.age += ENV_EVERY;
+      if (e.age > e.life) this.eruptions.splice(i, 1);
+    }
+    for (let i = 0; i < this.bushes.length; i++) {
+      const b = this.bushes[i];
+      b.age += ENV_EVERY;
+      if (b.age > b.life) {
+        this.bushes[i] = this.newBush(this.rng, false);
+        this.coverVersion++;
+      }
+    }
+    if (this.leavesFor !== this.coverVersion) this.rebuildLeaves();
+    this.rebuildSources();
+    this.rebuildSmell();
+  }
+
+  // Now and then a volcano erupts somewhere: the blast kills what is at its
+  // centre, the water there turns hot and toxic for a while, and nutrients
+  // pour out around it and slowly fade.
+  maybeErupt() {
+    if (this.opts.eruptions === false || this.tick < this.nextEruption) return;
+    this.nextEruption = this.tick + (this.opts.eruptEvery ?? 12000) * (0.5 + this.rng());
+    if (this.eruptions.length >= 2 || this.creatures.length < 30) return;
+    const power = 0.7 + this.rng() * 0.6;
+    const e = { x: Math.round(this.rng() * this.W), y: Math.round(this.rng() * this.H), r: Math.round(ERUPT_BLAST * power), age: 0, life: Math.round(6000 + this.rng() * 4000), power };
+    this.eruptions.push(e);
+    let killed = 0;
+    for (const c of this.creatures) {
+      if (c.alive && Math.hypot(this.wrapDx(c.x - e.x), this.wrapDy(c.y - e.y)) < e.r + c.radius) {
+        this.die(c, 'eruption');
+        killed++;
+      }
+    }
+    for (const f of this.food) if (f.alive && Math.hypot(this.wrapDx(f.x - e.x), this.wrapDy(f.y - e.y)) < e.r) f.alive = false;
+    this.compact();
+    this.stats.eruptions = (this.stats.eruptions || 0) + 1;
+    this.mark('eruption', 18, killed ? `eruption: ${killed} killed` : 'eruption');
+    this.log(`🌋 <b>A volcano erupts</b> in the ${this.region(e.x, e.y)}${killed ? `, killing ${killed} creature${killed > 1 ? 's' : ''} in the blast` : ''}. Nutrients pour out around it.`, 'eruption');
+    if (this.opts.environment) this.rebuildEnvMaps();
+  }
+
+  // a rough name for a place in the pool
+  region(x, y) {
+    const v = y < this.H / 3 ? 'north' : y > (2 * this.H) / 3 ? 'south' : '';
+    const h = x < this.W / 3 ? 'west' : x > (2 * this.W) / 3 ? 'east' : '';
+    return v && h ? `${v}-${h}` : v || h || 'middle';
+  }
+
+  // The smell of food: plankton per map cell (by energy), blurred over a few
+  // hundred pixels (three box blurs, wrapping around), with its gradient.
+  rebuildSmell() {
+    const C = this.envCols, R = this.envRows, n = C * R;
+    let S = this.smellMap;
+    if (!S || S.length !== n) {
+      S = this.smellMap = new Float32Array(n);
+      this.smellTmp = new Float32Array(n);
+      this.smellGx = new Float32Array(n);
+      this.smellGy = new Float32Array(n);
+    }
+    S.fill(0);
+    for (const f of this.food) {
+      if (!f.alive) continue;
+      const i = Math.min(C - 1, Math.floor(f.x / ENV_CELL)), j = Math.min(R - 1, Math.floor(f.y / ENV_CELL));
+      S[j * C + i] += f.e;
+    }
+    const T = this.smellTmp, rad = SMELL_BLUR, norm = 1 / (2 * rad + 1);
+    for (let pass = 0; pass < 3; pass++) {
+      for (let j = 0; j < R; j++) {
+        const row = j * C;
+        let acc = 0;
+        for (let k = -rad; k <= rad; k++) acc += S[row + (((k % C) + C) % C)];
+        for (let i = 0; i < C; i++) {
+          T[row + i] = acc * norm;
+          acc += S[row + ((i + rad + 1) % C)] - S[row + ((((i - rad) % C) + C) % C)];
+        }
+      }
+      for (let i = 0; i < C; i++) {
+        let acc = 0;
+        for (let k = -rad; k <= rad; k++) acc += T[(((k % R) + R) % R) * C + i];
+        for (let j = 0; j < R; j++) {
+          S[j * C + i] = acc * norm;
+          acc += T[((j + rad + 1) % R) * C + i] - T[((((j - rad) % R) + R) % R) * C + i];
+        }
+      }
+    }
+    let sum = 0;
+    for (let k = 0; k < n; k++) sum += S[k];
+    this.smellMean = sum / n;
+    for (let j = 0; j < R; j++) {
+      const up = ((j - 1 + R) % R) * C, down = ((j + 1) % R) * C, row = j * C;
+      for (let i = 0; i < C; i++) {
+        const l = (i - 1 + C) % C, r = (i + 1) % C;
+        this.smellGx[row + i] = (S[row + r] - S[row + l]) * 0.5;
+        this.smellGy[row + i] = (S[down + i] - S[up + i]) * 0.5;
+      }
+    }
+  }
+
+  // Bilinear sample of the smell of food at (x, y): sets sS, sGx, sGy.
+  smellSample(x, y) {
+    const C = this.envCols, R = this.envRows;
+    const fx = x / ENV_CELL - 0.5, fy = y / ENV_CELL - 0.5;
+    let i0 = Math.floor(fx), j0 = Math.floor(fy);
+    const tx = fx - i0, ty = fy - j0;
+    i0 = ((i0 % C) + C) % C;
+    j0 = ((j0 % R) + R) % R;
+    const i1 = (i0 + 1) % C, j1 = (j0 + 1) % R;
+    const a = j0 * C + i0, b = j0 * C + i1, c = j1 * C + i0, d = j1 * C + i1;
+    const wa = (1 - tx) * (1 - ty), wb = tx * (1 - ty), wc = (1 - tx) * ty, wd = tx * ty;
+    const S = this.smellMap, X = this.smellGx, Y = this.smellGy;
+    this.sS = S[a] * wa + S[b] * wb + S[c] * wc + S[d] * wd;
+    this.sGx = X[a] * wa + X[b] * wb + X[c] * wc + X[d] * wd;
+    this.sGy = Y[a] * wa + Y[b] * wb + Y[c] * wc + Y[d] * wd;
+  }
+
+  // A fight: the attacker pays for it, the one attacked is hurt (armour, a bush
+  // and the attacker's size matter); if it dies, its body becomes food.
+  fight(c, o) {
+    c.attackCool = ATTACK_COOLDOWN;
+    const s2 = c.size * c.size;
+    c.energy -= ATTACK_COST * s2;
+    const dmg = Math.min(Math.max(0, o.energy), ATTACK_DAMAGE * s2 * (1 - ARMOUR_BLOCK * this.armourOf(o)) * (o.cover === 2 ? BUSH_STRIKE : 1));
+    o.energy -= dmg;
+    o.pain += dmg;
+    this.sting(c, o, dmg);
+    this.stats.attacks = (this.stats.attacks || 0) + 1;
+    if (this.opts.alarm !== false) this.addScent(o);
+    if (o.energy <= 0 && o.alive) {
+      c.kills++;
+      this.stats.attackKills = (this.stats.attackKills || 0) + 1;
+      if (!this.flags.firstFight) {
+        this.flags.firstFight = true;
+        const sp = this.species.get(c.species), foe = this.species.get(o.species);
+        this.mark('milestone', sp.hue, 'first deadly fight');
+        this.log(`⚔ <b>A milestone:</b> a <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> fights ${o.species === c.species ? 'one of its own kind' : `a <i style="color:hsl(${foe.hue},60%,65%)">${foe.name}</i>`} to the death, the first deadly fight.`, 'milestone', { hue: sp.hue, sp: sp.id });
+      }
+      this.die(o, 'attacked');
+    }
+  }
+
   // A kelp forest: a still patch of cover, away from the vents.
   newKelp(rng) {
     let x = 0, y = 0;
@@ -1226,6 +1738,7 @@ export class World {
     const base = 0.45 + (this.opts.climate || 0) + (this.opts.seasons ? 0.1 * this.seasonValue() : 0);
     const plumes = this.plumes.map((p) => ({ x: p.x, y: p.y, s: this.plumeStrength(p), k: 1 / (2 * p.r * p.r) })).filter((p) => p.s > 0.01);
     const vents = this.vents.map((v) => ({ x: v.x, y: v.y, k: 1 / (2 * (v.r * 1.3) ** 2) }));
+    const erupts = (this.eruptions || []).map((e) => ({ x: e.x, y: e.y, h: 0.45 * Math.exp(-e.age / 2500), t: 0.85 * Math.exp(-e.age / 3500), k: 1 / (2 * (e.r * 1.6) ** 2) }));
     for (let j = 0; j < R; j++) {
       const y = (j + 0.5) * ENV_CELL;
       for (let i = 0; i < C; i++) {
@@ -1237,6 +1750,13 @@ export class World {
           t += 0.3 * Math.exp(-(dx * dx + dy * dy) * v.k); // vents are hot
         }
         let clean = 1;
+        for (const e of erupts) {
+          const dx = this.wrapDx(x - e.x);
+          const dy = this.wrapDy(y - e.y);
+          const g = Math.exp(-(dx * dx + dy * dy) * e.k);
+          t += e.h * g;
+          clean *= 1 - e.t * g;
+        }
         for (const p of plumes) {
           const dx = this.wrapDx(x - p.x);
           const dy = this.wrapDy(y - p.y);
@@ -1491,13 +2011,13 @@ export class World {
               continue;
             }
             if (!seen) continue;
-            if (d2 < pbest && o.size * 1.05 < mySize) {
+            if (d2 < pbest && o.look * 1.05 < mySize) {
               pbest = d2;
               prey = o;
               qdx = dx;
               qdy = dy;
             }
-            if (d2 < tbest && o.genome.diet > 0.3 && o.size > mySize * 1.05) {
+            if (d2 < tbest && o.genome.diet > 0.3 && o.look > mySize * 1.05) {
               tbest = d2;
               threat = o;
               tdx = dx;
@@ -1517,7 +2037,7 @@ export class World {
       inp[4] = (bdy * ch - bdx * sh) / d;
       inp[5] = (bdx * ch + bdy * sh) / d;
       inp[6] = 1 - d / sense;
-      inp[7] = clamp((peer.size - c.size) / c.size, -1, 1);
+      inp[7] = clamp((peer.look - c.size) / c.size, -1, 1);
       inp[8] = peer.genome.diet * 2 - 1;
       inp[9] = peer.species === c.species ? 1 : -1;
       inp[10] = peer.glow;
@@ -1615,14 +2135,76 @@ export class World {
         }
       }
     }
-    if (this.kelp.length) {
-      this.inKelp(x, y);
+    if (c.cdx !== undefined && (this.kelp.length || this.bushes.length)) {
       inp[45] = c.covered ? 1 : 0;
-      const kd = Math.sqrt(this.kelpDx * this.kelpDx + this.kelpDy * this.kelpDy) || 1e-6;
-      const near = this.kelpD < sense * 2 ? 1 : 0;
-      inp[46] = near * ((this.kelpDy * ch - this.kelpDx * sh) / kd);
-      inp[47] = near * ((this.kelpDx * ch + this.kelpDy * sh) / kd);
+      const kd = Math.sqrt(c.cdx * c.cdx + c.cdy * c.cdy) || 1e-6;
+      const near = c.cd < sense ? 1 : 0;
+      inp[46] = near * ((c.cdy * ch - c.cdx * sh) / kd);
+      inp[47] = near * ((c.cdx * ch + c.cdy * sh) / kd);
     } else inp[45] = inp[46] = inp[47] = 0;
+    // the smell of food: where plankton is richer, far beyond sight
+    if (this.opts.smell !== false && this.smellMap) {
+      if (((this.tick + c.id) & 3) === 0 || !c.smellG) {
+        this.smellSample(x, y);
+        const g = c.smellG || (c.smellG = new Float32Array(3));
+        g[0] = this.sS;
+        g[1] = this.sGx;
+        g[2] = this.sGy;
+      }
+      const g = c.smellG, m = this.smellMean || 1e-6;
+      inp[52] = clamp(Math.log2((g[0] + m * 0.05) / m) / 3, -1, 1);
+      const k = 3 / (g[0] + m * 0.2);
+      inp[53] = clamp((g[2] * ch - g[1] * sh) * k, -1, 1);
+      inp[54] = clamp((g[1] * ch + g[2] * sh) * k, -1, 1);
+    } else inp[52] = inp[53] = inp[54] = 0;
+    // how it feels: hurt, and how fed and how infested its nearest neighbour looks
+    inp[55] = c.hurt || 0;
+    // how well fed and how infested a neighbour is can only be told up close (touching);
+    // senses that are on all the time add noise to every decision as mutations wire
+    // them in (tested: always on, they cost hunters most: specialist predators fell
+    // from about 2.6% to 1%)
+    let touch = false;
+    if (peer) {
+      const tdx2 = this.wrapDx(peer.x - x), tdy2 = this.wrapDy(peer.y - y), tr = c.radius + peer.radius + 6;
+      touch = tdx2 * tdx2 + tdy2 * tdy2 < tr * tr;
+    }
+    if (touch) {
+      inp[56] = (peer.energy / peer.cap) * 2 - 1;
+      inp[57] = peer.parasites;
+    } else inp[56] = inp[57] = 0;
+    inp[58] = c.crowd ? Math.min(1, c.crowd / 1.5) : 0;
+    // the nearest loose pebble, and whether it is carrying one
+    if (this.pebbles.length) {
+      // look for the nearest loose pebble every fourth tick (staggered); follow it in between
+      if (((this.tick + c.id) & 3) === 0 || c.pebIdx === undefined) {
+        let pb = PEBBLE_SENSE * PEBBLE_SENSE;
+        c.pebIdx = -1;
+        for (const list of this.pebbleLists(x, y)) {
+          for (const i of list) {
+            const p = this.pebbles[i];
+            const dx = this.wrapDx(p.x - x), dy = this.wrapDy(p.y - y);
+            const d2 = dx * dx + dy * dy;
+            if (d2 < pb) {
+              pb = d2;
+              c.pebIdx = i;
+            }
+          }
+        }
+      }
+      const p = c.pebIdx >= 0 ? this.pebbles[c.pebIdx] : null;
+      if (p && !p.held) {
+        const dx = this.wrapDx(p.x - x), dy = this.wrapDy(p.y - y);
+        const d = Math.sqrt(dx * dx + dy * dy) || 1e-6;
+        c.pebD = d;
+        inp[59] = (dy * ch - dx * sh) / d;
+        inp[60] = (dx * ch + dy * sh) / d;
+        inp[61] = d < PEBBLE_SENSE ? 1 - d / PEBBLE_SENSE : 0;
+      } else {
+        c.pebD = Infinity;
+        inp[59] = inp[60] = inp[61] = 0;
+      }
+    } else inp[59] = inp[60] = inp[61] = 0;
+    inp[62] = c.carrying >= 0 ? 1 : 0;
     // the chase: my stamina, which way my prey is moving (in my frame, so a
     // hunter can learn to aim ahead of it), and how fast the threat closes in
     inp[48] = c.stamina;
@@ -1643,6 +2225,9 @@ export class World {
     } else inp[43] = inp[44] = 0;
 
     if (this.opts.learning && c.genome.learn > 0.005) this.learn(c);
+    c.hurt = Math.max(Math.min(1, c.pain / (0.04 * c.cap)), (c.hurt || 0) * 0.92);
+    c.intake += (c.gain - c.intake) * 0.02; // what it eats, on average (energy per tick)
+    c.fed += (c.energy / c.cap - c.fed) * 0.005; // how well fed it has been, lately
     c.gain = 0;
     c.pain = 0;
     think(c.w, inp, c.hid, c.out);
@@ -1671,6 +2256,10 @@ export class World {
     c.mateOk = out[OUT.mate] > 0;
     c.give = out[OUT.give] > 0 ? out[OUT.give] : 0;
     c.clean = out[OUT.clean] > 0 ? out[OUT.clean] : 0;
+    c.puffed = this.opts.puffing !== false && out[OUT.puff] > 0;
+    c.look = c.puffed ? c.size * PUFF_SIZE : c.size;
+    c.carryOn = this.pebbles.length > 0 && out[OUT.carry] > 0;
+    c.attack = out[OUT.attack] > 0;
   }
 
   // Reward-modulated Hebbian learning on the decision layer: what just
@@ -1739,7 +2328,7 @@ export class World {
     c.angle += c.turn;
     if (c.angle > Math.PI) c.angle -= TAU;
     else if (c.angle < -Math.PI) c.angle += TAU;
-    const boost = c.sprinting ? SPRINT_BOOST : 1;
+    const boost = (c.sprinting ? SPRINT_BOOST : 1) * (c.puffed ? PUFF_SLOW : 1) * (c.carrying >= 0 ? 0.85 : 1);
     // a spent creature is winded until it has caught its breath (30% of its stamina)
     if (c.sprinting) {
       c.stamina -= SPRINT_DRAIN;
@@ -1751,7 +2340,7 @@ export class World {
       c.stamina = Math.min(1, c.stamina + SPRINT_REFILL);
       if (c.winded && c.stamina >= 0.3) c.winded = false;
     }
-    const acc = (c.maxSpeed / 10) * c.thrust * boost * (this.opts.torpor !== false && c.energy < c.cap * TORPOR_LEVEL ? 0.75 : 1) * (c.covered ? KELP_DRAG : 1);
+    const acc = (c.maxSpeed / 10) * c.thrust * boost * (this.opts.torpor !== false && c.energy < c.cap * TORPOR_LEVEL ? 0.75 : 1) * (c.cover === 2 ? clamp(1.25 - c.size * 0.12, 0.35, 1) : c.cover === 1 ? KELP_DRAG : 1); // small bodies slip through a bush at full speed; big ones must dig through
     const hx = Math.cos(c.angle);
     const hy = Math.sin(c.angle);
     c.hx = hx;
@@ -1761,6 +2350,55 @@ export class World {
     this.currentAt(c.x, c.y);
     c.x = (c.x + c.vx + this.cx * 0.5 + (c.pushX || 0) + W) % W;
     c.y = (c.y + c.vy + this.cy * 0.5 + (c.pushY || 0) + H) % H;
+    // (only a creature whose nearest pebble is within reach of the next few ticks checks for bumps)
+    if (this.pebbles.length && c.pebD < c.radius + 10 + c.maxSpeed * 8 && this.collidePebbles(c, c.radius)) {
+      c.vx *= 0.7;
+      c.vy *= 0.7;
+    }
+    // pebbles: carry one, pick one up, or put it down (the creature's own choice)
+    if (this.pebbles.length) {
+      if (c.carrying >= 0) {
+        const p = this.pebbles[c.carrying];
+        if (!c.carryOn || !p) this.dropPebble(c);
+        else {
+          p.x = this.wrapX(c.x + c.hx * (c.radius + p.r + 0.5));
+          p.y = this.wrapY(c.y + c.hy * (c.radius + p.r + 0.5));
+          c.energy -= PEBBLE_CARRY_COST * c.cap;
+        }
+      } else if (c.carryOn && c.size >= 2.4 && c.pebD < c.radius + 12) {
+        let take = -1;
+        for (const list of this.pebbleLists(c.x, c.y)) {
+          for (const i of list) {
+            const p = this.pebbles[i];
+            const dx = this.wrapDx(p.x - c.x), dy = this.wrapDy(p.y - c.y);
+            const r = c.radius + p.r + 2;
+            if (dx * dx + dy * dy < r * r) {
+              take = i;
+              break;
+            }
+          }
+          if (take >= 0) break;
+        }
+        if (take >= 0) {
+          this.pebbles[take].held = c.id;
+          c.carrying = take;
+          this.pebblesDirty = true;
+          this.stats.pickups = (this.stats.pickups || 0) + 1;
+          if (!this.flags.firstCarry && this.stats.pickups > 20) {
+            this.flags.firstCarry = true;
+            const sp = this.species.get(c.species);
+            this.mark('milestone', sp.hue, 'first pebble carriers');
+            this.log(`🪨 <b>A milestone:</b> <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> pick up pebbles and carry them about, the first to move the seabed around.`, 'milestone', { hue: sp.hue, sp: sp.id });
+          }
+        }
+      }
+    }
+    // puffed up: costly
+    if (c.puffed) c.energy -= PUFF_COST * c.cap;
+    if (this.leaves.length && this.collideLeaves(c, c.radius)) {
+      c.vx *= 0.7; // brushing against leaves bleeds off speed
+      c.vy *= 0.7;
+    }
     if (this.rocks.length && this.collideRocks(c, c.radius)) {
       c.vx *= 0.5; // scraping along rock bleeds off speed
       c.vy *= 0.5;
@@ -1776,7 +2414,8 @@ export class World {
     // a starving creature slows its metabolism (torpor)
     const torpid = this.opts.torpor !== false && c.energy < c.cap * TORPOR_LEVEL;
     c.energy -= c.basal * (torpid ? 1 - TORPOR_SAVING : 1) + swim + Math.abs(c.turn) * 0.02 + c.glow * 0.006;
-    if (this.opts.growth && c.size < c.genome.size) this.grow(c);
+    if (this.opts.growth) this.grow(c);
+    if (this.opts.shrink !== false && c.energy < c.cap * 0.1) this.shrink(c);
     // discomfort: water outside the comfort band, and toxins (less so if resistant)
     if (this.opts.environment) {
       const g = c.genome;
@@ -1861,18 +2500,20 @@ export class World {
     // doesn't kill (no surplus killing)
     const coop = this.opts.coop;
     if (c.strikeCool > 0) c.strikeCool--;
-    else if (diet > 0.3 && c.bite && c.energy < c.cap * this.opts.satiety) {
+    else if ((diet > 0.3 || (this.opts.cannibalism !== false && c.energy < c.cap * CANNIBAL_HUNGER)) && c.bite && c.energy < c.cap * this.opts.satiety) {
       const cs = this.creatures;
       this.creatureGrid.query(c.x, c.y, c.radius + 10, (j) => {
         if (j === idx || !c.alive || c.strikeCool > 0) return;
         const o = cs[j];
         if (!o.alive) return;
-        // a starving meat-eater may turn on a smaller member of its own kind
+        // kin are not off limits by rule: whether to bite its own kind is up to
+        // the brain (the old rule, kin only when starving, is the oldSocial option)
         const kin = o.species === c.species;
-        if (kin && !(this.opts.cannibalism !== false && c.energy < c.cap * CANNIBAL_HUNGER)) return;
-        const big = o.size * 1.05 > c.size;
+        if (kin && this.opts.oldSocial && !(this.opts.cannibalism !== false && c.energy < c.cap * CANNIBAL_HUNGER)) return;
+        const big = o.look * 1.05 > c.size; // (puffed up, it is too big to swallow)
+        if (diet <= 0.3 && !(kin && !big)) return; // a starving grazer can only eat a smaller member of its own kind
         const swarms = this.opts.swarms !== false;
-        if (big && kin) return; // cannibals only take smaller kin
+        if (big && kin && this.opts.oldSocial) return; // (the old rule: cannibals only take smaller kin)
         if (big && !swarms && (!coop || this.opts.packs === false || o.size > c.size * PACK_MAX_PREY)) return; // too big, even for a pack
         const dx = this.wrapDx(o.x - c.x);
         const dy = this.wrapDy(o.y - c.y);
@@ -1893,10 +2534,19 @@ export class World {
         if (this.opts.escape !== false) {
           const d = Math.sqrt(dx * dx + dy * dy) || 1;
           const closing = ((c.vx - o.vx) * dx + (c.vy - o.vy) * dy) / d;
-          if (this.rng() > clamp((this.opts.strikeBase ?? STRIKE_BASE) + (1.1 * closing) / Math.max(0.5, c.maxSpeed), 0.15, 0.95) * (1 - ARMOUR_DODGE * this.armourOf(o))) {
+          if (this.rng() > clamp((this.opts.strikeBase ?? STRIKE_BASE) + (1.1 * closing) / Math.max(0.5, c.maxSpeed), 0.15, 0.95) * (1 - ARMOUR_DODGE * this.armourOf(o)) * (o.cover === 2 ? BUSH_STRIKE : 1)) {
             if (o.sprinting) this.outran(c, o);
             this.wound(c, o);
             return;
+          }
+        }
+        if (big && o.puffed && o.size * 1.05 <= c.size) {
+          this.stats.puffSaves = (this.stats.puffSaves || 0) + 1;
+          if (!this.flags.firstPuff) {
+            this.flags.firstPuff = true;
+            const sp = this.species.get(o.species), hunter = this.species.get(c.species);
+            this.mark('milestone', sp.hue, 'puffing up');
+            this.log(`🐡 <b>A milestone:</b> a puffed-up <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> is too big for a <i style="color:hsl(${hunter.hue},60%,65%)">${hunter.name}</i> to swallow.`, 'milestone', { hue: sp.hue, sp: sp.id });
           }
         }
         // a bigger creature: take a bite (many biters can bring it down)
@@ -1904,9 +2554,9 @@ export class World {
           this.biteBig(c, o, diet);
           return;
         }
-        let gain = (o.energy * 0.7 + o.size * o.size * 4) * Math.pow(diet, this.opts.meatExp ?? 1) * this.opts.meatGain;
+        let gain = this.nutrition(o) * Math.pow(kin ? Math.max(diet, 0.4) : diet, this.opts.meatExp ?? 1) * this.opts.meatGain;
         if (kin) {
-          gain *= CANNIBAL_GAIN;
+          gain *= CANNIBAL_GAIN; // its own kind is worth less to it
           // eating your own kind passes on their diseases
           if (o.parasites > 0.05 && c.parasites < 0.05) this.infect(c, o.pStrain);
           if (o.sick > 0 && c.sick === 0 && c.immune <= 0) c.sick = PLAGUE_DURATION;
@@ -1915,7 +2565,7 @@ export class World {
             this.flags.firstCannibal = true;
             const sp = this.species.get(c.species);
             this.mark('milestone', sp.hue, 'cannibalism');
-            this.log(`🩸 <b>A milestone:</b> starving <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> turn on their own kind, the first cannibalism.`, 'milestone', { hue: sp.hue, sp: sp.id });
+            this.log(`🩸 <b>A milestone:</b> <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> eat one of their own kind, the first cannibalism.`, 'milestone', { hue: sp.hue, sp: sp.id });
           }
         }
         if (pack) {
@@ -1961,30 +2611,82 @@ export class World {
           }
         }
         if (this.tick <= c.lurkUntil) this.ambushed(c, o);
+        if (o.covered) this.stats.killsInCover = (this.stats.killsInCover || 0) + 1;
         c.kills++;
         this.stats.kills++;
         this.die(o, 'eaten');
       });
     }
 
-    // sharing: a well-fed creature that chooses to give feeds a hungry relative it touches
-    if (coop && this.opts.sharing !== false && c.give > 0.5 && c.energy > c.cap * 0.5) {
+    // fighting: any creature may choose to attack whoever it touches, a stranger
+    // or its own kind, bigger or smaller; it costs energy and feeds nobody
+    if (c.attackCool > 0) c.attackCool--;
+    else if (c.attack && this.opts.attacks !== false) {
       const o = c.seePeer;
-      if (o && o.alive && o.species === c.species && o.energy < o.cap * 0.4) {
+      if (o && o.alive) {
+        const dx = this.wrapDx(o.x - c.x);
+        const dy = this.wrapDy(o.y - c.y);
+        const r = c.radius + o.radius + 3;
+        if (dx * dx + dy * dy < r * r) this.fight(c, o);
+      }
+    }
+
+    // cleaning: a creature that chooses to clean picks parasites off whoever it
+    // touches, and eats them (cleaners can catch what they clean)
+    if (c.clean > 0.5 && this.opts.cleaning !== false && c.alive) {
+      const o = c.seePeer;
+      if (o && o.alive && o.parasites > 0.02) {
         const dx = this.wrapDx(o.x - c.x);
         const dy = this.wrapDy(o.y - c.y);
         const r = c.radius + o.radius + 4;
         if (dx * dx + dy * dy < r * r) {
-          const amt = Math.min(c.cap * 0.015, c.energy - c.cap * 0.5);
+          const take = Math.min(o.parasites, CLEAN_RATE);
+          o.parasites -= take;
+          const got = take * CLEAN_FOOD;
+          c.energy = Math.min(c.cap, c.energy + got);
+          c.gain += got;
+          if (c.parasites < 0.02 && this.rng() < 0.02 * IMM_RISK[immMismatch(c.genome.imm, o.pStrain)]) this.infect(c, o.pStrain);
+          this.stats.cleaned = (this.stats.cleaned || 0) + take;
+          if (!this.flags.firstCleaner && this.stats.cleaned > 5) {
+            this.flags.firstCleaner = true;
+            const sp = this.species.get(c.species);
+            this.mark('milestone', sp.hue, 'first cleaners');
+            this.log(`🧽 <b>A milestone:</b> <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> pick parasites off others and eat them, the first cleaners in the pool.`, 'milestone', { hue: sp.hue, sp: sp.id });
+          }
+        }
+      }
+    }
+
+    // sharing: a creature that chooses to give feeds whoever it touches, kin or
+    // not, hungry or not (the brain decides; food given to the full is wasted).
+    // The old rules (only hungry kin) are the oldSocial option.
+    if (coop && this.opts.sharing !== false && c.give > 0.5 && c.energy > c.cap * 0.4 && c.alive) {
+      const o = c.seePeer;
+      if (o && o.alive && (!this.opts.oldSocial || (o.species === c.species && o.energy < o.cap * 0.4))) {
+        const dx = this.wrapDx(o.x - c.x);
+        const dy = this.wrapDy(o.y - c.y);
+        const r = c.radius + o.radius + 4;
+        if (dx * dx + dy * dy < r * r) {
+          const amt = Math.min(c.cap * 0.015, c.energy - c.cap * 0.4);
           c.energy -= amt;
-          o.energy = Math.min(o.cap, o.energy + amt * 0.8);
-          o.gain += amt * 0.8;
+          const got = Math.min(amt * 0.8, Math.max(0, o.cap - o.energy));
+          o.energy += got;
+          o.gain += got;
           this.stats.shared = (this.stats.shared || 0) + amt;
+          if (o.species !== c.species) {
+            this.stats.sharedOut = (this.stats.sharedOut || 0) + amt;
+            if (!this.flags.firstStrangerShare && this.stats.sharedOut > 100) {
+              this.flags.firstStrangerShare = true;
+              const sp = this.species.get(c.species), other = this.species.get(o.species);
+              this.mark('milestone', sp.hue, 'feeding strangers');
+              this.log(`🤝 <b>A milestone:</b> <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> feed <i style="color:hsl(${other.hue},60%,65%)">${other.name}</i>, another species.`, 'milestone', { hue: sp.hue, sp: sp.id });
+            }
+          }
           if (!this.flags.firstShare && this.stats.shared > 200) {
             this.flags.firstShare = true;
             const sp = this.species.get(c.species);
             this.mark('milestone', sp.hue, 'food sharing');
-            this.log(`🤝 <b>A milestone:</b> <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> feed their hungry relatives, the first sharing in the pool.`, 'milestone', { hue: sp.hue, sp: sp.id });
+            this.log(`🤝 <b>A milestone:</b> <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> feed others, the first sharing in the pool.`, 'milestone', { hue: sp.hue, sp: sp.id });
           }
         }
       }
@@ -1992,20 +2694,125 @@ export class World {
   }
 
   // Growing up: a well-fed young creature turns surplus energy into body.
+  // Growing up, and (for a well-fed adult) growing on: bigger bodies need more food.
   grow(c) {
-    if (c.energy < c.cap * 0.5) return;
-    const target = c.genome.size;
-    const ds = Math.min(target - c.size, GROW_RATE * target);
-    const cost = ((c.size + ds) ** 2 - c.size ** 2) * (this.opts.growCost ?? GROW_COST);
-    if (c.energy - cost < c.cap * 0.4) return;
-    c.energy -= cost;
-    c.size = target - c.size - ds < 1e-6 ? target : c.size + ds;
+    const adult = c.genome.size;
+    const k = this.opts.growCost ?? GROW_COST;
+    if (c.size < adult - 1e-6) {
+      // the young grow on their surplus
+      if (c.energy < c.cap * 0.5) return;
+      const ds = Math.min(adult - c.size, GROW_RATE * adult);
+      const cost = ((c.size + ds) ** 2 - c.size ** 2) * k;
+      if (c.energy - cost < c.cap * 0.4) return;
+      c.energy -= cost;
+      c.size = adult - c.size - ds < 1e-6 ? adult : c.size + ds;
+    } else {
+      // the grown keep putting a share of what they eat into their bodies
+      if (this.opts.keepGrowing === false || c.energy < c.cap * 0.5) return;
+      const max = adult * MAX_GROWTH;
+      if (c.size >= max - 1e-6) return;
+      const budget = Math.min((c.intake || 0) * (c.genome.grow ?? 0.04), c.energy - c.cap * 0.5);
+      if (!(budget > 1e-4)) return;
+      const next = Math.min(max, Math.sqrt(c.size * c.size + budget / k));
+      c.energy -= (next * next - c.size * c.size) * k;
+      c.size = next;
+    }
+    if (Math.abs(c.size - (c.physSize || 0)) < 0.02) return; // (the body is re-measured every 0.02 of growth)
+    c.physSize = c.size;
     const ph = physiology(c.genome, c.size, this.opts.kleiber !== false);
     c.radius = ph.radius;
     c.cap = ph.cap;
     c.maxSpeed = ph.maxSpeed;
     c.basal = ph.basal;
     c.agility = ph.agility;
+    if (!c.puffed) c.look = c.size;
+  }
+
+  // A starving body feeds on itself: it shrinks, and the lost mass is burned.
+  shrink(c) {
+    const floor = c.genome.size * 0.6;
+    if (c.size <= floor) return;
+    const ds = Math.min(c.size - floor, GROW_RATE * c.size * 0.5);
+    const got = (c.size * c.size - (c.size - ds) * (c.size - ds)) * (this.opts.growCost ?? GROW_COST) * 0.5;
+    c.size -= ds;
+    c.energy += got;
+    const ph = physiology(c.genome, c.size, this.opts.kleiber !== false);
+    c.radius = ph.radius;
+    c.cap = ph.cap;
+    c.maxSpeed = ph.maxSpeed;
+    c.basal = ph.basal;
+    c.agility = ph.agility;
+    if (!c.puffed) c.look = c.size;
+  }
+
+  // What a creature is worth to whoever eats it: its body and the energy it holds.
+  nutrition(o) {
+    return o.size * o.size * 4 + Math.max(0, o.energy) * 0.7;
+  }
+
+  // ---------------------------------------------------------------- pebbles
+  newPebble(rng) {
+    let x = 0, y = 0;
+    for (let tries = 0; tries < 20; tries++) {
+      x = rng() * this.W;
+      y = rng() * this.H;
+      if (!(this.leaves.length && this.insideLeaf(x, y, 6)) && !(this.rocks.length && this.insideRock(x, y, 6))) break;
+    }
+    return { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, r: Math.round((4 + rng() * 2) * 10) / 10, held: 0 };
+  }
+  // a lookup grid of the pebbles lying loose (rebuilt when one is picked up or dropped)
+  rebuildPebbles() {
+    const cols = Math.ceil(this.W / PEBBLE_CELL), rows = Math.ceil(this.H / PEBBLE_CELL);
+    const cells = new Map();
+    this.pebbles.forEach((p, i) => {
+      if (p.held) return;
+      const key = (Math.floor(p.y / PEBBLE_CELL) % rows) * cols + (Math.floor(p.x / PEBBLE_CELL) % cols);
+      let list = cells.get(key);
+      if (!list) cells.set(key, (list = []));
+      list.push(i);
+    });
+    this.pebbleCells = cells;
+    this.pebbleCols = cols;
+    this.pebbleRows = rows;
+    this.pebblesDirty = false;
+  }
+  // the lists of loose pebbles in the 3x3 cells around (x, y) (a reused array)
+  pebbleLists(x, y) {
+    const out = this._pebbleLists || (this._pebbleLists = []);
+    out.length = 0;
+    const cols = this.pebbleCols, rows = this.pebbleRows;
+    const cx = Math.floor(x / PEBBLE_CELL), cy = Math.floor(y / PEBBLE_CELL);
+    for (let oy = -1; oy <= 1; oy++) {
+      const row = (((cy + oy) % rows) + rows) % rows;
+      for (let ox = -1; ox <= 1; ox++) {
+        const list = this.pebbleCells.get(row * cols + ((((cx + ox) % cols) + cols) % cols));
+        if (list) out.push(list);
+      }
+    }
+    return out;
+  }
+  collidePebbles(o, radius) {
+    let hit = false;
+    for (const list of this.pebbleLists(o.x, o.y)) for (const i of list) {
+      const p = this.pebbles[i];
+      const dx = this.wrapDx(o.x - p.x);
+      const dy = this.wrapDy(o.y - p.y);
+      const min = p.r + radius;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < min * min) {
+        const d = Math.sqrt(d2) || 0.01;
+        o.x = this.wrapX(p.x + (dx / d) * min);
+        o.y = this.wrapY(p.y + (dy / d) * min);
+        hit = true;
+      }
+    }
+    return hit;
+  }
+  dropPebble(c) {
+    const p = this.pebbles[c.carrying];
+    if (p) p.held = 0;
+    c.carrying = -1;
+    this.pebblesDirty = true;
   }
 
   // A bite on a creature bigger than the biter: a mouthful that grows with the
@@ -2014,7 +2821,7 @@ export class World {
   // biting giants pays is up to their evolved brains.
   biteBig(c, o, diet) {
     c.strikeCool = BITE_COOLDOWN;
-    const dmg = Math.min(Math.max(0, o.energy), BITE_DAMAGE * c.size * c.size * (1 - ARMOUR_BLOCK * this.armourOf(o)));
+    const dmg = Math.min(Math.max(0, o.energy), BITE_DAMAGE * c.size * c.size * (1 - ARMOUR_BLOCK * this.armourOf(o)) * (o.cover === 2 ? BUSH_STRIKE : 1));
     o.energy -= dmg;
     o.pain += dmg;
     const got = dmg * Math.pow(diet, this.opts.meatExp ?? 1) * this.opts.meatGain;
@@ -2281,7 +3088,7 @@ export class World {
     const preds = this.creatures.filter((c) => c.genome.diet > 0.5).length / n;
     let worst = null;
     for (const k in dc) if (dc[k] > 0 && (!worst || dc[k] > dc[worst])) worst = k;
-    const DEATH = { 'toxic prey': 'poisonous prey', mobbed: 'swarms', eaten: 'being eaten', starved: 'starvation', 'old age': 'old age', plague: 'plague', poisoned: 'poison', heat: 'heat', cold: 'cold', meteor: 'a meteor' };
+    const DEATH = { eruption: 'an eruption', attacked: 'fights', 'toxic prey': 'poisonous prey', mobbed: 'swarms', eaten: 'being eaten', starved: 'starvation', 'old age': 'old age', plague: 'plague', poisoned: 'poison', heat: 'heat', cold: 'cold', meteor: 'a meteor' };
     const bits = [
       `${live.length} species (${born} new, ${lost} lost)`,
       `${n} organisms`,
@@ -2405,9 +3212,9 @@ export class World {
 
   recordHistory() {
     let herb = 0, omni = 0, carn = 0;
-    let size = 0, sense = 0, diet = 0, speed = 0, glow = 0, toxR = 0, tOpt = 0, learnG = 0, poisonG = 0, armourG = 0;
+    let size = 0, sense = 0, diet = 0, speed = 0, glow = 0, toxR = 0, tOpt = 0, learnG = 0, poisonG = 0, armourG = 0, growG = 0, bigness = 0;
     // instinct prevalence, from probing every brain (cached per genome)
-    const ins = { forage: 0, flee: 0, bolt: 0, hunt: 0, mob: 0, school: 0, align: 0, court: 0, share: 0, detox: 0, thermo: 0, scare: 0, alarm: 0, beacon: 0, hide: 0, ambush: 0, intercept: 0, dash: 0, wary: 0 };
+    const ins = { forage: 0, flee: 0, bolt: 0, hunt: 0, mob: 0, school: 0, align: 0, court: 0, share: 0, detox: 0, thermo: 0, scare: 0, alarm: 0, beacon: 0, hide: 0, ambush: 0, intercept: 0, dash: 0, wary: 0, smell: 0, spare: 0, fight: 0, retaliate: 0, help: 0, cleaner: 0, crowd: 0, cannibal: 0, puff: 0, carry: 0 };
     let grazers = 0, hunters = 0, sexuals = 0;
     const T = INSTINCT_THRESHOLD;
     for (const c of this.creatures) {
@@ -2434,6 +3241,7 @@ export class World {
         if (p.ambush > T) ins.ambush++;
         if (p.intercept > T) ins.intercept++;
         if (p.wary > T) ins.wary++;
+        if (p.spare > T) ins.spare++;
       }
       const d = c.genome.diet;
       if (d < 0.3) herb++;
@@ -2449,17 +3257,28 @@ export class World {
       learnG += c.genome.learn;
       poisonG += c.genome.poison ?? 0;
       armourG += c.genome.armour ?? 0;
+      growG += c.genome.grow ?? 0.04;
+      bigness += c.size / c.genome.size;
       if (p.detox > T) ins.detox++;
       if (p.thermo > T) ins.thermo++;
       if (p.scare > T) ins.scare++;
       if (p.dash > T) ins.dash++;
+      if (p.smell > T) ins.smell++;
+      if (p.fight > T) ins.fight++;
+      if (p.retaliate > T) ins.retaliate++;
+      if (p.help > T) ins.help++;
+      if (p.cleaner > T) ins.cleaner++;
+      if (p.crowd > T) ins.crowd++;
+      if (p.cannibal > T) ins.cannibal++;
+      if (p.puff > T) ins.puff++;
+      if (p.carry > T) ins.carry++;
     }
     const n = Math.max(1, this.creatures.length);
-    for (const k of ['forage', 'bolt', 'school', 'align', 'share', 'detox', 'thermo', 'scare', 'alarm', 'beacon', 'dash']) ins[k] /= n;
+    for (const k of ['forage', 'bolt', 'school', 'align', 'share', 'detox', 'thermo', 'scare', 'alarm', 'beacon', 'dash', 'smell', 'fight', 'retaliate', 'help', 'cleaner', 'crowd', 'cannibal', 'puff', 'carry']) ins[k] /= n;
     ins.flee = grazers >= 5 ? ins.flee / grazers : null;
     ins.hunt = hunters >= 5 ? ins.hunt / hunters : null;
     ins.mob = hunters >= 5 ? ins.mob / hunters : null;
-    for (const k of ['ambush', 'intercept', 'wary']) ins[k] = hunters >= 5 ? ins[k] / hunters : null;
+    for (const k of ['ambush', 'intercept', 'wary', 'spare']) ins[k] = hunters >= 5 ? ins[k] / hunters : null;
     ins.hide = grazers >= 5 ? ins.hide / grazers : null;
     this.announceSpreads(ins);
     ins.court = sexuals >= 5 ? ins.court / sexuals : null;
@@ -2478,7 +3297,7 @@ export class World {
       pop: this.creatures.length,
       food: this.food.length,
       herb, omni, carn,
-      tr: round3({ size: size / n, sense: sense / n, diet: diet / n, speed: speed / n, glow: glow / n, sex: dB > 0 ? dS / dB : 0, tox: toxR / n, tOpt: tOpt / n, learn: learnG / n, poison: poisonG / n, armour: armourG / n }),
+      tr: round3({ size: size / n, sense: sense / n, diet: diet / n, speed: speed / n, glow: glow / n, sex: dB > 0 ? dS / dB : 0, tox: toxR / n, tOpt: tOpt / n, learn: learnG / n, poison: poisonG / n, armour: armourG / n, grow: growG / n, bigness: bigness / n }),
       ins: round3(ins),
       s3,
     });
@@ -2688,7 +3507,7 @@ export class World {
     const r1 = (v) => Math.round(v * 10) / 10;
     const r4 = (v) => Math.round(v * 10000) / 10000;
     const food = [];
-    for (const f of this.food) if (f.alive) food.push(r1(f.x), r1(f.y), f.e, (f.t === 1 ? 1 : 0) | (f.bad ? 2 : 0) | (f.t === 2 ? 4 : 0) | (f.t === 3 ? 8 : 0));
+    for (const f of this.food) if (f.alive) food.push(r1(f.x), r1(f.y), f.e, (f.t === 1 ? 1 : 0) | (f.bad ? 2 : 0) | (f.t === 2 ? 4 : 0) | (f.t === 3 ? 8 : 0) | (f.sh ? 16 : 0));
     return {
       v: SAVE_VERSION,
       seed: this.seed,
@@ -2711,6 +3530,11 @@ export class World {
       plumes: this.plumes,
       blooms: this.blooms,
       kelp: this.kelp,
+      bushes: this.bushes,
+      upwellings: this.upwellings,
+      eruptions: this.eruptions,
+      nextEruption: Math.round(this.nextEruption),
+      pebbles: this.pebbles.flatMap((p) => [Math.round(p.x * 10) / 10, Math.round(p.y * 10) / 10, p.r]),
       foodStride: 4,
       envPhase: this.envPhase,
       rocks: this.rocks.flatMap((k) => [Math.round(k.x), Math.round(k.y), k.r]),
@@ -2725,7 +3549,7 @@ export class World {
       archive: this.archive.slice(0, 40).map((a) => ({ g: encodeGenome(a.genome), species: a.species, score: a.score })),
       creatures: this.creatures.map((c) => ({
         g: encodeGenome(c.genome),
-        id: c.id, size: r4(c.size), x: r1(c.x), y: r1(c.y), angle: r4(c.angle), energy: r4(c.energy), age: c.age, lifespan: r1(c.lifespan), sick: c.sick, immune: c.immune,
+        id: c.id, size: r4(c.size), x: r1(c.x), y: r1(c.y), angle: r4(c.angle), energy: r4(c.energy), age: c.age, lifespan: r1(c.lifespan), baseLife: r1(c.baseLife ?? c.lifespan), sick: c.sick, immune: c.immune,
         gen: c.gen, species: c.species, parentId: c.parentId, children: c.children, kills: c.kills, eaten: c.eaten,
         seeking: c.seeking, moodFor: c.moodFor, burden: r4(c.burden), learned: c.w !== c.genome.w ? f32ToB64(Float32Array.from(PLASTIC, (i) => c.w[i])) : null, trace: c.trace ? f32ToB64(c.trace) : null, parasites: r4(c.parasites), pStrain: c.pStrain, sexSign: c.sexSign, mateId: c.mateId,
       })),
@@ -2734,7 +3558,8 @@ export class World {
 
   static deserialize(o) {
     if (!o || ![2, 3, 4, SAVE_VERSION].includes(o.v)) throw new Error('incompatible save');
-    const w = new World(o.seed, o.opts, { empty: true });
+    // worlds saved before social choices were free keep the rules they evolved under
+    const w = new World(o.seed, o.opts && o.opts.oldSocial === undefined ? { ...o.opts, oldSocial: true } : o.opts, { empty: true });
     w.rng.setState(o.rng);
     Object.assign(w, {
       tick: o.tick,
@@ -2766,7 +3591,7 @@ export class World {
     const fs = o.foodStride || 3;
     for (let i = 0; i < o.food.length; i += fs) {
       const fl = fs === 4 ? o.food[i + 3] : 0;
-      w.food.push({ x: o.food[i], y: o.food[i + 1], e: o.food[i + 2], alive: true, t: fl & 8 ? 3 : fl & 4 ? 2 : fl & 1, bad: (fl >> 1) & 1, born: o.tick });
+      w.food.push({ x: o.food[i], y: o.food[i + 1], e: o.food[i + 2], alive: true, t: fl & 8 ? 3 : fl & 4 ? 2 : fl & 1, bad: (fl >> 1) & 1, born: o.tick, ...(fl & 16 ? { sh: 1 } : {}) });
     }
     w.blooms = (o.blooms || []).map((bl) => ({ ...bl }));
     // worlds saved before krill swarms and kelp get them now
@@ -2779,6 +3604,23 @@ export class World {
       const kr = mulberry32((o.seed ^ 0x6e1b) >>> 0);
       for (let i = 0; i < (w.opts.kelp | 0); i++) w.kelp.push(w.newKelp(kr));
     }
+    // worlds saved before vent cycles, upwellings, eruptions and bushes get them now
+    const er = mulberry32((o.seed ^ 0x7ea5) >>> 0);
+    for (const v of w.vents) {
+      if (v.per === undefined) {
+        v.per = 40000 + er() * 50000;
+        v.ph = er() * TAU;
+      }
+    }
+    if (o.upwellings) w.upwellings = o.upwellings.map((u) => ({ ...u }));
+    else for (let i = 0; i < (w.opts.upwellings | 0); i++) w.upwellings.push(w.newUpwelling(er, i));
+    if (o.bushes) w.bushes = o.bushes.map((b) => ({ ...b }));
+    else for (let i = 0; i < (w.opts.bushes | 0); i++) w.bushes.push(w.newBush(er, true));
+    w.eruptions = (o.eruptions || []).map((e) => ({ ...e }));
+    w.rebuildLeaves();
+    if (o.pebbles) for (let i = 0; i < o.pebbles.length; i += 3) w.pebbles.push({ x: o.pebbles[i], y: o.pebbles[i + 1], r: o.pebbles[i + 2], held: 0 });
+    else for (let i = 0; i < (w.opts.pebbles | 0); i++) w.pebbles.push(w.newPebble(er));
+    w.nextEruption = o.nextEruption ?? w.tick + (w.opts.eruptEvery ?? 12000) * (0.5 + er());
     for (const s of o.species) w.species.set(s.id, { ...s, rep: s.rep ? decodeGenome(s.rep) : null });
     w.archive = o.archive.map((a) => ({ genome: decodeGenome(a.g), species: a.species, score: a.score }));
     for (const c of o.creatures) {
@@ -2794,6 +3636,7 @@ export class World {
     }
     w.nextId = o.nextId;
     w.updateSpecies();
+    w.rebuildSmell();
     return w;
   }
 }

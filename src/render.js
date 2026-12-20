@@ -295,7 +295,7 @@ export class Renderer {
       const r = v.r * 1.6 * z;
       if (!visible(sx, sy, r)) continue;
       const vg = ctx.createRadialGradient(sx, sy, 0, sx, sy, r);
-      vg.addColorStop(0, 'rgba(40,140,130,0.16)');
+      vg.addColorStop(0, `rgba(40,140,130,${0.04 + 0.14 * (v.s ?? 1)})`);
       vg.addColorStop(1, 'rgba(40,140,130,0)');
       ctx.fillStyle = vg;
       ctx.beginPath();
@@ -324,6 +324,39 @@ export class Renderer {
       bg.addColorStop(0, b.krill ? `rgba(230,120,140,${0.12 * b.s})` : b.spoiled ? `rgba(200,60,50,${0.14 * b.s})` : `rgba(190,170,70,${0.12 * b.s})`);
       bg.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = bg;
+      ctx.beginPath();
+      ctx.arc(sx, sy, r, 0, TAU);
+      ctx.fill();
+    }
+
+    // upwellings in their season: cold, rich water, a faint blue
+    for (const u of w.upwellings || []) {
+      if (u.s < 0.05) continue;
+      const sx = this.toScreenX(u.x);
+      const sy = this.toScreenY(u.y);
+      const r = u.r * 1.4 * z;
+      if (!visible(sx, sy, r)) continue;
+      const ug = ctx.createRadialGradient(sx, sy, 0, sx, sy, r);
+      ug.addColorStop(0, `rgba(90,175,240,${0.24 * u.s})`);
+      ug.addColorStop(0.5, `rgba(80,160,230,${0.1 * u.s})`);
+      ug.addColorStop(1, 'rgba(80,160,230,0)');
+      ctx.fillStyle = ug;
+      ctx.beginPath();
+      ctx.arc(sx, sy, r, 0, TAU);
+      ctx.fill();
+    }
+    // eruptions: a fierce glow at first, then warm, rich water slowly cooling
+    for (const e of w.eruptions || []) {
+      const sx = this.toScreenX(e.x);
+      const sy = this.toScreenY(e.y);
+      const heat = Math.exp(-e.age / 2500);
+      const r = e.r * (2.5 + 2 * Math.min(1, e.age / 2500)) * z;
+      if (!visible(sx, sy, r)) continue;
+      const eg = ctx.createRadialGradient(sx, sy, 0, sx, sy, r);
+      eg.addColorStop(0, `rgba(255,140,60,${0.08 + 0.5 * heat})`);
+      eg.addColorStop(0.3, `rgba(255,90,30,${0.05 + 0.22 * heat})`);
+      eg.addColorStop(1, 'rgba(150,60,20,0)');
+      ctx.fillStyle = eg;
       ctx.beginPath();
       ctx.arc(sx, sy, r, 0, TAU);
       ctx.fill();
@@ -366,6 +399,8 @@ export class Renderer {
 
     ctx.globalCompositeOperation = 'source-over';
     this.drawKelpFloor(visible);
+    this.drawBushFloor(visible);
+    this.drawPebbles(visible);
     this.drawRocks(visible);
     ctx.globalCompositeOperation = 'lighter';
 
@@ -444,6 +479,7 @@ export class Renderer {
     }
 
     this.drawKelp(visible);
+    this.drawBushes(visible);
 
     if (main && selected && selected.alive) this.drawRing(selected);
   }
@@ -561,6 +597,65 @@ export class Renderer {
     ctx.lineWidth = 1;
   }
 
+  // Bushes: a dark bed under the creatures, and the leaves (the same solid
+  // leaves the creatures bump into) over them; the gaps show who squeezed in.
+  drawBushFloor(visible) {
+    const { ctx, world: w } = this;
+    const z = this.cam.zoom;
+    for (const b of w.bushes || []) {
+      const sx = this.toScreenX(b.x);
+      const sy = this.toScreenY(b.y);
+      const r = b.r * z * 1.05;
+      if (!visible(sx, sy, r)) continue;
+      ctx.fillStyle = 'rgba(16,36,18,0.75)';
+      ctx.beginPath();
+      ctx.arc(sx, sy, r, 0, TAU);
+      ctx.fill();
+    }
+  }
+  drawBushes(visible) {
+    const { ctx, world: w } = this;
+    if (!w.leaves || !w.leaves.length) return;
+    const z = this.cam.zoom;
+    const paths = [new Path2D(), new Path2D()];
+    for (let i = 0; i < w.leaves.length; i++) {
+      const l = w.leaves[i];
+      const sx = this.toScreenX(l.x);
+      const sy = this.toScreenY(l.y);
+      const rx = l.r * 1.15 * z, ry = l.r * 0.8 * z;
+      if (!visible(sx, sy, rx + 2)) continue;
+      const a = (i * 2.399963) % Math.PI; // the golden angle: every leaf turned its own way
+      const p = paths[i & 1];
+      p.moveTo(sx + rx * Math.cos(a), sy + rx * Math.sin(a));
+      p.ellipse(sx, sy, Math.max(0.8, rx), Math.max(0.6, ry), a, 0, TAU);
+    }
+    ctx.fillStyle = 'rgba(44,90,40,0.95)';
+    ctx.fill(paths[0]);
+    ctx.fillStyle = 'rgba(68,116,52,0.95)';
+    ctx.fill(paths[1]);
+  }
+
+  // Pebbles: loose grey stones (a creature may carry one in front of it).
+  drawPebbles(visible) {
+    const { ctx, world: w } = this;
+    if (!w.pebbles || !w.pebbles.length) return;
+    const z = this.cam.zoom;
+    const dark = new Path2D(), light = new Path2D();
+    for (const p of w.pebbles) {
+      const sx = this.toScreenX(p.x);
+      const sy = this.toScreenY(p.y);
+      const r = Math.max(0.8, p.r * z);
+      if (!visible(sx, sy, r + 2)) continue;
+      dark.moveTo(sx + r, sy);
+      dark.arc(sx, sy, r, 0, TAU);
+      light.moveTo(sx - r * 0.25 + r * 0.45, sy - r * 0.3);
+      light.arc(sx - r * 0.25, sy - r * 0.3, r * 0.45, 0, TAU);
+    }
+    ctx.fillStyle = '#56656c';
+    ctx.fill(dark);
+    ctx.fillStyle = 'rgba(160,178,184,0.55)';
+    ctx.fill(light);
+  }
   drawRocks(visible) {
     const { ctx, world: w } = this;
     if (!w.rocks.length) return;
@@ -681,6 +776,7 @@ export class Renderer {
 
   drawCreature(c, sp, sx, sy, r, dim) {
     const ctx = this.ctx;
+    if (c.puffed) r *= 1.5;
     const hue = sp ? sp.hue : 0;
     const e = Math.max(0, Math.min(1, c.energy / c.cap));
     const light = 42 + e * 26;

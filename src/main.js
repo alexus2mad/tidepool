@@ -1,10 +1,10 @@
-import { genomeToDNA, dnaToGenome, dietWord, SCENARIOS } from './sim.js?v=202612192354';
-import { Engine } from './view.js?v=202612192354';
-import { Renderer } from './render.js?v=202612192354';
-import { SpeciesRiver, TreeOfLife, TraitChart, InstinctChart, drawBrain, markAt } from './charts.js?v=202612192354';
-import { probe, INSTINCTS, INSTINCT_THRESHOLD } from './probe.js?v=202612192354';
-import { Soundscape } from './sound.js?v=202612192354';
-import { hashString } from './rng.js?v=202612192354';
+import { genomeToDNA, dnaToGenome, dietWord, SCENARIOS } from './sim.js?v=202612200542';
+import { Engine } from './view.js?v=202612200542';
+import { Renderer } from './render.js?v=202612200542';
+import { SpeciesRiver, TreeOfLife, TraitChart, InstinctChart, drawBrain, markAt } from './charts.js?v=202612200542';
+import { probe, INSTINCTS, INSTINCT_THRESHOLD } from './probe.js?v=202612200542';
+import { Soundscape } from './sound.js?v=202612200542';
+import { hashString } from './rng.js?v=202612200542';
 
 const $ = (id) => document.getElementById(id);
 // The app never scrolls as a page; if focus or anything else nudges it sideways, snap back.
@@ -140,7 +140,7 @@ function onReady(m) {
   }
 }
 
-const CAUSES = { 'toxic prey': 'was poisoned by its prey', mobbed: 'was torn apart by a swarm', eaten: 'was eaten', 'old age': 'died of old age', meteor: 'was killed by the meteor', plague: 'died of the plague', poisoned: 'was poisoned', heat: 'died of the heat', cold: 'died of the cold' };
+const CAUSES = { eruption: 'was buried by an eruption', attacked: 'was killed in a fight', 'toxic prey': 'was poisoned by its prey', mobbed: 'was torn apart by a swarm', eaten: 'was eaten', 'old age': 'died of old age', meteor: 'was killed by the meteor', plague: 'died of the plague', poisoned: 'was poisoned', heat: 'died of the heat', cold: 'died of the cold' };
 const causeText = (c) => CAUSES[c] || 'starved';
 let pendingFollow = null;
 function onSnap(m, sel) {
@@ -727,15 +727,17 @@ function updateInspector() {
     if (sp.plagues) bits.push(`survived ${sp.plagues} plague${sp.plagues > 1 ? 's' : ''}`);
     $('iSpecies').innerHTML = bits.join(' · ') + (parent ? ` · from <i style="color:hsl(${parent.hue},60%,70%)">${parent.name}</i>` : '');
   }
-  const mood = c.sick > 0 ? '✷ sick' : c.nausea ? '🤢 sickened by poisonous prey' : c.sprinting ? (c.seeThreat ? '⚡ sprinting away' : c.seePrey ? '⚡ sprinting after prey' : '⚡ sprinting') : c.seeThreat ? (c.covered ? '🌿 hiding from a threat' : '😨 threatened') : c.energy < c.cap * 0.25 ? '💤 starving, slowed down' : c.toxStress > 0.25 ? '☣ poisoned by the water' : c.heatStress > 0.12 ? (c.temp > c.genome.tOpt ? '🔥 overheating' : '❄ chilled') : c.seeking > 0 ? '💞 looking for a mate' : c.glow > 0.3 ? '✨ signalling' : c.covered ? '🌿 in the kelp' : c.seeFood ? 'foraging' : 'wandering';
+  const mood = c.sick > 0 ? '✷ sick' : c.puffed ? '🐡 puffed up' : c.carrying ? '🪨 carrying a pebble' : c.nausea ? '🤢 sickened by poisonous prey' : c.sprinting ? (c.seeThreat ? '⚡ sprinting away' : c.seePrey ? '⚡ sprinting after prey' : '⚡ sprinting') : c.seeThreat ? (c.bush ? (c.exposed ? '😨 exposed in a crowded bush' : '🌿 hiding in a bush from a threat') : c.covered ? '🌿 hiding from a threat' : '😨 threatened') : c.energy < c.cap * 0.25 ? '💤 starving, slowed down' : c.toxStress > 0.25 ? '☣ poisoned by the water' : c.heatStress > 0.12 ? (c.temp > c.genome.tOpt ? '🔥 overheating' : '❄ chilled') : c.seeking > 0 ? '💞 looking for a mate' : c.glow > 0.3 ? '✨ signalling' : c.bush ? (c.exposed ? '🌿 in a crowded bush, exposed' : '🌿 hiding in a bush') : c.covered ? '🌿 in the kelp' : c.seeFood ? 'foraging' : 'wandering';
   const sexual = c.genome.sexual;
   // the essentials stay in view; the rest folds away, so the live brain fits on screen
   const vitals = [
     ['state', mood],
-    ['size', c.size < c.genome.size * 0.98 ? `${c.size.toFixed(1)}, growing to ${c.genome.size.toFixed(1)}` : c.size.toFixed(1)],
+    ['size', c.size < c.genome.size * 0.98 ? `${c.size.toFixed(1)}, growing to ${c.genome.size.toFixed(1)}` : c.size > c.genome.size * 1.02 ? `${c.size.toFixed(1)}, grown big on what it ate (adult at ${c.genome.size.toFixed(1)})` : c.size.toFixed(1)],
+    ['nutrition', c.nutrition ? `${Math.round(c.nutrition)} (what it is worth eaten)` : '–'],
     ['diet', `${Math.round(c.genome.diet * 100)}% meat`],
+    ['grows on', `${Math.round((c.genome.grow ?? 0.04) * 100)}% of what it eats, once grown`],
     ['defences', [(c.genome.poison ?? 0) > 0.05 ? `poison ${Math.round(c.genome.poison * 100)}%` : '', (c.genome.armour ?? 0) > 0.05 ? `armour ${Math.round(c.genome.armour * 100)}%` : ''].filter(Boolean).join(' · ') || 'none'],
-    ['age', `${fmt(c.age)}/${fmt(Math.round(c.lifespan))}`],
+    ['age', `${fmt(c.age)}/${fmt(Math.round(c.lifespan))}` + (c.baseLife && c.lifespan > c.baseLife * 1.05 ? ' · eats well, lives longer' : '')],
     ['children', c.children],
     ['health', c.sick > 0 ? `sick ${c.sick}` : c.immune > 0 ? 'immune' : 'healthy'],
   ];
@@ -759,7 +761,7 @@ function updateInspector() {
   renderInstincts(c);
 }
 
-const INSTINCT_HUES = { forage: 135, flee: 190, bolt: 210, hunt: 5, mob: 345, ambush: 275, intercept: 20, wary: 80, hide: 140, dash: 195, school: 265, align: 162, court: 322, share: 95, detox: 64, thermo: 24, scare: 30, alarm: 52, beacon: 30 };
+const INSTINCT_HUES = { forage: 135, flee: 190, bolt: 210, hunt: 5, mob: 345, ambush: 275, intercept: 20, wary: 80, hide: 140, dash: 195, smell: 110, spare: 170, fight: 0, retaliate: 12, help: 95, cleaner: 190, crowd: 150, cannibal: 350, puff: 45, carry: 30, school: 265, align: 162, court: 322, share: 95, detox: 64, thermo: 24, scare: 30, alarm: 52, beacon: 30 };
 let instinctsFor = null;
 function renderInstincts(c) {
   if (instinctsFor === c.genome) return; // instincts are fixed for a genome
@@ -769,7 +771,7 @@ function renderInstincts(c) {
     .filter(
       ({ ins, v }) =>
         Math.abs(v) > INSTINCT_THRESHOLD &&
-        !(['hunt', 'mob', 'ambush', 'intercept', 'wary'].includes(ins.key) && c.genome.diet < 0.3) &&
+        !(['hunt', 'mob', 'ambush', 'intercept', 'wary', 'spare'].includes(ins.key) && c.genome.diet < 0.3) &&
         !(ins.key === 'court' && c.genome.sexual < 0.15) && // courtship only matters to creatures that mate
         !(ins.key === 'share' && v < 0), // keeping your food is the default, not news
     )

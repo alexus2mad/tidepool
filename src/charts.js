@@ -1,5 +1,5 @@
-import { INPUT_LABELS, INPUT_GROUPS, INPUT_GROUP_NAMES, OUTPUT_LABELS, N_IN, N_HID, N_OUT, inputWeight, outputWeight } from './brain.js?v=202612192354';
-import { INSTINCTS } from './probe.js?v=202612192354';
+import { INPUT_LABELS, INPUT_GROUPS, INPUT_GROUP_NAMES, OUTPUT_LABELS, N_IN, N_HID, N_OUT, inputWeight, outputWeight } from './brain.js?v=202612200542';
+import { INSTINCTS } from './probe.js?v=202612200542';
 
 function fit(canvas) {
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -17,6 +17,7 @@ function fit(canvas) {
 
 const MARK_STYLE = {
   meteor: { glyph: '☄', color: '#ffb86b' },
+  eruption: { glyph: '▲', color: '#ff8a4c' },
   plague: { glyph: '✷', color: '#c4dc5a' },
   crash: { glyph: '▼', color: '#ff7a6b' },
   milestone: { glyph: '★', color: '#ffe17a' },
@@ -465,6 +466,8 @@ export const TRAITS = [
   { key: 'learn', label: 'learning', color: '#8fb8ff', fmt: (v) => `${Math.round(v * 100)}%` },
   { key: 'poison', label: 'poison', color: '#b8ff6a', fmt: (v) => `${Math.round(v * 100)}%` },
   { key: 'armour', label: 'armour', color: '#9fb3c8', fmt: (v) => `${Math.round(v * 100)}%` },
+  { key: 'grow', label: 'growing on (share of food)', color: '#ffcf8f', fmt: (v) => `${Math.round(v * 100)}%` },
+  { key: 'bigness', label: 'size, times adult', color: '#ffa36b', fmt: (v) => `${v.toFixed(2)}×` },
   { key: 'tOpt', label: 'liked temperature', color: '#ff9d5c', fmt: (v) => `${Math.round(2 + v * 38)}°C` },
 ];
 
@@ -603,6 +606,16 @@ const INSTINCT_COLORS = {
   wary: '#c8f06a',
   hide: '#5fd08a',
   dash: '#7ad7ff',
+  smell: '#9be08a',
+  spare: '#7fd6c2',
+  fight: '#ff5f5f',
+  retaliate: '#ff8f6b',
+  help: '#a6e36f',
+  cleaner: '#6fd3ff',
+  crowd: '#8fd18a',
+  cannibal: '#d65a7a',
+  puff: '#ffd36b',
+  carry: '#b8c4c8',
   school: '#c3a6ff',
   align: '#6fffd2',
   court: '#ff8fd0',

@@ -2,9 +2,9 @@
 // the page with compact snapshots, applies the page's commands, and saves the
 // pool. It runs inside a Web Worker (worker.js) so simulating never blocks the
 // page, or on the page itself where workers are unavailable.
-import { World, SCENARIOS, dnaToGenome } from './sim.js?v=202612192354';
-import { saveRecord, loadRecord, storageAvailable } from './store.js?v=202612192354';
-import { hashString } from './rng.js?v=202612192354';
+import { World, SCENARIOS, dnaToGenome } from './sim.js?v=202612200542';
+import { saveRecord, loadRecord, storageAvailable } from './store.js?v=202612200542';
+import { hashString } from './rng.js?v=202612200542';
 
 // floats per creature in a snapshot:
 // id, x, y, angle, size, species, energy/cap, glow, thrust, phase, diet, flags (1 sick, 2 seeking), parasites, age
@@ -261,7 +261,7 @@ export class SimHost {
       cr[o + 8] = c.thrust;
       cr[o + 9] = c.phase;
       cr[o + 10] = c.genome.diet;
-      cr[o + 11] = (c.sick > 0 ? 1 : 0) | (c.seeking > 0 ? 2 : 0) | (c.covered ? 4 : 0) | (c.sprinting ? 8 : 0) | (Math.round((c.genome.poison ?? 0) * 7) << 4) | (Math.round((c.genome.armour ?? 0) * 7) << 7) | (c.nausea > 0 ? 1024 : 0);
+      cr[o + 11] = (c.sick > 0 ? 1 : 0) | (c.seeking > 0 ? 2 : 0) | (c.covered ? 4 : 0) | (c.sprinting ? 8 : 0) | (Math.round((c.genome.poison ?? 0) * 7) << 4) | (Math.round((c.genome.armour ?? 0) * 7) << 7) | (c.nausea > 0 ? 1024 : 0) | (c.cover === 2 ? 2048 : 0) | (c.crowd > 1 ? 4096 : 0) | (c.puffed ? 8192 : 0) | (c.carrying >= 0 ? 16384 : 0);
       cr[o + 12] = c.parasites;
       cr[o + 13] = c.age;
     }
@@ -283,9 +283,12 @@ export class SimHost {
       food: fd,
       flashes: w.flashes.filter((f) => w.tick - f.tick < 50),
       plumes: w.plumes,
-      vents: w.vents.map((v) => ({ x: v.x, y: v.y, r: v.r })),
+      vents: w.vents.map((v) => ({ x: v.x, y: v.y, r: v.r, s: w.ventActivity(v) })),
       blooms: (w.blooms || []).map((b) => ({ x: b.x, y: b.y, r: b.r, s: w.bloomStrength(b), spoiled: b.spoiled, krill: b.krill })),
       scents: (w.scents || []).map((sc) => ({ x: sc.x, y: sc.y, age: w.tick - sc.t })),
+      upwellings: (w.upwellings || []).map((u) => ({ x: u.x, y: u.y, r: u.r, s: w.upwellingStrength(u) })),
+      eruptions: (w.eruptions || []).map((e) => ({ x: e.x, y: e.y, r: e.r, age: e.age, s: w.eruptionStrength(e) })),
+      pebbles: (w.pebbles || []).flatMap((p) => [Math.round(p.x), Math.round(p.y), p.r]),
     };
     const transfer = [cr.buffer, fd.buffer];
     if (w.envVersion !== this.sent.envVersion) {
@@ -296,6 +299,12 @@ export class SimHost {
     if (w.kelp !== this.sent.kelp) {
       snap.kelp = w.kelp.map((k) => [k.x, k.y, k.r]);
       this.sent.kelp = w.kelp;
+    }
+    if (w.coverVersion !== this.sent.coverVersion || w.bushes !== this.sent.bushes) {
+      snap.bushes = (w.bushes || []).map((b) => [b.x, b.y, b.r]);
+      snap.leaves = (w.leaves || []).flatMap((l) => [Math.round(l.x * 10) / 10, Math.round(l.y * 10) / 10, Math.round(l.r * 100) / 100]);
+      this.sent.coverVersion = w.coverVersion;
+      this.sent.bushes = w.bushes;
     }
     if (this.rockVersion !== this.sent.rockVersion) {
       snap.rocks = w.rocks.map((r) => [r.x, r.y, r.r]);
@@ -341,8 +350,8 @@ export class SimHost {
       f: {
         gen: c.gen, energy: c.energy, cap: c.cap, age: c.age, lifespan: c.lifespan, children: c.children, eaten: c.eaten, kills: c.kills,
         glow: c.glow, mateId: c.mateId, parentId: c.parentId, sick: c.sick, immune: c.immune, parasites: c.parasites, temp: c.temp,
-        heatStress: c.heatStress, toxHere: c.toxHere, toxStress: c.toxStress, burden: c.burden, seeking: c.seeking, size: c.size,
-        radius: c.radius, x: c.x, y: c.y, angle: c.angle, species: c.species,
+        baseLife: c.baseLife, heatStress: c.heatStress, toxHere: c.toxHere, toxStress: c.toxStress, burden: c.burden, seeking: c.seeking, size: c.size,
+        radius: c.radius, x: c.x, y: c.y, angle: c.angle, species: c.species, nutrition: w.nutrition(c),
       },
       input: Float32Array.from(c.input),
       hid: Float32Array.from(c.hid),
@@ -358,7 +367,7 @@ export class SimHost {
     };
     if (this.selGenome !== g) {
       this.selGenome = g;
-      d.genome = { w: Float32Array.from(g.w), size: g.size, sense: g.sense, diet: g.diet, osc: g.osc, sexual: g.sexual, imm: g.imm, tOpt: g.tOpt, tWidth: g.tWidth, tox: g.tox, learn: g.learn, poison: g.poison ?? 0, armour: g.armour ?? 0 };
+      d.genome = { w: Float32Array.from(g.w), size: g.size, sense: g.sense, diet: g.diet, osc: g.osc, sexual: g.sexual, imm: g.imm, tOpt: g.tOpt, tWidth: g.tWidth, tox: g.tox, learn: g.learn, poison: g.poison ?? 0, armour: g.armour ?? 0, grow: g.grow ?? 0.04 };
     }
     const now = performance.now();
     if (c.w !== g.w && (d.genome || now - this.selWAt > 400)) {

@@ -98,6 +98,7 @@ for (const [L_IN, L_OUT, map, label] of [
   [42, 9, (i) => i, 'v3 bloom'],
   [45, 9, (i) => i, 'v3 alarm'],
   [48, 9, (i) => i, 'v3 cover'],
+  [52, 10, (i) => i, 'v3 chase'],
 ]) {
   const legacy = new Float32Array(L_IN * N_HID + (N_HID + 1) * L_OUT).map(() => Math.random() * 2 - 1);
   const legacyThink = (w, input, out) => {
@@ -167,9 +168,10 @@ for (const [L_IN, L_OUT, map, label] of [
 {
   const g = new World(31);
   for (let i = 0; i < 6000; i++) g.step();
-  const young = g.creatures.filter((c) => c.size < c.genome.size * 0.98);
+  // (a starving adult may shrink again, so look at the newborn)
+  const young = g.creatures.filter((c) => c.age < 30);
   const grown = g.creatures.filter((c) => c.size >= c.genome.size * 0.98);
-  check('the young are born small and grow up', young.length > 0 && grown.length > 0 && young.every((c) => c.children === 0), `${young.length} young, ${grown.length} grown`);
+  check('the young are born small and grow up', young.length > 0 && grown.length > 0 && young.every((c) => c.children === 0 && c.size < c.genome.size * 0.9), `${young.length} newborn, ${grown.length} grown`);
 }
 
 // 10. single origin: one cell, and every species descends from it
@@ -274,6 +276,256 @@ for (const [L_IN, L_OUT, map, label] of [
   for (const b of save.blooms) delete b.krill;
   const old = World.deserialize(save);
   check('older saves gain kelp and a krill swarm', old.kelp.length === (old.opts.kelp | 0) && old.kelp.length > 0 && old.blooms.filter((b) => b.krill).length === 1, `${old.kelp.length} kelp forests`);
+}
+
+// 18. an eruption kills what is at its centre and feeds the water around it
+{
+  const E = World.deserialize(JSON.parse(json));
+  E.eruptions = [];
+  E.nextEruption = E.tick;
+  E.advanceWorld();
+  const e = E.eruptions[0];
+  const inside = e ? E.creatures.filter((c) => Math.hypot(E.wrapDx(c.x - e.x), E.wrapDy(c.y - e.y)) < e.r).length : -1;
+  for (let i = 0; i < 900; i++) E.step();
+  check('an eruption kills at its centre and then feeds the water', !!e && inside === 0 && E.sources.some((q) => q.kind === 3), e ? `blast radius ${e.r}` : 'no eruption');
+}
+
+// 19. bushes: a still creature inside is hidden even close by; branches slow big bodies far more than small ones
+{
+  const seen = (moving) => {
+    const H = new World(51, { environment: false }, { empty: true });
+    H.bushes = [{ x: 500, y: 500, r: 50, age: 0, life: 1e9 }];
+    const mk = (diet, size, x, y) => {
+      const g = randomGenome(H.rng);
+      g.diet = diet;
+      g.size = size;
+      g.sense = 150;
+      return H.spawnCreature(g, { x, y });
+    };
+    const hunter = mk(0.8, 5, 500, 485);
+    const prey = mk(0.1, 2.5, 500, 500);
+    if (moving) prey.vx = prey.maxSpeed * 0.6;
+    H.step();
+    return hunter.seePrey === prey;
+  };
+  check('a still creature in a bush is hidden even close by; a moving one rustles', !seen(false) && seen(true));
+  // a creature swimming straight at a bush: how close to its centre can it get?
+  const reach = (size) => {
+    const S = new World(53, { environment: false }, { empty: true });
+    S.bushes = [{ x: 600, y: 300, r: 50, age: 0, life: 1e9 }];
+    S.rebuildLeaves();
+    const g = randomGenome(S.rng);
+    g.w.fill(0);
+    g.w[outputBiasIndex(OUT.thrust)] = 5;
+    g.size = size;
+    const c = S.spawnCreature(g, { x: 520, y: 304, angle: 0, energy: physiology(g).cap * 0.9 });
+    let minD = Infinity;
+    for (let i = 0; i < 300; i++) {
+      S.step();
+      minD = Math.min(minD, Math.hypot(S.wrapDx(c.x - 600), S.wrapDy(c.y - 300)));
+    }
+    return minD;
+  };
+  const small = reach(2), big = reach(6);
+  check("small bodies slip between a bush's leaves; big ones cannot get in", small < 20 && big > 38, `closest to the centre: small ${small.toFixed(0)} px, big ${big.toFixed(0)} px (radius 50)`);
+}
+
+// 20. social choices are the brain's own: kin can be eaten, fights hurt, food and cleaning go to anyone
+{
+  const pair = (opts, setup) => {
+    const P = new World(57, { escape: false, environment: false, ...opts }, { empty: true });
+    const ag = randomGenome(P.rng);
+    ag.w.fill(0);
+    const bg = randomGenome(P.rng);
+    bg.w.fill(0);
+    return setup(P, ag, bg);
+  };
+  const kinMeal = (oldSocial) =>
+    pair({ oldSocial, confusion: false }, (P, ag, bg) => {
+      ag.w[outputBiasIndex(OUT.bite)] = 5;
+      ag.diet = 0.9;
+      ag.size = 5;
+      bg.diet = 0.05;
+      bg.size = 2.5;
+      const a = P.spawnCreature(ag, { x: 400, y: 400 });
+      const b = P.spawnCreature(bg, { x: 404, y: 400, species: P.species.get(a.species) });
+      P.step();
+      return !b.alive;
+    });
+  check('a well-fed hunter may eat its own kind if its brain says bite (the old rule spared them)', kinMeal(false) && !kinMeal(true));
+  const fightOut = pair({}, (P, ag, bg) => {
+    ag.w[outputBiasIndex(OUT.attack)] = 5;
+    ag.size = 3.4;
+    bg.size = 3.4;
+    const a = P.spawnCreature(ag, { x: 400, y: 400, energy: 60 });
+    const b = P.spawnCreature(bg, { x: 405, y: 400, energy: 60 });
+    P.step();
+    return { attacker: a.energy, attacked: b.energy };
+  });
+  check('a creature can choose to attack; it costs the attacker and hurts the one attacked', fightOut.attacked < 60 - 5 && fightOut.attacker < 60, `attacker ${fightOut.attacker.toFixed(1)}, attacked ${fightOut.attacked.toFixed(1)}`);
+  const gift = pair({}, (P, ag, bg) => {
+    ag.w[outputBiasIndex(OUT.give)] = 5;
+    const a = P.spawnCreature(ag, { x: 400, y: 400 });
+    a.energy = a.cap * 0.95;
+    const b = P.spawnCreature(bg, { x: 405, y: 400 });
+    b.energy = b.cap * 0.2;
+    const before = b.energy;
+    P.step();
+    return b.energy - before;
+  });
+  check('food can be given to a stranger', gift > 0.3, `+${gift.toFixed(2)} energy`);
+  const cleaned = pair({}, (P, ag, bg) => {
+    ag.w[outputBiasIndex(OUT.clean)] = 5;
+    const a = P.spawnCreature(ag, { x: 400, y: 400, energy: 40 });
+    const b = P.spawnCreature(bg, { x: 405, y: 400, energy: 40 });
+    b.parasites = 0.5;
+    P.step();
+    return b.parasites;
+  });
+  check('a cleaner picks parasites off a stranger', cleaned < 0.5 - 0.01, `load 0.5 -> ${cleaned.toFixed(3)}`);
+}
+
+// 22. bushes are limited pantries: plankton grows inside, and a packed bush gives its occupants away
+{
+  const B = new World(61, { environment: false }, { empty: true });
+  B.bushes = [{ x: 500, y: 500, r: 45, age: 0, life: 1e9 }];
+  B.sources = null;
+  B.rebuildLeaves();
+  let inside = 0;
+  for (let i = 0; i < 4000; i++) {
+    B.spawnPellet();
+    const p = B.food[B.food.length - 1];
+    if (p && Math.hypot(B.wrapDx(p.x - 500), B.wrapDy(p.y - 500)) < 45 && !B.insideLeaf(p.x, p.y)) inside++;
+  }
+  check('plankton grows inside bushes, in the gaps between the leaves', inside > 100, `${inside} of 4000 pellets`);
+  const crowdTest = (n) => {
+    const C = new World(63, { environment: false }, { empty: true });
+    C.bushes = [{ x: 500, y: 500, r: 45, age: 0, life: 1e9 }];
+    const mk = (diet, size, x, y) => {
+      const g = randomGenome(C.rng);
+      g.diet = diet;
+      g.size = size;
+      g.sense = 150;
+      return C.spawnCreature(g, { x, y });
+    };
+    const hunter = mk(0.8, 5, 500, 440);
+    const prey = mk(0.1, 2.5, 500, 500);
+    const sp = C.species.get(prey.species);
+    for (let i = 0; i < n; i++) C.spawnCreature(prey.genome, { x: 500 + ((i % 5) - 2) * 8, y: 500 + (Math.floor(i / 5) - 2) * 8, species: sp });
+    C.step();
+    return { seen: hunter.seePrey !== null, crowd: prey.crowd };
+  };
+  const roomy = crowdTest(0), packed = crowdTest(24);
+  check('a roomy bush hides its occupants; a packed one gives them away', !roomy.seen && packed.seen && packed.crowd > 1.4, `crowding ${roomy.crowd.toFixed(2)} vs ${packed.crowd.toFixed(2)}`);
+}
+
+// 21. older saves gain vent cycles, upwellings and bushes
+{
+  const save = JSON.parse(json);
+  delete save.upwellings;
+  delete save.bushes;
+  delete save.eruptions;
+  delete save.nextEruption;
+  delete save.pebbles;
+  for (const v of save.vents) {
+    delete v.per;
+    delete v.ph;
+  }
+  const old = World.deserialize(save);
+  check('older saves gain vent cycles, upwellings and bushes', old.vents.every((v) => v.per > 0) && old.upwellings.length === 3 && old.bushes.length === 30 && old.nextEruption > old.tick && old.pebbles.length === (old.opts.pebbles | 0), `${old.bushes.length} bushes`);
+}
+
+// 23. well-fed adults keep growing; starving bodies shrink
+{
+  const G = new World(71, { environment: false }, { empty: true });
+  const g = randomGenome(G.rng);
+  g.w.fill(0);
+  g.size = 4;
+  const c = G.spawnCreature(g, { x: 300, y: 300 });
+  c.lifespan = c.baseLife = 6000;
+  const life0 = c.lifespan;
+  for (let i = 0; i < 2500; i++) {
+    c.energy = c.cap * 0.75;
+    c.gain = 2; // as if it ate steadily
+    c.genome.grow = 0.15;
+    G.step();
+  }
+  const grownTo = c.size, livedLonger = c.lifespan > life0 + 500;
+  for (let i = 0; i < 2500; i++) {
+    c.energy = c.cap * 0.05;
+    G.step();
+  }
+  check('steady eaters keep growing and live longer; starving bodies shrink', grownTo > 4 * 1.3 && livedLonger && c.size < grownTo * 0.8, `adult 4 -> ${grownTo.toFixed(2)} -> ${c.size.toFixed(2)}`);
+}
+
+// 24. hunger: a meal of one's own kind is worth less, and a starving grazer may eat a smaller one of its kind
+{
+  const meal = (sameSpecies) => {
+    const P = new World(73, { escape: false, confusion: false, environment: false }, { empty: true });
+    const hg = randomGenome(P.rng);
+    hg.w.fill(0);
+    hg.w[outputBiasIndex(OUT.bite)] = 5;
+    hg.diet = 0.9;
+    hg.size = 5;
+    const pg = randomGenome(P.rng);
+    pg.w.fill(0);
+    pg.diet = 0.9;
+    pg.size = 3;
+    const h = P.spawnCreature(hg, { x: 400, y: 400, energy: 40 });
+    const p = P.spawnCreature(pg, { x: 405, y: 400, energy: 20, ...(sameSpecies ? { species: P.species.get(h.species) } : {}) });
+    const e0 = h.energy;
+    P.step();
+    return { ate: !p.alive, gain: h.energy - e0 };
+  };
+  const kin = meal(true), stranger = meal(false);
+  check('a meal of its own kind is worth less', kin.ate && stranger.ate && kin.gain < stranger.gain * 0.75, `kin ${kin.gain.toFixed(1)}, stranger ${stranger.gain.toFixed(1)}`);
+  const P = new World(75, { escape: false, confusion: false, environment: false }, { empty: true });
+  const gg = randomGenome(P.rng);
+  gg.w.fill(0);
+  gg.w[outputBiasIndex(OUT.bite)] = 5;
+  gg.diet = 0.05;
+  gg.size = 4;
+  const a = P.spawnCreature(gg, { x: 400, y: 400 });
+  a.energy = a.cap * 0.1;
+  const b = P.spawnCreature(gg, { x: 405, y: 400, species: P.species.get(a.species), size: 2.6 });
+  P.step();
+  check('a starving grazer may eat a smaller one of its own kind', !b.alive);
+}
+
+// 25. defences: puffed up, a prey is too big to swallow; pebbles can be carried
+{
+  const strike = (puff) => {
+    const P = new World(77, { escape: false, confusion: false, environment: false, swarms: false }, { empty: true });
+    const hg = randomGenome(P.rng);
+    hg.w.fill(0);
+    hg.w[outputBiasIndex(OUT.bite)] = 5;
+    hg.diet = 0.9;
+    hg.size = 4;
+    const pg = randomGenome(P.rng);
+    pg.w.fill(0);
+    pg.w[outputBiasIndex(OUT.puff)] = puff ? 5 : -5;
+    pg.diet = 0.05;
+    pg.size = 3.4;
+    P.spawnCreature(hg, { x: 400, y: 400 });
+    const p = P.spawnCreature(pg, { x: 406, y: 400 });
+    P.step();
+    P.step();
+    return p.alive;
+  };
+  check('puffed up, a prey is too big for a slightly bigger hunter to swallow', strike(true) && !strike(false));
+  const Q = new World(81, { environment: false }, { empty: true });
+  Q.pebbles = [{ x: 410, y: 400, r: 5, held: 0 }];
+  Q.pebblesDirty = true;
+  const pgn = randomGenome(Q.rng);
+  pgn.w.fill(0);
+  pgn.w[outputBiasIndex(OUT.carry)] = 5;
+  pgn.size = 4;
+  const c = Q.spawnCreature(pgn, { x: 400, y: 400, angle: 0 });
+  for (let i = 0; i < 5; i++) Q.step();
+  const carried = c.carrying === 0 && Q.pebbles[0].held === c.id;
+  pgn.w[outputBiasIndex(OUT.carry)] = -5;
+  for (let i = 0; i < 3; i++) Q.step();
+  check('a creature can pick up a pebble, carry it and put it down', carried && c.carrying === -1 && Q.pebbles[0].held === 0);
 }
 
 console.log(failed ? `\n${failed} check(s) failed` : '\nall feature checks passed');

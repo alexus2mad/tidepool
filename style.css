@@ -451,6 +451,8 @@ button.wide { width: 100%; margin-top: 8px; }
 }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 .events li.meteor { border-left-color: #ffb86b; }
+.events li.eruption { border-left-color: #ff8a4c; }
+.chronicle li.eruption { color: #ffcfb0; }
 .events li.plague { border-left-color: #c4dc5a; }
 .events li.milestone { border-left-color: #ffe17a; background: rgba(40, 34, 8, 0.6); }
 .species li .ill { color: #c4dc5a; font-weight: 500; }

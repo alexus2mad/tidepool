@@ -1,7 +1,7 @@
 // Brain probing: put a creature's neural network in controlled, synthetic
 // situations and read off how it responds. This turns an opaque bundle of
 // weights into legible instincts ("chases food", "flees threats").
-import { think, N_IN, N_HID, N_OUT, IN, OUT } from './brain.js?v=202612192354';
+import { think, N_IN, N_HID, N_OUT, IN, OUT } from './brain.js?v=202612200542';
 
 const inp = new Float32Array(N_IN);
 const hid = new Float32Array(N_HID);
@@ -20,7 +20,7 @@ function baseline() {
 
 function run(w) {
   think(w, inp, hid, out);
-  return { turn: out[OUT.turn], thrust: (out[OUT.thrust] + 1) / 2, glow: Math.max(0, out[OUT.glow]), give: out[OUT.give], clean: out[OUT.clean], sprint: out[OUT.sprint] };
+  return { turn: out[OUT.turn], thrust: (out[OUT.thrust] + 1) / 2, glow: Math.max(0, out[OUT.glow]), give: out[OUT.give], clean: out[OUT.clean], sprint: out[OUT.sprint], attack: out[OUT.attack], bite: out[OUT.bite], puff: out[OUT.puff], carry: out[OUT.carry] };
 }
 
 // Place a stimulus (food / peer / threat / prey / mate) at ±60° and return the response.
@@ -220,7 +220,68 @@ function probeUncached(genome) {
   };
   const wary = clamp1(((glowing(1, 0) - glowing(-1, 0)) - (glowing(1, 1) - glowing(-1, 1))) * 1.5);
 
-  return { forage, flee, bolt, hunt, mob, school, align, court, share, detox, thermo, scare, alarm, beacon, hide, ambush, intercept, dash, wary };
+  // the smell of food: none in sight, richer water to one side
+  const sniff = (s) => {
+    baseline();
+    inp[IN.smell] = -0.4;
+    inp[IN.smell + 1] = s * SIN60;
+    inp[IN.smell + 2] = COS60;
+    return run(w).turn;
+  };
+  const smell = clamp1((sniff(1) - sniff(-1)) * 1.5);
+
+  // touching a neighbour of about its own size, kin or a stranger
+  const touching = (kin, extra) => {
+    baseline();
+    inp[IN.peer + 1] = 1;
+    inp[IN.peer + 2] = 0.95;
+    inp[IN.peer + 3] = -0.2;
+    inp[IN.kinFlag] = kin ? 1 : -1;
+    if (extra) extra(inp);
+    return run(w);
+  };
+  const stranger = touching(false), relative = touching(true);
+  // sparing kin (meat-eaters): bites a stranger more readily than its own kind
+  const spare = clamp1((stranger.bite - relative.bite) * 0.75);
+  // fighting: attacks a stranger it touches
+  const fight = clamp1((stranger.attack - rest.attack) * 0.75 + (stranger.attack > 0 && rest.attack <= 0 ? 0.3 : 0));
+  // fighting back: attacks more when it hurts
+  const hurtFight = touching(false, (x) => (x[IN.hurt] = 0.8)).attack;
+  const retaliate = clamp1((hurtFight - stranger.attack) * 0.75 + (hurtFight > 0 && stranger.attack <= 0 ? 0.3 : 0));
+  // helping: gives more to a hungry neighbour than to a well-fed one
+  const help = clamp1((touching(false, (x) => (x[IN.peerFed] = -0.8)).give - touching(false, (x) => (x[IN.peerFed] = 0.8)).give) * 0.75);
+  // cleaning: cleans an infested neighbour
+  const infested = touching(false, (x) => (x[IN.peerSick] = 0.6)).clean;
+  const cleaner = clamp1((infested - stranger.clean) * 0.75 + (infested > 0 && stranger.clean <= 0 ? 0.3 : 0));
+
+  // crowding: in cover, does it get moving when the bush is packed?
+  const packed = (c) => {
+    baseline();
+    inp[IN.speed] = 0.1;
+    inp[IN.cover] = 1;
+    inp[IN.crowded] = c;
+    return run(w).thrust;
+  };
+  const crowd = clamp1((packed(1) - packed(0)) * 2.5);
+
+  // hunger: bites its own kind when starving (and not when fed)
+  const kinStarving = touching(true, (x) => (x[IN.energy] = -0.7)).bite, kinFed = touching(true, (x) => (x[IN.energy] = 0.6)).bite;
+  const cannibal = clamp1((kinStarving - kinFed) * 0.75 + (kinStarving > 0 && kinFed <= 0 ? 0.3 : 0));
+  // a defence against a threat closing in: puffing up
+  baseline();
+  inp[IN.threat + 1] = 0.5;
+  inp[IN.threat + 2] = 0.8;
+  inp[IN.closing] = 0.8;
+  const menaced = run(w);
+  const puff = clamp1((menaced.puff - rest.puff) * 0.75 + (menaced.puff > 0 && rest.puff <= 0 ? 0.3 : 0));
+  // pebbles: picks one up when it touches one
+  baseline();
+  inp[IN.pebble + 1] = 1;
+  inp[IN.pebble + 2] = 0.95;
+  const byPebble = run(w).carry;
+  const carry = clamp1((byPebble - rest.carry) * 0.75 + (byPebble > 0 && rest.carry <= 0 ? 0.3 : 0));
+
+  return { forage, flee, bolt, hunt, mob, school, align, court, share, detox, thermo, scare, alarm, beacon, hide, ambush, intercept, dash, wary, smell, spare, fight, retaliate, help, cleaner, crowd, cannibal, puff, carry };
 }
 
 export const INSTINCTS = [
@@ -234,6 +295,16 @@ export const INSTINCTS = [
   { key: 'wary', label: 'shuns glowing prey', anti: 'drawn to glowing prey', short: 'shun glowing prey (hunters)' },
   { key: 'hide', label: 'hides in kelp when threatened', anti: 'leaves cover when threatened', short: 'hide in kelp (grazers)' },
   { key: 'dash', label: 'sprints from danger', anti: 'stops sprinting at danger', short: 'sprint from danger' },
+  { key: 'smell', label: 'follows the smell of food', anti: 'shuns the smell of food', short: 'follow food smell' },
+  { key: 'spare', label: 'spares its own kind', anti: 'preys on its own kind', short: 'spare kin (hunters)' },
+  { key: 'fight', label: 'fights strangers', anti: 'keeps out of fights', short: 'fight strangers' },
+  { key: 'retaliate', label: 'fights back when hurt', anti: 'gives up when hurt', short: 'fight back' },
+  { key: 'help', label: 'feeds the hungry', anti: 'feeds the well-fed', short: 'feed the hungry' },
+  { key: 'cleaner', label: 'cleans others of parasites', anti: 'shuns infested neighbours', short: 'clean others' },
+  { key: 'crowd', label: 'leaves crowded cover', anti: 'stays in crowded cover', short: 'leave crowded cover' },
+  { key: 'cannibal', label: 'eats its own kind when starving', anti: 'eats its own kind when fed', short: 'cannibal when starving' },
+  { key: 'puff', label: 'puffs up at danger', anti: 'deflates at danger', short: 'puff up' },
+  { key: 'carry', label: 'picks up pebbles', anti: 'leaves pebbles be', short: 'carry pebbles' },
   { key: 'school', label: 'seeks kin', anti: 'avoids kin', short: 'seek kin' },
   { key: 'align', label: 'swims in step with kin', anti: 'swims against the school', short: 'swim in step' },
   { key: 'court', label: 'courts mates', anti: 'shuns mates', short: 'court (sexual)' },

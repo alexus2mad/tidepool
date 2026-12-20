@@ -2,7 +2,7 @@
 // host's snapshots, with just the parts the renderer, charts and panels read.
 // The Engine talks to the host in a Web Worker, or runs it on the page when
 // module workers are unavailable (old browsers, or a page opened from disk).
-import { CR } from './host.js?v=202612192354';
+import { CR } from './host.js?v=202612200542';
 
 const TAU = Math.PI * 2;
 
@@ -25,6 +25,11 @@ export class WorldView {
     this.scents = [];
     this.rocks = [];
     this.kelp = [];
+    this.bushes = [];
+    this.leaves = [];
+    this.pebbles = [];
+    this.upwellings = [];
+    this.eruptions = [];
     this.envT = null;
     this.envCols = 48;
     this.envRows = 30;
@@ -129,6 +134,10 @@ export class WorldView {
       c.poison = ((flags >> 4) & 7) / 7;
       c.armour = ((flags >> 7) & 7) / 7;
       c.nausea = flags & 1024 ? 1 : 0;
+      c.bush = (flags & 2048) !== 0;
+      c.exposed = (flags & 4096) !== 0;
+      c.puffed = (flags & 8192) !== 0;
+      c.carrying = (flags & 16384) !== 0;
       c.parasites = cr[o + 12];
       c.age = cr[o + 13];
       c.alive = true;
@@ -153,6 +162,17 @@ export class WorldView {
     }
     if (s.rocks) this.rocks = s.rocks.map(([x, y, r]) => ({ x, y, r }));
     if (s.kelp) this.kelp = s.kelp.map(([x, y, r]) => ({ x, y, r }));
+    if (s.bushes) this.bushes = s.bushes.map(([x, y, r]) => ({ x, y, r }));
+    if (s.leaves) {
+      this.leaves = [];
+      for (let i = 0; i < s.leaves.length; i += 3) this.leaves.push({ x: s.leaves[i], y: s.leaves[i + 1], r: s.leaves[i + 2] });
+    }
+    this.upwellings = s.upwellings || [];
+    this.eruptions = s.eruptions || [];
+    if (s.pebbles) {
+      this.pebbles = [];
+      for (let i = 0; i < s.pebbles.length; i += 3) this.pebbles.push({ x: s.pebbles[i], y: s.pebbles[i + 1], r: s.pebbles[i + 2] });
+    }
     if (s.sum) this.applySummary(s.sum);
     return s.sel ? this.applySelected(s.sel) : null;
   }
@@ -215,7 +235,7 @@ export class Engine {
     this.early = []; // everything sent before the first 'ready', replayed if the worker fails
     this.mode = 'worker';
     try {
-      this.worker = new Worker(new URL('./worker.js?v=202612192354', import.meta.url), { type: 'module' });
+      this.worker = new Worker(new URL('./worker.js?v=202612200542', import.meta.url), { type: 'module' });
       this.worker.onmessage = (e) => this.receive(e.data);
       this.worker.onerror = (e) => {
         if (!this.readySeen) {
@@ -233,7 +253,7 @@ export class Engine {
     this.mode = 'page';
     if (this.worker) this.worker.terminate();
     this.worker = null;
-    const { SimHost } = await import('./host.js?v=202612192354');
+    const { SimHost } = await import('./host.js?v=202612200542');
     this.host = new SimHost((m) => this.receive(m));
     const replay = [...this.early, ...this.queue];
     this.queue = [];
