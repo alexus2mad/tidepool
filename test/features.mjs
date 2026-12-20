@@ -99,6 +99,7 @@ for (const [L_IN, L_OUT, map, label] of [
   [45, 9, (i) => i, 'v3 alarm'],
   [48, 9, (i) => i, 'v3 cover'],
   [52, 10, (i) => i, 'v3 chase'],
+  [63, 13, (i) => i, 'v3 pebbles'],
 ]) {
   const legacy = new Float32Array(L_IN * N_HID + (N_HID + 1) * L_OUT).map(() => Math.random() * 2 - 1);
   const legacyThink = (w, input, out) => {
@@ -169,6 +170,7 @@ for (const [L_IN, L_OUT, map, label] of [
   const g = new World(31);
   for (let i = 0; i < 6000; i++) g.step();
   // (a starving adult may shrink again, so look at the newborn)
+  for (let i = 0; i < 3000 && !g.creatures.some((c) => c.age < 30); i++) g.step();
   const young = g.creatures.filter((c) => c.age < 30);
   const grown = g.creatures.filter((c) => c.size >= c.genome.size * 0.98);
   check('the young are born small and grow up', young.length > 0 && grown.length > 0 && young.every((c) => c.children === 0 && c.size < c.genome.size * 0.9), `${young.length} newborn, ${grown.length} grown`);
@@ -330,7 +332,7 @@ for (const [L_IN, L_OUT, map, label] of [
   check("small bodies slip between a bush's leaves; big ones cannot get in", small < 20 && big > 38, `closest to the centre: small ${small.toFixed(0)} px, big ${big.toFixed(0)} px (radius 50)`);
 }
 
-// 20. social choices are the brain's own: kin can be eaten, fights hurt, food and cleaning go to anyone
+// 20. social choices are the brain's own: only hunger forces eating kin, fights hurt, food and cleaning go to anyone
 {
   const pair = (opts, setup) => {
     const P = new World(57, { escape: false, environment: false, ...opts }, { empty: true });
@@ -340,19 +342,20 @@ for (const [L_IN, L_OUT, map, label] of [
     bg.w.fill(0);
     return setup(P, ag, bg);
   };
-  const kinMeal = (oldSocial) =>
-    pair({ oldSocial, confusion: false }, (P, ag, bg) => {
+  const kinMeal = (kinHunger, hungry) =>
+    pair({ kinHunger, confusion: false }, (P, ag, bg) => {
       ag.w[outputBiasIndex(OUT.bite)] = 5;
       ag.diet = 0.9;
       ag.size = 5;
       bg.diet = 0.05;
       bg.size = 2.5;
       const a = P.spawnCreature(ag, { x: 400, y: 400 });
+      if (hungry) a.energy = a.cap * 0.1;
       const b = P.spawnCreature(bg, { x: 404, y: 400, species: P.species.get(a.species) });
       P.step();
       return !b.alive;
     });
-  check('a well-fed hunter may eat its own kind if its brain says bite (the old rule spared them)', kinMeal(false) && !kinMeal(true));
+  check('only hunger forces a hunter to eat its own kind (and then its brain decides)', !kinMeal(true, false) && kinMeal(true, true) && kinMeal(false, false));
   const fightOut = pair({}, (P, ag, bg) => {
     ag.w[outputBiasIndex(OUT.attack)] = 5;
     ag.size = 3.4;
@@ -432,7 +435,7 @@ for (const [L_IN, L_OUT, map, label] of [
     delete v.ph;
   }
   const old = World.deserialize(save);
-  check('older saves gain vent cycles, upwellings and bushes', old.vents.every((v) => v.per > 0) && old.upwellings.length === 3 && old.bushes.length === 30 && old.nextEruption > old.tick && old.pebbles.length === (old.opts.pebbles | 0), `${old.bushes.length} bushes`);
+  check('older saves gain vent cycles, upwellings and bushes', old.vents.every((v) => v.per > 0) && old.upwellings.length === 3 && old.bushes.length === (old.opts.bushes | 0) && old.nextEruption > old.tick && old.pebbles.length === (old.opts.pebbles | 0), `${old.bushes.length} bushes`);
 }
 
 // 23. well-fed adults keep growing; starving bodies shrink
@@ -471,7 +474,8 @@ for (const [L_IN, L_OUT, map, label] of [
     pg.w.fill(0);
     pg.diet = 0.9;
     pg.size = 3;
-    const h = P.spawnCreature(hg, { x: 400, y: 400, energy: 40 });
+    const h = P.spawnCreature(hg, { x: 400, y: 400 });
+    h.energy = h.cap * 0.1; // (only hunger forces a meal of its own kind)
     const p = P.spawnCreature(pg, { x: 405, y: 400, energy: 20, ...(sameSpecies ? { species: P.species.get(h.species) } : {}) });
     const e0 = h.energy;
     P.step();
@@ -526,6 +530,27 @@ for (const [L_IN, L_OUT, map, label] of [
   pgn.w[outputBiasIndex(OUT.carry)] = -5;
   for (let i = 0; i < 3; i++) Q.step();
   check('a creature can pick up a pebble, carry it and put it down', carried && c.carrying === -1 && Q.pebbles[0].held === 0);
+}
+
+// 26. keen eyes see a still creature in kelp that ordinary eyes miss
+{
+  const look = (eyes) => {
+    const K = new World(83, { environment: false }, { empty: true });
+    K.kelp = [{ x: 500, y: 500, r: 100 }];
+    const mk = (diet, size, x, y, e) => {
+      const g = randomGenome(K.rng);
+      g.diet = diet;
+      g.size = size;
+      g.sense = 150;
+      g.eyes = e;
+      return K.spawnCreature(g, { x, y });
+    };
+    const hunter = mk(0.8, 5, 500, 440, eyes);
+    const prey = mk(0.1, 2.5, 500, 500, 0);
+    K.step();
+    return hunter.seePrey === prey;
+  };
+  check('keen eyes see a still creature in kelp that ordinary eyes miss', look(1) && !look(0));
 }
 
 console.log(failed ? `\n${failed} check(s) failed` : '\nall feature checks passed');

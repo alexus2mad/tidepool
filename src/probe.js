@@ -1,7 +1,7 @@
 // Brain probing: put a creature's neural network in controlled, synthetic
 // situations and read off how it responds. This turns an opaque bundle of
 // weights into legible instincts ("chases food", "flees threats").
-import { think, N_IN, N_HID, N_OUT, IN, OUT } from './brain.js?v=202612200542';
+import { think, N_IN, N_HID, N_OUT, IN, OUT } from './brain.js?v=202612201246';
 
 const inp = new Float32Array(N_IN);
 const hid = new Float32Array(N_HID);
@@ -281,7 +281,17 @@ function probeUncached(genome) {
   const byPebble = run(w).carry;
   const carry = clamp1((byPebble - rest.carry) * 0.75 + (byPebble > 0 && rest.carry <= 0 ? 0.3 : 0));
 
-  return { forage, flee, bolt, hunt, mob, school, align, court, share, detox, thermo, scare, alarm, beacon, hide, ambush, intercept, dash, wary, smell, spare, fight, retaliate, help, cleaner, crowd, cannibal, puff, carry };
+  // the smell of blood: no prey in sight, a wounded stranger to one side
+  const sniffBlood = (s) => {
+    baseline();
+    inp[IN.blood] = 0.6;
+    inp[IN.blood + 1] = s * SIN60;
+    inp[IN.blood + 2] = COS60;
+    return run(w).turn;
+  };
+  const blood = clamp1((sniffBlood(1) - sniffBlood(-1)) * 1.5);
+
+  return { forage, flee, bolt, hunt, mob, school, align, court, share, detox, thermo, scare, alarm, beacon, hide, ambush, intercept, dash, wary, smell, spare, fight, retaliate, help, cleaner, crowd, cannibal, puff, carry, blood };
 }
 
 export const INSTINCTS = [
@@ -305,6 +315,7 @@ export const INSTINCTS = [
   { key: 'cannibal', label: 'eats its own kind when starving', anti: 'eats its own kind when fed', short: 'cannibal when starving' },
   { key: 'puff', label: 'puffs up at danger', anti: 'deflates at danger', short: 'puff up' },
   { key: 'carry', label: 'picks up pebbles', anti: 'leaves pebbles be', short: 'carry pebbles' },
+  { key: 'blood', label: 'follows the smell of blood', anti: 'shuns the smell of blood', short: 'follow blood (hunters)' },
   { key: 'school', label: 'seeks kin', anti: 'avoids kin', short: 'seek kin' },
   { key: 'align', label: 'swims in step with kin', anti: 'swims against the school', short: 'swim in step' },
   { key: 'court', label: 'courts mates', anti: 'shuns mates', short: 'court (sexual)' },

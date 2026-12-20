@@ -1,10 +1,10 @@
-import { genomeToDNA, dnaToGenome, dietWord, SCENARIOS } from './sim.js?v=202612200542';
-import { Engine } from './view.js?v=202612200542';
-import { Renderer } from './render.js?v=202612200542';
-import { SpeciesRiver, TreeOfLife, TraitChart, InstinctChart, drawBrain, markAt } from './charts.js?v=202612200542';
-import { probe, INSTINCTS, INSTINCT_THRESHOLD } from './probe.js?v=202612200542';
-import { Soundscape } from './sound.js?v=202612200542';
-import { hashString } from './rng.js?v=202612200542';
+import { genomeToDNA, dnaToGenome, dietWord, SCENARIOS } from './sim.js?v=202612201246';
+import { Engine } from './view.js?v=202612201246';
+import { Renderer } from './render.js?v=202612201246';
+import { SpeciesRiver, TreeOfLife, TraitChart, InstinctChart, drawBrain, markAt } from './charts.js?v=202612201246';
+import { probe, INSTINCTS, INSTINCT_THRESHOLD } from './probe.js?v=202612201246';
+import { Soundscape } from './sound.js?v=202612201246';
+import { hashString } from './rng.js?v=202612201246';
 
 const $ = (id) => document.getElementById(id);
 // The app never scrolls as a page; if focus or anything else nudges it sideways, snap back.
@@ -735,6 +735,7 @@ function updateInspector() {
     ['size', c.size < c.genome.size * 0.98 ? `${c.size.toFixed(1)}, growing to ${c.genome.size.toFixed(1)}` : c.size > c.genome.size * 1.02 ? `${c.size.toFixed(1)}, grown big on what it ate (adult at ${c.genome.size.toFixed(1)})` : c.size.toFixed(1)],
     ['nutrition', c.nutrition ? `${Math.round(c.nutrition)} (what it is worth eaten)` : '–'],
     ['diet', `${Math.round(c.genome.diet * 100)}% meat`],
+    ['eyes', (c.genome.eyes ?? 0) > 0.05 ? `keen, ${Math.round(c.genome.eyes * 100)}%: sees into cover` : 'ordinary'],
     ['grows on', `${Math.round((c.genome.grow ?? 0.04) * 100)}% of what it eats, once grown`],
     ['defences', [(c.genome.poison ?? 0) > 0.05 ? `poison ${Math.round(c.genome.poison * 100)}%` : '', (c.genome.armour ?? 0) > 0.05 ? `armour ${Math.round(c.genome.armour * 100)}%` : ''].filter(Boolean).join(' · ') || 'none'],
     ['age', `${fmt(c.age)}/${fmt(Math.round(c.lifespan))}` + (c.baseLife && c.lifespan > c.baseLife * 1.05 ? ' · eats well, lives longer' : '')],
@@ -761,7 +762,7 @@ function updateInspector() {
   renderInstincts(c);
 }
 
-const INSTINCT_HUES = { forage: 135, flee: 190, bolt: 210, hunt: 5, mob: 345, ambush: 275, intercept: 20, wary: 80, hide: 140, dash: 195, smell: 110, spare: 170, fight: 0, retaliate: 12, help: 95, cleaner: 190, crowd: 150, cannibal: 350, puff: 45, carry: 30, school: 265, align: 162, court: 322, share: 95, detox: 64, thermo: 24, scare: 30, alarm: 52, beacon: 30 };
+const INSTINCT_HUES = { forage: 135, flee: 190, bolt: 210, hunt: 5, mob: 345, ambush: 275, intercept: 20, wary: 80, hide: 140, dash: 195, smell: 110, spare: 170, fight: 0, retaliate: 12, help: 95, cleaner: 190, crowd: 150, cannibal: 350, puff: 45, carry: 30, blood: 355, school: 265, align: 162, court: 322, share: 95, detox: 64, thermo: 24, scare: 30, alarm: 52, beacon: 30 };
 let instinctsFor = null;
 function renderInstincts(c) {
   if (instinctsFor === c.genome) return; // instincts are fixed for a genome
@@ -771,7 +772,7 @@ function renderInstincts(c) {
     .filter(
       ({ ins, v }) =>
         Math.abs(v) > INSTINCT_THRESHOLD &&
-        !(['hunt', 'mob', 'ambush', 'intercept', 'wary', 'spare'].includes(ins.key) && c.genome.diet < 0.3) &&
+        !(['hunt', 'mob', 'ambush', 'intercept', 'wary', 'spare', 'blood'].includes(ins.key) && c.genome.diet < 0.3) &&
         !(ins.key === 'court' && c.genome.sexual < 0.15) && // courtship only matters to creatures that mate
         !(ins.key === 'share' && v < 0), // keeping your food is the default, not news
     )
