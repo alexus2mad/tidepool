@@ -291,7 +291,32 @@ function probeUncached(genome) {
   };
   const blood = clamp1((sniffBlood(1) - sniffBlood(-1)) * 1.5);
 
-  return { forage, flee, bolt, hunt, mob, school, align, court, share, detox, thermo, scare, alarm, beacon, hide, ambush, intercept, dash, wary, smell, spare, fight, retaliate, help, cleaner, crowd, cannibal, puff, carry, blood };
+  // the ocean: more active by night or by day
+  const atHour = (light) => {
+    baseline();
+    inp[IN.light] = light;
+    return run(w).thrust;
+  };
+  const nocturnal = clamp1((atHour(-1) - atHour(1)) * 1.5);
+  // keeps to the shallows: turns up the slope
+  const upSlope = (s) => {
+    baseline();
+    inp[IN.depth] = 0.5;
+    inp[IN.shallows] = s * SIN60;
+    inp[IN.shallows + 1] = COS60;
+    return run(w).turn;
+  };
+  const shallows = clamp1((upSlope(1) - upSlope(-1)) * 1.5);
+  // rides the current: turns to swim with it
+  const withFlow = (s) => {
+    baseline();
+    inp[IN.current] = s * SIN60;
+    inp[IN.current + 1] = COS60 * 0.6;
+    return run(w).turn;
+  };
+  const drift = clamp1((withFlow(1) - withFlow(-1)) * 1.5);
+
+  return { forage, flee, bolt, hunt, mob, school, align, court, share, detox, thermo, scare, alarm, beacon, hide, ambush, intercept, dash, wary, smell, spare, fight, retaliate, help, cleaner, crowd, cannibal, puff, carry, blood, nocturnal, shallows, drift };
 }
 
 export const INSTINCTS = [
@@ -316,6 +341,9 @@ export const INSTINCTS = [
   { key: 'puff', label: 'puffs up at danger', anti: 'deflates at danger', short: 'puff up' },
   { key: 'carry', label: 'picks up pebbles', anti: 'leaves pebbles be', short: 'carry pebbles' },
   { key: 'blood', label: 'follows the smell of blood', anti: 'shuns the smell of blood', short: 'follow blood (hunters)' },
+  { key: 'nocturnal', label: 'comes out at night', anti: 'rests at night', short: 'active at night' },
+  { key: 'shallows', label: 'keeps to the shallows', anti: 'heads for deep water', short: 'keep to the shallows' },
+  { key: 'drift', label: 'rides the current', anti: 'swims against the current', short: 'ride the current' },
   { key: 'school', label: 'seeks kin', anti: 'avoids kin', short: 'seek kin' },
   { key: 'align', label: 'swims in step with kin', anti: 'swims against the school', short: 'swim in step' },
   { key: 'court', label: 'courts mates', anti: 'shuns mates', short: 'court (sexual)' },

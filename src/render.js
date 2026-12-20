@@ -935,7 +935,7 @@ export class Renderer {
       ['104,140,58', 1.5, 0.65],
     ]) {
       ctx.strokeStyle = `rgba(${shade},${alpha})`;
-      ctx.lineWidth = Math.max(0.8, width * z);
+      ctx.lineWidth = Math.max(0.8, Math.min(width * z, width * 1.5));
       ctx.beginPath();
       for (const k of w.kelp) {
         const sx = this.toScreenX(k.x);

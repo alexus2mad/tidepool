@@ -168,7 +168,7 @@ void main() {
       }
     }
     // the light of day and night
-    vec3 tint = mix(vec3(0.17, 0.25, 0.44), vec3(1.0), uLight);
+    vec3 tint = mix(vec3(0.34, 0.43, 0.64), vec3(1.0), uLight);
     tint = mix(tint, vec3(1.1, 0.86, 0.7), uDusk * 0.45);
     col *= tint;
   }

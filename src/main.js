@@ -5,6 +5,10 @@ import { SpeciesRiver, TreeOfLife, TraitChart, InstinctChart, drawBrain, markAt 
 import { probe, INSTINCTS, INSTINCT_THRESHOLD } from './probe.js?v=202612201246';
 import { Soundscape } from './sound.js?v=202612201246';
 import { hashString } from './rng.js?v=202612201246';
+import { drawAlmanac, partOfDay } from './almanac.js?v=202612201246';
+import { FieldGuide } from './fieldguide.js?v=202612201246';
+import { Minimap } from './minimap.js?v=202612201246';
+import { drawPortrait } from './bodies.js?v=202612201246';
 
 const $ = (id) => document.getElementById(id);
 // The app never scrolls as a page; if focus or anything else nudges it sideways, snap back.
@@ -39,8 +43,14 @@ try {
 } catch {}
 engine.send({ type: 'init', seedName, fallbackName: randomSeedName(), scenario: params.get('scenario'), legacy: legacySave });
 
-// on phones, start with the panel tucked away so the pool gets the screen
-if (window.matchMedia('(max-width: 760px)').matches) $('panel').classList.add('collapsed');
+// on small screens the sea gets the screen: the field guide and the history start folded
+if (window.matchMedia('(max-width: 1000px)').matches) document.body.classList.add('guide-folded');
+if (window.matchMedia('(max-width: 760px)').matches) document.body.classList.add('dock-folded');
+try {
+  if (localStorage.getItem('tidepool.guideFolded') === '1') document.body.classList.add('guide-folded');
+  if (localStorage.getItem('tidepool.dockFolded') === '1') document.body.classList.add('dock-folded');
+} catch {}
+$('guideTab').hidden = !document.body.classList.contains('guide-folded');
 
 const renderer = new Renderer(canvas, world);
 
@@ -48,13 +58,12 @@ const renderer = new Renderer(canvas, world);
 function updateInsets() {
   const vw = window.innerWidth;
   const vh = window.innerHeight;
-  const p = $('panel').getBoundingClientRect();
-  const r = document.querySelector('.river').getBoundingClientRect();
-  let right = 0;
-  let bottom = vh - r.top;
-  if (p.width < vw * 0.6) right = vw - p.left;
-  else bottom = vh - p.top;
-  renderer.setInsets({ left: 0, top: 0, right, bottom });
+  const narrow = vw <= 760;
+  const top = $('topbar').getBoundingClientRect().bottom;
+  const bottom = vh - $('dock').getBoundingClientRect().top;
+  const left = !narrow && !document.body.classList.contains('guide-folded') ? $('guide').getBoundingClientRect().right : 0;
+  const right = !narrow && !$('inspector').classList.contains('empty') ? vw - $('inspector').getBoundingClientRect().left : 0;
+  renderer.setInsets({ left, top, right, bottom });
 }
 updateInsets();
 const charts = {
@@ -91,7 +100,9 @@ function syncUrl() {
   if (sc && sc !== 'open') u.searchParams.set('scenario', sc);
   else u.searchParams.delete('scenario');
   history.replaceState(null, '', u);
-  $('scenarioName').textContent = sc && sc !== 'open' ? `· ${SCENARIOS[sc]?.name ?? sc}` : '';
+  $('scenarioName').textContent = sc && sc !== 'open' ? SCENARIOS[sc]?.name ?? sc : '';
+  $('worldTitle').textContent = seedName;
+  document.title = `${seedName} · tidepool`;
 }
 
 function syncSliders() {
@@ -136,7 +147,24 @@ function onReady(m) {
   cameraOnLife = !m.resumed; // a new world: open on the first cell
   if (m.resumed && !welcomed) {
     welcomed = true;
-    setTimeout(() => toast(`Welcome back. Your pool kept evolving where you left it: year ${m.year}, ${m.pop} organisms.`), 400);
+    setTimeout(() => toast(`Welcome back. Your sea kept evolving where you left it: year ${m.year}, ${m.pop} organisms.`), 400);
+  }
+  classicSave = m.classicSave || null;
+  updateClassicRow();
+  if (m.firstOcean && !welcomed) {
+    welcomed = true;
+    setTimeout(() => toast('Welcome to the ocean. Your old pool is saved: open the world menu (top left) to return to it.'), 600);
+  }
+  minimapDirty = true;
+}
+let classicSave = null;
+function updateClassicRow() {
+  const row = $('classicRow');
+  const isClassic = !world.opts.ocean;
+  row.hidden = !classicSave || isClassic;
+  if (classicSave) {
+    const when = classicSave.savedAt ? new Date(classicSave.savedAt).toLocaleDateString() : 'earlier';
+    $('classicNote').textContent = `Your classic pool "${classicSave.seedName}" (saved ${when}, ${(classicSave.pop || 0).toLocaleString()} organisms) is still here. The sea you leave is saved too.`;
   }
 }
 
@@ -192,7 +220,7 @@ function saveNow() {
 }
 function onSaved(m) {
   if (m.ok) {
-    $('saved').textContent = `pool saved · tick ${m.tick.toLocaleString()}`;
+    $('saved').textContent = `${world.opts.ocean ? 'sea' : 'pool'} saved · tick ${m.tick.toLocaleString()}`;
     $('saved').title = `${Math.round(m.bytes / 1024)} KB stored (${Math.round(m.raw / 1024)} KB uncompressed)`;
     if (legacySave) {
       // the pool now lives in IndexedDB; free the old localStorage copy
@@ -215,7 +243,11 @@ function select(c, note = '') {
   followNote = note;
   engine.send({ type: 'select', id: c ? c.id : null });
   $('inspector').classList.toggle('empty', !c);
+  document.body.classList.toggle('inspecting', !!c);
+  guide.highlight(c ? c.species : null);
   if (c) updateInspector();
+  clearTimeout(select.t);
+  select.t = setTimeout(updateInsets, 320);
 }
 
 function followSpecies(id, note = 'eldest of its species') {
@@ -430,8 +462,14 @@ window.addEventListener('keydown', (e) => {
   else if (k === 't' || k === 'T') {
     $('tempMap').checked = !$('tempMap').checked;
     renderer.showTemp = $('tempMap').checked;
+    updateLegend();
   }
   else if (k === 'r' || k === 'R') setTool(tool === 'reef' ? 'inspect' : 'reef');
+  else if (k === 'c' || k === 'C') setContours(!renderer.showContours);
+  else if (k === 'g' || k === 'G') setGuide(document.body.classList.contains('guide-folded'));
+  else if (k === 'h' || k === 'H') setDock(document.body.classList.contains('dock-folded'));
+  else if (k === 'l' || k === 'L') setLayers(layersPop.hidden);
+  else if (k === 'w' || k === 'W') openWorld();
   else if (k === 'a' || k === 'A') setDirector(!director);
   else if (k === '+' || k === '=') renderer.zoomSmooth(renderer.cx, renderer.cy, 1.6);
   else if (k === '-' || k === '_') renderer.zoomSmooth(renderer.cx, renderer.cy, 1 / 1.6);
@@ -454,7 +492,10 @@ slider('foodRate', 'foodRate', (v) => v.toFixed(1));
 slider('seasons', 'seasons', (v) => `${Math.round(v * 100)}%`);
 slider('mutation', 'mutation', (v) => v.toFixed(1) + '×');
 
-$('tempMap').addEventListener('change', (e) => (renderer.showTemp = e.target.checked));
+$('tempMap').addEventListener('change', (e) => {
+  renderer.showTemp = e.target.checked;
+  updateLegend();
+});
 $('plagues').addEventListener('change', (e) => {
   world.opts.plagues = e.target.checked;
   engine.cmd('setOpt', { key: 'plagues', value: e.target.checked });
@@ -463,7 +504,14 @@ $('plagues').addEventListener('change', (e) => {
 
 // snapshot: download the current view as a PNG
 $('snapshot').addEventListener('click', () => {
-  canvas.toBlob((blob) => {
+  const out = document.createElement('canvas');
+  out.width = canvas.width;
+  out.height = canvas.height;
+  const octx = out.getContext('2d');
+  const gl = document.getElementById('ocean');
+  if (gl) octx.drawImage(gl, 0, 0, out.width, out.height);
+  octx.drawImage(canvas, 0, 0);
+  out.toBlob((blob) => {
     if (!blob) return toast('Could not capture the view.');
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -479,7 +527,8 @@ $('snapshot').addEventListener('click', () => {
 $('splitOcean').addEventListener('click', () => {
   engine.cmd('splitOcean');
   renderer.fit();
-  toast('Two walls now divide the pool. Run it fast and watch the halves diverge in the tree of life.');
+  $('worldDialog').close();
+  toast('Two walls now divide the sea. Run it fast and watch the parts diverge in the tree of life.');
 });
 $('clearReefs').addEventListener('click', () => {
   if (!world.rocks.length) return toast('There are no reefs to clear.');
@@ -490,48 +539,115 @@ $('clearReefs').addEventListener('click', () => {
 // New world: pick a scenario
 const menu = $('scenarioMenu');
 menu.innerHTML = Object.entries(SCENARIOS)
-  .map(([k, sc]) => `<button role="menuitem" data-scenario="${k}"><b>${sc.name}</b><span>${sc.blurb}</span></button>`)
+  .map(([k, sc]) => `<button type="button" role="menuitem" data-scenario="${k}"><b>${sc.name}</b><span>${sc.blurb}</span></button>`)
   .join('');
-$('newWorld').addEventListener('click', (e) => {
-  e.stopPropagation();
-  if (!menu.hidden) return (menu.hidden = true);
-  const r = $('newWorld').getBoundingClientRect();
-  menu.hidden = false;
-  const mh = menu.offsetHeight;
-  menu.style.left = `${Math.max(8, Math.min(window.innerWidth - 308, r.right - 300))}px`;
-  menu.style.top = `${r.top - mh - 6 > 8 ? r.top - mh - 6 : r.bottom + 6}px`;
-  menu.querySelector('button').focus({ preventScroll: true }); // focusing must not scroll the page sideways
-});
 menu.addEventListener('click', (e) => {
   const b = e.target.closest('[data-scenario]');
   if (!b) return;
-  menu.hidden = true;
+  $('worldDialog').close();
   resetWorld(randomSeedName(), b.dataset.scenario);
   renderer.fit();
   toast(`${SCENARIOS[b.dataset.scenario].name}: ${SCENARIOS[b.dataset.scenario].blurb}`);
 });
-document.addEventListener('click', (e) => {
-  if (!menu.hidden && !menu.contains(e.target)) menu.hidden = true;
-});
-document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && !menu.hidden) menu.hidden = true;
-});
+function openWorld() {
+  const sc = world.opts.scenario || (world.opts.ocean ? 'open' : 'classic');
+  menu.querySelectorAll('[data-scenario]').forEach((b) => b.classList.toggle('current', b.dataset.scenario === sc));
+  updateClassicRow();
+  $('worldDialog').showModal();
+}
+$('worldName').addEventListener('click', openWorld);
+const startSeed = () => {
+  const v = $('seed').value.trim();
+  if (!v) return;
+  $('worldDialog').close();
+  resetWorld(v);
+  renderer.fit();
+};
+$('seedGo').addEventListener('click', startSeed);
 $('seed').addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' && e.target.value.trim()) {
-    resetWorld(e.target.value.trim());
-    e.target.blur();
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    startSeed();
   }
 });
-$('about').addEventListener('click', () => $('aboutDialog').showModal());
-$('panelToggle').addEventListener('click', () => {
-  $('panel').classList.toggle('collapsed');
-  setTimeout(updateInsets, 350);
+$('resumeClassic').addEventListener('click', () => {
+  $('worldDialog').close();
+  engine.send({ type: 'resumeClassic' });
+  select(null);
+  chartDirty = true;
 });
+$('about').addEventListener('click', () => $('aboutDialog').showModal());
+
+// the field guide, the history dock and the layers
+function setGuide(open) {
+  document.body.classList.toggle('guide-folded', !open);
+  $('guideTab').hidden = open;
+  try {
+    localStorage.setItem('tidepool.guideFolded', open ? '0' : '1');
+  } catch {}
+  setTimeout(() => {
+    updateInsets();
+    chartDirty = true;
+  }, 320);
+}
+$('guideToggle').addEventListener('click', () => setGuide(false));
+$('guideTab').addEventListener('click', () => setGuide(true));
+function setDock(open) {
+  document.body.classList.toggle('dock-folded', !open);
+  $('dockToggle').setAttribute('aria-expanded', String(open));
+  try {
+    localStorage.setItem('tidepool.dockFolded', open ? '0' : '1');
+  } catch {}
+  setTimeout(() => {
+    updateInsets();
+    chartDirty = true;
+  }, 320);
+}
+$('dockToggle').addEventListener('click', () => setDock(document.body.classList.contains('dock-folded')));
+const layersPop = $('layersPop');
+function setLayers(open) {
+  layersPop.hidden = !open;
+  $('layersBtn').setAttribute('aria-expanded', String(open));
+  if (open) {
+    const r = $('layersBtn').getBoundingClientRect();
+    layersPop.style.top = `${r.bottom + 8}px`;
+    layersPop.style.left = `${Math.max(8, Math.min(window.innerWidth - 290, r.right - 280))}px`;
+  }
+}
+$('layersBtn').addEventListener('click', (e) => {
+  e.stopPropagation();
+  setLayers(layersPop.hidden);
+});
+document.addEventListener('click', (e) => {
+  if (!layersPop.hidden && !layersPop.contains(e.target) && e.target !== $('layersBtn')) setLayers(false);
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !layersPop.hidden) setLayers(false);
+});
+function setContours(on) {
+  renderer.showContours = on;
+  $('contours').checked = on;
+  updateLegend();
+}
+$('contours').addEventListener('change', (e) => setContours(e.target.checked));
+function updateLegend() {
+  const parts = [];
+  if (renderer.showTemp) parts.push('<b>Temperature</b><div class="ramp" style="background:linear-gradient(to right,#2659f2,#80ccE6,#f2d873,#f2381f)"></div><div class="ends"><span>2°C</span><span>40°C</span></div>');
+  if (renderer.showContours) parts.push('<b>Depth lines</b>a line for every tenth of the way down to the deepest trench');
+  $('legend').innerHTML = parts.join('<br>');
+  $('legend').hidden = !parts.length;
+}
+document.querySelectorAll('[data-filter]').forEach((b) =>
+  b.addEventListener('click', () => {
+    document.querySelectorAll('[data-filter]').forEach((x) => x.classList.toggle('on', x === b));
+    guide.setFilter(b.dataset.filter);
+    guide.update(world);
+  }),
+);
 
 $('sound').addEventListener('click', () => {
   const on = sound.toggle();
-  $('sound').textContent = on ? '🔊 Sound' : '🔇 Sound';
-  $('sound').classList.toggle('on', on);
+  $('sound').setAttribute('aria-pressed', String(on));
 });
 
 // DNA sharing
@@ -548,6 +664,7 @@ $('copyDna').addEventListener('click', async () => {
   }
 });
 $('releaseDna').addEventListener('click', () => {
+  $('worldDialog').close();
   $('dnaError').textContent = '';
   $('dnaDialog').showModal();
   $('dnaInput').focus();
@@ -566,21 +683,20 @@ $('dnaGo').addEventListener('click', (e) => {
   }
 });
 
-// species list
-const list = $('speciesList');
-list.addEventListener('click', (e) => {
-  const li = e.target.closest('li[data-id]');
-  if (li) followSpecies(Number(li.dataset.id));
+// the field guide
+const guide = new FieldGuide($('speciesList'), {
+  onHover: (id) => (hoverSpecies = id),
+  onClick: (id) => followSpecies(id),
+  onCount: (est, all) => {
+    $('guideCount').textContent = `${est} species`;
+    $('sSpecies').textContent = est;
+    $('sSpecies').parentElement.title = `${est} established species (3+ members) · ${all} lineages in total`;
+  },
 });
-list.addEventListener('mouseover', (e) => {
-  const li = e.target.closest('li[data-id]');
-  hoverSpecies = li ? Number(li.dataset.id) : null;
-});
-list.addEventListener('mouseenter', () => (listHover = true));
-list.addEventListener('mouseleave', () => {
-  listHover = false;
-  hoverSpecies = null;
-});
+// the minimap
+const minimap = new Minimap($('minimap'), renderer, world);
+minimap.onMove = () => selected && select(null);
+let minimapDirty = true;
 
 // chart hover / click
 const chartCanvas = $('river');
@@ -637,18 +753,10 @@ const fmt = (n) => n.toLocaleString();
 function updateStats() {
   $('sTick').textContent = fmt(world.tick);
   $('sPop').textContent = fmt(world.creatures.length);
-  const live = world.livingSpecies();
-  // species with only one or two members are mostly fleeting singletons
-  const established = live.filter((s) => s.count >= 3);
-  $('sSpecies').textContent = established.length;
-  $('sSpecies').parentElement.title = `${established.length} established species (3+ members) · ${live.length} lineages in total`;
   $('sGen').textContent = fmt(world.stats.maxGen);
   $('sFood').textContent = fmt(world.foodCount);
   $('sKills').textContent = fmt(world.stats.kills);
-
-  $('seasonName').textContent = world.opts.seasons > 0 ? world.seasonName() : 'eternal spring';
-  $('seasonYear').textContent = `year ${world.year()}`;
-  $('seasonDot').style.left = `${world.seasonPhase() * 100}%`;
+  updateAlmanac();
 
   let h = 0, o = 0, c = 0;
   for (const cr of world.creatures) {
@@ -662,19 +770,18 @@ function updateStats() {
   $('dOmni').style.width = `${(o / n) * 100}%`;
   $('dCarn').style.width = `${(c / n) * 100}%`;
 
-  if (!listHover) {
-    const tiny = live.length - established.length;
-    list.innerHTML = established
-      .slice(0, window.innerHeight < 900 ? 5 : 8)
-      .map(
-        (s) =>
-          `<li data-id="${s.id}"><span class="dot" style="background:hsl(${s.hue},70%,58%);box-shadow:0 0 8px hsl(${s.hue},70%,50%)"></span>` +
-          `<span class="nm">${s.name}<small>${s.invader ? '🧬 ' : ''}${s.plagueActive ? '<b class="ill" title="plague outbreak">✷ plague</b> ' : ''}${dietWord(s.diet)}</small></span><span class="ct">${s.count}</span></li>`,
-      )
-      .join('') +
-      (tiny > 0 ? `<li class="tiny">+ ${tiny} tiny lineage${tiny > 1 ? 's' : ''} of 1–2 organisms</li>` : '');
-  }
+  guide.update(world);
   updateRecords();
+}
+function updateAlmanac() {
+  const ocean = !!world.terrain;
+  const p = ocean ? world.day : 0.25;
+  const light = ocean ? world.light : 1;
+  drawAlmanac($('almanacDial'), p, light);
+  const dayN = ocean ? Math.floor(world.tick / (world.opts.dayLength || 1800)) + 1 : null;
+  $('almanacWhen').textContent = ocean ? `${partOfDay(p)}, day ${dayN}` : 'Endless day';
+  const season = world.opts.seasons > 0 ? world.seasonName() : 'eternal spring';
+  $('almanacSeason').textContent = `${season[0].toUpperCase()}${season.slice(1)}, year ${world.year()}`;
 }
 
 function updateRecords() {
@@ -705,10 +812,12 @@ function updateRecords() {
   $('records').innerHTML = html || '<span class="none">Legends are still being written…</span>';
 }
 
+let portraitFor = null;
 function updateInspector() {
   const c = selected;
   if (!c || !c.input) return; // its details arrive with the next snapshot
   const sp = world.species.get(c.species);
+  if (sp) drawPortrait($('iPortrait'), sp, { diet: c.genome.diet, size: Math.max(2.2, Math.min(4.6, c.size)), poison: c.genome.poison || 0, armour: c.genome.armour || 0, glow: c.glow, phase: performance.now() / 160, thrust: 0.6 });
   const hue = sp ? sp.hue : 0;
   $('iSwatch').style.background = `hsl(${hue},70%,58%)`;
   $('iSwatch').style.color = `hsl(${hue},70%,50%)`;
@@ -727,11 +836,12 @@ function updateInspector() {
     if (sp.plagues) bits.push(`survived ${sp.plagues} plague${sp.plagues > 1 ? 's' : ''}`);
     $('iSpecies').innerHTML = bits.join(' · ') + (parent ? ` · from <i style="color:hsl(${parent.hue},60%,70%)">${parent.name}</i>` : '');
   }
-  const mood = c.sick > 0 ? '✷ sick' : c.puffed ? '🐡 puffed up' : c.carrying ? '🪨 carrying a pebble' : c.nausea ? '🤢 sickened by poisonous prey' : c.sprinting ? (c.seeThreat ? '⚡ sprinting away' : c.seePrey ? '⚡ sprinting after prey' : '⚡ sprinting') : c.seeThreat ? (c.bush ? (c.exposed ? '😨 exposed in a crowded bush' : '🌿 hiding in a bush from a threat') : c.covered ? '🌿 hiding from a threat' : '😨 threatened') : c.energy < c.cap * 0.25 ? '💤 starving, slowed down' : c.toxStress > 0.25 ? '☣ poisoned by the water' : c.heatStress > 0.12 ? (c.temp > c.genome.tOpt ? '🔥 overheating' : '❄ chilled') : c.seeking > 0 ? '💞 looking for a mate' : c.glow > 0.3 ? '✨ signalling' : c.bush ? (c.exposed ? '🌿 in a crowded bush, exposed' : '🌿 hiding in a bush') : c.covered ? '🌿 in the kelp' : c.seeFood ? 'foraging' : 'wandering';
+  const place = c.crevice ? 'tucked into a crevice' : c.inGrass ? 'down in the seagrass' : null;
+  const mood = c.sick > 0 ? '✷ sick' : c.puffed ? '🐡 puffed up' : c.carrying ? '🪨 carrying a pebble' : c.nausea ? '🤢 sickened by poisonous prey' : c.sprinting ? (c.seeThreat ? '⚡ sprinting away' : c.seePrey ? '⚡ sprinting after prey' : '⚡ sprinting') : c.seeThreat ? (c.bush ? (c.exposed ? '😨 exposed in a crowded bush' : '🌿 hiding in a bush from a threat') : c.covered ? '🌿 hiding from a threat' : '😨 threatened') : c.energy < c.cap * 0.25 ? '💤 starving, slowed down' : c.toxStress > 0.25 ? '☣ poisoned by the water' : c.heatStress > 0.12 ? (c.temp > c.genome.tOpt ? '🔥 overheating' : '❄ chilled') : c.seeking > 0 ? '💞 looking for a mate' : c.glow > 0.3 ? '✨ signalling' : c.bush ? (c.exposed ? '🌿 in a crowded bush, exposed' : '🌿 hiding in a bush') : c.covered ? '🌿 in the kelp' : place ? (c.seeThreat ? `hiding, ${place}` : place) : c.seeFood ? 'foraging' : 'wandering';
   const sexual = c.genome.sexual;
+  $('iMood').textContent = mood;
   // the essentials stay in view; the rest folds away, so the live brain fits on screen
   const vitals = [
-    ['state', mood],
     ['size', c.size < c.genome.size * 0.98 ? `${c.size.toFixed(1)}, growing to ${c.genome.size.toFixed(1)}` : c.size > c.genome.size * 1.02 ? `${c.size.toFixed(1)}, grown big on what it ate (adult at ${c.genome.size.toFixed(1)})` : c.size.toFixed(1)],
     ['nutrition', c.nutrition ? `${Math.round(c.nutrition)} (what it is worth eaten)` : '–'],
     ['diet', `${Math.round(c.genome.diet * 100)}% meat`],
@@ -762,7 +872,7 @@ function updateInspector() {
   renderInstincts(c);
 }
 
-const INSTINCT_HUES = { forage: 135, flee: 190, bolt: 210, hunt: 5, mob: 345, ambush: 275, intercept: 20, wary: 80, hide: 140, dash: 195, smell: 110, spare: 170, fight: 0, retaliate: 12, help: 95, cleaner: 190, crowd: 150, cannibal: 350, puff: 45, carry: 30, blood: 355, school: 265, align: 162, court: 322, share: 95, detox: 64, thermo: 24, scare: 30, alarm: 52, beacon: 30 };
+const INSTINCT_HUES = { forage: 135, flee: 190, bolt: 210, hunt: 5, mob: 345, ambush: 275, intercept: 20, wary: 80, hide: 140, dash: 195, smell: 110, spare: 170, fight: 0, retaliate: 12, help: 95, cleaner: 190, crowd: 150, cannibal: 350, puff: 45, carry: 30, blood: 355, nocturnal: 228, shallows: 150, drift: 205, school: 265, align: 162, court: 322, share: 95, detox: 64, thermo: 24, scare: 30, alarm: 52, beacon: 30 };
 let instinctsFor = null;
 function renderInstincts(c) {
   if (instinctsFor === c.genome) return; // instincts are fixed for a genome
@@ -797,7 +907,7 @@ function updateEvents() {
   $('events').innerHTML = evs
     .slice(-6)
     .reverse()
-    .map((e, i) => `<li class="${e.kind}" style="opacity:${1 - i * 0.14}"><time>t${fmt(e.tick)}</time>${e.text}</li>`)
+    .map((e, i) => `<li class="${e.kind}${e.sp !== undefined ? ' link' : ''}"${e.sp !== undefined ? ` data-sp="${e.sp}"` : ''} style="opacity:${1 - i * 0.16}"><time>t${fmt(e.tick)}</time>${e.text}</li>`)
     .join('');
 }
 
@@ -893,12 +1003,19 @@ function frameInner2(now) {
   engine.requestFrame(); // the simulation runs in the worker; ask for its latest state
   if (selected && selected.alive) renderer.follow(selected);
   renderer.draw(selected, hoverSpecies);
+  minimap.draw(minimapDirty);
+  minimapDirty = false;
   if (selected && selected.input) {
     const sp = world.species.get(selected.species);
     drawBrain($('brain'), selected, sp ? sp.hue : 0);
   }
   pumpSounds();
 
+  if (selected && selected.alive && now - (frameInner2.portraitAt || 0) > 50) {
+    frameInner2.portraitAt = now;
+    const sp = world.species.get(selected.species);
+    if (sp && selected.input) drawPortrait($('iPortrait'), sp, { diet: selected.genome.diet, size: Math.max(2.2, Math.min(4.6, selected.size)), poison: selected.genome.poison || 0, armour: selected.genome.armour || 0, glow: selected.glow, phase: now / 160, thrust: 0.6 });
+  }
   if (now - lastUi > 200) {
     lastUi = now;
     updateStats();
@@ -924,7 +1041,7 @@ function frameInner2(now) {
 }
 
 // remember which panel sections the viewer folded
-for (const id of ['recordsFold', 'worldFold', 'moreFold']) {
+for (const id of ['recordsFold', 'moreFold']) {
   const el = $(id);
   try {
     const v = localStorage.getItem('tidepool.fold.' + id);
@@ -955,7 +1072,7 @@ requestAnimationFrame(frame);
 // visitor does the thing it suggests, or when they press Next.
 const COACH = [
   {
-    text: 'Every creature here is steered by a tiny neural network. Life began as a single cell; everything since has evolved. <b>Click one</b> to look inside its head.',
+    text: 'Every creature in this sea is steered by a tiny neural network. Life began as a single cell by a vent; everything since has evolved. <b>Click one</b> to look inside its head.',
     done: () => selected !== null,
   },
   {
@@ -971,7 +1088,7 @@ const COACH = [
     done: () => view === 'tree',
   },
   {
-    text: 'Scroll to zoom, drag to pan, press <b>?</b> for the full story. Your pool saves itself, so come back tomorrow and see what evolved.',
+    text: 'Zoom out to see the whole sea: islands, reefs, kelp, geysers, a deep trench. The <b>field guide</b> on the left lists who lives where. Press <b>?</b> for the full story; your sea saves itself.',
     minMs: 12000,
   },
 ];

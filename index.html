@@ -3,196 +3,238 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>tidepool: evolution in a drop of water</title>
-  <meta name="description" content="An artificial-life ecosystem in your browser. Creatures with tiny neural-network brains graze, hunt, signal, reproduce, mutate and split into new species in real time." />
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='15' fill='%23071a26'/><ellipse cx='17' cy='16' rx='7' ry='5' fill='%2366e0c0'/><path d='M10 16 Q6 12 3 15' stroke='%2366e0c0' stroke-width='2' fill='none'/><circle cx='20' cy='15' r='1.4' fill='%23071a26'/></svg>" />
+  <title>tidepool: an ocean that evolves</title>
+  <meta name="description" content="A living ocean in your browser. Creatures with tiny neural-network brains graze, hunt, hide, signal and evolve into new species among islands, reefs, kelp forests, geysers and a deep trench." />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='15' fill='%23071822'/><path d='M7 16c4-6 11-6 15 0-4 6-11 6-15 0z' fill='%2362d6c6'/><path d='M22 16l6-4v8z' fill='%2362d6c6'/><circle cx='11' cy='15' r='1.3' fill='%23071822'/></svg>" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,500;1,9..144,400&family=JetBrains+Mono:wght@400;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Alegreya:ital,wght@0,500;0,700;1,400;1,500&family=Alegreya+Sans:ital,wght@0,400;0,500;0,700;1,400&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="style.css?v=202612201246" />
 </head>
 <body>
-  <canvas id="world"></canvas>
+  <canvas id="world" aria-label="The ocean"></canvas>
 
-  <header class="brand">
-    <h1>tidepool</h1>
-    <p>evolution in a drop of water<span id="scenarioName"></span></p>
+  <header class="topbar" id="topbar">
+    <div class="brand">
+      <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M5 16c4.5-7 13-7 17 0-4 7-12.5 7-17 0z" /><path d="M22 16l6-4.5v9z" /><circle cx="10" cy="15" r="1.4" class="eye" /></svg>
+      <h1>tidepool</h1>
+      <button class="world-name" id="worldName" aria-haspopup="dialog" title="This world: its name, settings and new worlds (W)">
+        <span id="worldTitle">reef-1</span><span class="scen" id="scenarioName"></span>
+        <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3" /></svg>
+      </button>
+    </div>
+
+    <div class="almanac" id="almanac" title="Time of day and season: light, sight and plankton follow the sun">
+      <canvas id="almanacDial" aria-hidden="true"></canvas>
+      <div class="almanac-text">
+        <b id="almanacWhen">Morning</b>
+        <span id="almanacSeason">Spring, year 1</span>
+      </div>
+    </div>
+
+    <div class="controls">
+      <div class="seg speed" role="group" aria-label="Speed">
+        <button data-speed="0" title="Pause (Space)" aria-label="Pause"><svg viewBox="0 0 12 12"><rect x="2.5" y="2" width="2.4" height="8" rx="0.6" /><rect x="7.1" y="2" width="2.4" height="8" rx="0.6" /></svg></button>
+        <button data-speed="1" class="on" title="Normal speed (1)">1×</button>
+        <button data-speed="4" title="4× (2)">4×</button>
+        <button data-speed="16" title="16× (3)">16×</button>
+        <button data-speed="64" title="As fast as the machine allows (4)">max</button>
+      </div>
+      <div class="seg tools" role="group" aria-label="Tool">
+        <button data-tool="inspect" class="on" title="Inspect: click a creature to follow it (I)"><svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.2" /><path d="M10.2 10.2l3.6 3.6" /></svg><span>Inspect</span></button>
+        <button data-tool="feed" title="Feed: click and drag to sprinkle plankton (F)"><svg viewBox="0 0 16 16"><circle cx="4" cy="6" r="1.3" /><circle cx="8" cy="4" r="1.3" /><circle cx="11.5" cy="7.5" r="1.3" /><circle cx="6.5" cy="10" r="1.3" /><circle cx="10" cy="12" r="1.3" /></svg><span>Feed</span></button>
+        <button data-tool="meteor" title="Meteor: click to strike (M)"><svg viewBox="0 0 16 16"><circle cx="10" cy="10" r="3.4" /><path d="M7.5 7.5L2 2M9 6L5 1.5M6 9L1.5 5" /></svg><span>Meteor</span></button>
+        <button data-tool="reef" title="Reef: drag to build rock; Shift-drag erases (R)"><svg viewBox="0 0 16 16"><path d="M1.5 13.5c1-4 3-6 5-6.5 1-2.5 3.5-3.5 5.5-2.5 1.6.8 2.4 3 2.5 9z" /></svg><span>Reef</span></button>
+      </div>
+      <button class="ctl" id="layersBtn" aria-haspopup="true" aria-expanded="false" title="Map layers (L)"><svg viewBox="0 0 16 16"><path d="M8 2l6 3.2-6 3.2-6-3.2z" /><path d="M2 8.4l6 3.2 6-3.2" /><path d="M2 11.4l6 3.2 6-3.2" /></svg><span>Layers</span></button>
+      <button class="ctl icon" id="sound" aria-pressed="false" title="Generative soundscape"><svg viewBox="0 0 16 16"><path d="M2.5 6h2.5l3.5-3v10l-3.5-3H2.5z" /><path class="waves" d="M11 5.5c1.2 1.4 1.2 3.6 0 5M12.8 3.8c2.2 2.4 2.2 6 0 8.4" /></svg></button>
+      <button class="ctl icon" id="snapshot" title="Save the view as a picture"><svg viewBox="0 0 16 16"><rect x="1.5" y="4" width="13" height="9.5" rx="1.6" /><circle cx="8" cy="8.8" r="2.6" /><path d="M5.5 4l1-1.8h3l1 1.8" /></svg></button>
+      <button class="ctl icon" id="about" title="How it works (?)"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.3" /><path d="M6.2 6.3c0-1.2.9-1.9 1.9-1.9s1.9.7 1.9 1.8c0 1.5-1.9 1.6-1.9 3" /><circle cx="8.1" cy="11.6" r="0.6" class="fill" /></svg></button>
+    </div>
   </header>
+
+  <aside class="guide" id="guide" aria-label="Field guide">
+    <div class="guide-head">
+      <h2>Field guide</h2>
+      <span class="count" id="guideCount"></span>
+      <button class="ctl icon tiny" id="guideToggle" title="Fold the field guide (G)" aria-expanded="true"><svg viewBox="0 0 12 12"><path d="M7.5 2.5L4 6l3.5 3.5" /></svg></button>
+    </div>
+    <dl class="census" id="census">
+      <div><dt>organisms</dt><dd id="sPop">0</dd></div>
+      <div><dt>species</dt><dd id="sSpecies">0</dd></div>
+      <div><dt>generations</dt><dd id="sGen">0</dd></div>
+      <div><dt>plankton</dt><dd id="sFood">0</dd></div>
+      <div><dt>kills</dt><dd id="sKills">0</dd></div>
+      <div><dt>tick</dt><dd id="sTick">0</dd></div>
+    </dl>
+    <div class="dietbar" title="Grazers, omnivores and predators in the whole ocean">
+      <div class="diet-bar"><i id="dHerb"></i><i id="dOmni"></i><i id="dCarn"></i></div>
+      <div class="diet-legend"><span class="h">grazers</span><span class="o">omnivores</span><span class="c">predators</span></div>
+    </div>
+    <div class="filters" role="group" aria-label="Show species">
+      <button data-filter="all" class="on">All</button>
+      <button data-filter="grazer">Grazers</button>
+      <button data-filter="omnivore">Omnivores</button>
+      <button data-filter="predator">Predators</button>
+    </div>
+    <ul class="plates" id="speciesList"></ul>
+    <details class="fold" id="recordsFold">
+      <summary>Records</summary>
+      <dl id="records"></dl>
+    </details>
+  </aside>
+  <button class="guide-tab" id="guideTab" title="Open the field guide (G)" hidden><svg viewBox="0 0 16 16"><path d="M3 3h4.5c.8 0 .5 1 .5 1v9s.3-1-.5-1H3zM13 3H8.5c-.8 0-.5 1-.5 1v9s-.3-1 .5-1H13z" /></svg><span>Field guide</span></button>
+
+  <aside id="inspector" class="inspector empty" aria-label="Inspector">
+    <div class="hint">Click any creature to follow it and look inside its brain.</div>
+    <div class="detail">
+      <div class="insp-head">
+        <canvas id="iPortrait" class="portrait" aria-hidden="true"></canvas>
+        <button class="ctl icon tiny x" id="iClose" title="Stop following (Esc)" aria-label="Stop following"><svg viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6" /></svg></button>
+      </div>
+      <div class="who">
+        <span class="swatch" id="iSwatch"></span>
+        <div>
+          <div class="sp-name" id="iName"></div>
+          <div class="sub" id="iSub"></div>
+        </div>
+      </div>
+      <div class="energy" title="Energy"><i id="iEnergy"></i></div>
+      <div class="mood" id="iMood"></div>
+      <div class="sp-line" id="iSpecies"></div>
+      <h3>Body and life</h3>
+      <dl class="traits" id="iTraits"></dl>
+      <h3 title="Found by putting this brain in synthetic test situations (food to one side, a threat approaching…) and reading its response">Instincts <span>probed from its brain</span></h3>
+      <div class="instincts" id="iInstincts"></div>
+      <h3>Its brain, live</h3>
+      <canvas id="brain" class="brain"></canvas>
+      <div class="legend"><span class="pos">excitatory</span> and <span class="neg">inhibitory</span> signals</div>
+      <details class="fold more" id="moreFold"><summary>More about it</summary><dl class="traits" id="iMore"></dl></details>
+      <button id="copyDna" class="wide" title="Copy this creature's genome as a code you can share">Copy its DNA</button>
+    </div>
+  </aside>
 
   <ol id="events" class="events" aria-live="polite"></ol>
 
-  <div class="zoom" role="group" aria-label="Zoom">
-    <button id="zoomIn" title="Zoom in (+)">+</button>
-    <button id="zoomOut" title="Zoom out (−)">−</button>
-    <button id="zoomFit" title="See the whole pool (0)">⤢</button>
+  <div class="mapdock" id="mapdock">
+    <div class="legend-box" id="legend" hidden></div>
+    <div class="zoom" role="group" aria-label="Zoom">
+      <button id="zoomIn" title="Zoom in (+)" aria-label="Zoom in"><svg viewBox="0 0 12 12"><path d="M6 2.5v7M2.5 6h7" /></svg></button>
+      <button id="zoomOut" title="Zoom out (−)" aria-label="Zoom out"><svg viewBox="0 0 12 12"><path d="M2.5 6h7" /></svg></button>
+      <button id="zoomFit" title="See the whole sea (0)" aria-label="See the whole sea"><svg viewBox="0 0 12 12"><path d="M2 4.5V2h2.5M7.5 2H10v2.5M10 7.5V10H7.5M4.5 10H2V7.5" /></svg></button>
+    </div>
+    <canvas id="minimap" title="The whole sea: click or drag to look somewhere else"></canvas>
   </div>
 
-  <aside class="panel" id="panel">
-    <button class="panel-toggle" id="panelToggle" aria-label="Toggle panel">⌃</button>
-
-    <section class="controls">
-      <div class="seg" role="group" aria-label="Speed">
-        <button data-speed="0" title="Pause (Space)">❚❚</button>
-        <button data-speed="1" class="on" title="1× (1)">1×</button>
-        <button data-speed="4" title="4× (2)">4×</button>
-        <button data-speed="16" title="16× (3)">16×</button>
-        <button data-speed="64" title="As fast as possible (4)">max</button>
-      </div>
-      <div class="seg" role="group" aria-label="Tool">
-        <button data-tool="inspect" class="on" title="Click a creature to follow it (I)">Inspect</button>
-        <button data-tool="feed" title="Click & drag to sprinkle plankton (F)">Feed</button>
-        <button data-tool="meteor" title="Click to drop a meteor (M)">Meteor</button>
-        <button data-tool="reef" title="Drag to build reef. Shift-drag erases (R)">Reef</button>
-      </div>
-    </section>
-
-    <section class="stats">
-      <div><span id="sTick">0</span><label>tick</label></div>
-      <div><span id="sPop">0</span><label>organisms</label></div>
-      <div><span id="sSpecies">0</span><label>species</label></div>
-      <div><span id="sGen">0</span><label>generations</label></div>
-      <div><span id="sFood">0</span><label>plankton</label></div>
-      <div><span id="sKills">0</span><label>predations</label></div>
-    </section>
-
-    <section class="season" title="Plankton blooms in summer and dwindles in winter">
-      <div class="season-head"><span id="seasonName">spring</span><span id="seasonYear">year 1</span></div>
-      <div class="season-track"><i id="seasonDot"></i></div>
-    </section>
-
-    <section class="diet">
-      <div class="diet-bar"><i id="dHerb"></i><i id="dOmni"></i><i id="dCarn"></i></div>
-      <div class="diet-legend"><span class="h">grazers</span><span class="o">omnivores</span><span class="c">predators</span></div>
-    </section>
-
-    <section id="inspector" class="inspector empty">
-      <div class="hint">Click any creature to follow it and look inside its brain.</div>
-      <div class="detail">
-        <div class="who">
-          <span class="swatch" id="iSwatch"></span>
-          <div>
-            <div class="sp-name" id="iName"></div>
-            <div class="sub" id="iSub"></div>
-          </div>
-          <button class="x" id="iClose" title="Stop following (Esc)">×</button>
-        </div>
-        <div class="energy"><i id="iEnergy"></i></div>
-        <div class="sp-line" id="iSpecies"></div>
-        <dl class="traits" id="iTraits"></dl>
-        <div class="instincts-head" title="Found by putting this brain in synthetic test situations (food to one side, a threat approaching…) and reading its response">Instincts <span>probed from its brain</span></div>
-        <div class="instincts" id="iInstincts"></div>
-        <canvas id="brain" class="brain"></canvas>
-        <div class="legend"><span class="pos">excitatory</span> · <span class="neg">inhibitory</span> signals, live</div>
-        <details class="more" id="moreFold"><summary>More about it</summary><dl class="traits" id="iMore"></dl></details>
-        <button id="copyDna" class="wide" title="Copy this creature's genome as a shareable code">🧬 Copy DNA</button>
-      </div>
-    </section>
-
-    <section class="species">
-      <h2>Living species</h2>
-      <ul id="speciesList"></ul>
-    </section>
-
-    <details class="records fold" id="recordsFold">
-      <summary>Hall of fame</summary>
-      <dl id="records"></dl>
-    </details>
-
-    <details class="world-controls fold" id="worldFold" open>
-      <summary>World</summary>
-      <label>Plankton bloom <input type="range" id="foodRate" min="0.5" max="8" step="0.1" value="3" /><output id="foodRateOut">3.0</output></label>
-      <label>Seasons <input type="range" id="seasons" min="0" max="1" step="0.05" value="0.5" /><output id="seasonsOut">50%</output></label>
-      <label>Mutation <input type="range" id="mutation" min="0.1" max="3" step="0.1" value="1" /><output id="mutationOut">1.0×</output></label>
-      <div class="row reef-row">
-        <button id="splitOcean" title="Build two walls that divide the pool into isolated halves">🪨 Split the ocean</button>
-        <button id="clearReefs" title="Remove every reef">Clear reefs</button>
-      </div>
-      <label class="toggle" title="Species that crowd the pool risk outbreaks of disease. Sick creatures can't breed. This keeps any one species from taking over.">
-        <input type="checkbox" id="plagues" checked /> <span>Plagues on dominant species</span>
-      </label>
-      <label class="toggle" title="Show water temperature: blue is cold, red is hot. Vents are hot; toxic seeps show as murky clouds. (T)">
-        <input type="checkbox" id="tempMap" /> <span>Temperature map</span>
-      </label>
-      <label class="toggle" title="The camera follows whatever the Chronicle is talking about: new milestones, plagues, species on the rise. (A)">
-        <input type="checkbox" id="director" /> <span>Follow the action</span>
-      </label>
-      <div class="row">
-        <button id="releaseDna" title="Release creatures from a DNA code">🧬 Release DNA</button>
-        <button id="sound" title="Generative soundscape">🔇 Sound</button>
-        <button id="snapshot" title="Save the current view as a PNG">📷</button>
-      </div>
-      <div class="row">
-        <input id="seed" spellcheck="false" aria-label="World seed" title="World seed. Press Enter to start this world" />
-        <button id="newWorld" title="Start a fresh world" aria-haspopup="menu">New world ▾</button>
-        <button id="about" title="How it works (?)">?</button>
-      </div>
-      <div class="saved" id="saved"></div>
-    </details>
-  </aside>
-
-  <footer class="river">
+  <footer class="river" id="dock">
     <div class="river-head">
       <div class="tabs" role="tablist">
-        <button data-view="river" class="on" role="tab"><span class="lg">River of life</span><span class="sm">River</span></button>
-        <button data-view="tree" role="tab"><span class="lg">Tree of life</span><span class="sm">Tree</span></button>
-        <button data-view="traits" role="tab"><span class="lg">Trait drift</span><span class="sm">Traits</span></button>
+        <button data-view="river" class="on" role="tab">River of life</button>
+        <button data-view="tree" role="tab">Tree of life</button>
+        <button data-view="traits" role="tab">Trait drift</button>
         <button data-view="instincts" role="tab">Instincts</button>
         <button data-view="chronicle" role="tab">Chronicle</button>
       </div>
       <span class="river-hint" id="viewHint">every band is a species, thickness is population</span>
+      <button class="ctl icon tiny" id="dockToggle" title="Fold the history (H)" aria-expanded="true"><svg viewBox="0 0 12 12"><path d="M3 4.5l3 3 3-3" /></svg></button>
     </div>
     <canvas id="river"></canvas>
     <ol class="chronicle" id="chronicle" hidden></ol>
     <div class="river-tip" id="riverTip"></div>
   </footer>
 
-  <div class="toast" id="toast"></div>
+  <div class="popover" id="layersPop" role="menu" hidden>
+    <label class="toggle"><input type="checkbox" id="tempMap" /> <span><b>Temperature</b><small>cold water blue, hot water red (T)</small></span></label>
+    <label class="toggle"><input type="checkbox" id="contours" /> <span><b>Depth lines</b><small>a line every tenth of the way down (C)</small></span></label>
+    <label class="toggle"><input type="checkbox" id="director" /> <span><b>Follow the action</b><small>the camera goes wherever the news is (A)</small></span></label>
+  </div>
 
-  <div class="menu" id="scenarioMenu" role="menu" hidden></div>
+  <dialog id="worldDialog" class="sheet">
+    <form method="dialog">
+      <header class="sheet-head">
+        <h2>This world</h2>
+        <button value="close" class="ctl icon tiny" aria-label="Close"><svg viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6" /></svg></button>
+      </header>
+      <section>
+        <h3>Its name</h3>
+        <p class="note">Every world grows from its name: the same name gives the same sea.</p>
+        <div class="row">
+          <input id="seed" spellcheck="false" aria-label="World name" />
+          <button type="button" id="seedGo" class="on">Start this world</button>
+        </div>
+        <div class="saved" id="saved"></div>
+      </section>
+      <section>
+        <h3>The water</h3>
+        <label class="slider">Plankton <input type="range" id="foodRate" min="0.5" max="8" step="0.1" value="4.7" /><output id="foodRateOut">4.7</output></label>
+        <label class="slider">Seasons <input type="range" id="seasons" min="0" max="1" step="0.05" value="0.5" /><output id="seasonsOut">50%</output></label>
+        <label class="slider">Mutation <input type="range" id="mutation" min="0.1" max="3" step="0.1" value="1" /><output id="mutationOut">1.0×</output></label>
+        <label class="toggle"><input type="checkbox" id="plagues" checked /> <span><b>Plagues on crowded species</b><small>a species that crowds the sea risks outbreaks, so none takes over for good</small></span></label>
+      </section>
+      <section>
+        <h3>Interventions</h3>
+        <div class="row wrap">
+          <button type="button" id="splitOcean" title="Two walls divide the sea into isolated parts">Split the sea</button>
+          <button type="button" id="clearReefs" title="Remove every reef you built">Clear built reefs</button>
+          <button type="button" id="releaseDna" title="Release creatures from a DNA code">Release DNA</button>
+        </div>
+      </section>
+      <section>
+        <h3>A new world</h3>
+        <div class="scenarios" id="scenarioMenu" role="menu"></div>
+        <div class="classic" id="classicRow" hidden>
+          <p class="note" id="classicNote"></p>
+          <button type="button" id="resumeClassic">Return to your classic pool</button>
+        </div>
+      </section>
+    </form>
+  </dialog>
+
+  <div class="toast" id="toast" role="status"></div>
 
   <div class="coach" id="coach" role="status" hidden>
     <span class="coach-step" id="coachStep"></span>
     <div class="coach-text" id="coachText"></div>
     <div class="coach-actions">
       <button id="coachNext">Next</button>
-      <button id="coachSkip" title="Skip the tour">Skip tour</button>
+      <button id="coachSkip" title="Skip the tour">Skip the tour</button>
     </div>
   </div>
 
-  <dialog id="dnaDialog">
+  <dialog id="dnaDialog" class="sheet small">
     <form method="dialog">
-      <h2>Release DNA</h2>
-      <p>Paste a <b>tidepool DNA</b> code (copied from any creature's inspector, maybe from a friend's world). Eight individuals will be released at the centre of your view as an invasive species. See if they can make it.</p>
+      <header class="sheet-head"><h2>Release DNA</h2></header>
+      <p>Paste a <b>tidepool DNA</b> code, copied from any creature's inspector, maybe in a friend's world. Eight individuals are released in the middle of your view as an invasive species. See if they make it.</p>
       <textarea id="dnaInput" rows="4" spellcheck="false" placeholder="TIDEPOOL-DNA:…"></textarea>
       <div class="dna-error" id="dnaError"></div>
       <div class="dlg-actions">
         <button value="cancel" formnovalidate>Cancel</button>
-        <button id="dnaGo" value="go" class="on">Release</button>
+        <button id="dnaGo" value="go" class="on">Release them</button>
       </div>
     </form>
   </dialog>
 
-  <dialog id="aboutDialog">
+  <dialog id="aboutDialog" class="sheet">
     <form method="dialog">
-      <h2>What am I looking at?</h2>
-      <p>Every creature in this pool has a <b>genome</b>: its body size, how far it can sense, where it sits between grazer and predator, and the 255 weights of a small recurrent <b>neural network</b> that controls it.</p>
-      <p>Nobody programmed their behaviour. Life begins as a single cell that can only steer toward food; everything else evolves. Each tick a creature senses the nearest plankton, its nearest neighbour, the nearest <b>threat</b> and <b>prey</b>, the kin around it, and (when it is ready to breed) the nearest willing mate. Its brain decides how to turn, how hard to swim, whether to <b>glow</b>, whether to bite and whether to mate. Glowing is a signal neighbours can see, so warning flashes or kin beacons can evolve. Swimming costs energy, and big bodies and keen senses cost more. A well-fed creature splits in two, or, if its genes incline it to sex, spawns with a nearby relative so its young mix both parents' genes. Every child carries a few <b>mutations</b>. Parasites spread by touch and adapt to the commonest immune types, one reason sex can pay off.</p>
-      <p>When a lineage drifts far enough from its ancestor it becomes a <b>new species</b>, with a new colour and a new name. Predators can't eat their own kind, only smaller creatures of other species. Plankton blooms in summer and dwindles in winter, around vents that slowly wander.</p>
+      <header class="sheet-head">
+        <h2>What am I looking at?</h2>
+        <button value="close" class="ctl icon tiny" aria-label="Close"><svg viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6" /></svg></button>
+      </header>
+      <p>An enclosed sea, grown from its name: coasts and islands, coral reefs and seagrass meadows in the shallows, kelp forests on the cooler slopes, boulder fields whose crevices only small bodies fit into, and a deep basin cut by a trench where hot vents smoke. Geysers rumble and burst. Now and then a whale's carcass sinks to the floor and feeds scavengers for months. Currents run along the coasts; day turns to night, and summer to winter.</p>
+      <p>Every creature has a <b>genome</b>: its size, how far it senses, where it sits between grazer and predator, its defences, and the weights of a small recurrent <b>neural network</b> that steers it. Nobody programmed their behaviour. Life begins as a single cell by a vent that can only steer toward food; everything else evolves: grazing, hunting and ambushes, hiding in kelp and crevices, schooling, signalling, cannibalism in lean times, fights, mating.</p>
+      <p>Each moment a creature senses its surroundings (food, neighbours, threats and prey, kin, mates, warmth and toxins, cover, the smell of food and of blood, daylight, depth, the current) and its brain decides how to swim, whether to bite, glow, mate, give, clean, fight, puff up or carry a pebble. A well-fed creature splits in two, or spawns with a relative. Every child carries a few <b>mutations</b>. When a lineage drifts far enough it becomes a <b>new species</b>, with its own colour, body and name.</p>
       <h3>Controls</h3>
       <ul>
-        <li><b>Drag</b> to pan, <b>scroll</b> or pinch to zoom, <b>double-click</b> to dive in. Zoom all the way out to see the whole pool.</li>
+        <li><b>Drag</b> to pan, <b>scroll</b> or pinch to zoom, <b>double-click</b> to dive in. The minimap shows the whole sea: click it to look somewhere else.</li>
         <li><b>Click</b> a creature to follow it and watch its brain fire. When it dies, the camera follows its child.</li>
-        <li><b>Feed</b> paints plankton. <b>Meteor</b> causes a local mass extinction. <b>Reef</b> builds rock that nothing can cross (Shift-drag erases).</li>
-        <li><b>Split the ocean</b> walls the pool into two isolated halves. Cut off from each other, the populations drift apart into separate species, as happens on islands and across mountain ranges.</li>
-        <li>When one species crowds the pool, a <b>plague</b> (✷) may break out. Sick creatures can't breed and slowly weaken. Survivors gain immunity.</li>
-        <li>Marks along the top of the charts record history: ☄ meteors, ✷ plagues, ▼ crashes, ★ milestones.</li>
-        <li><b>Copy DNA</b> from any creature, then <b>Release DNA</b> in another world to introduce an invasive species.</li>
-        <li>Below the pool: the <b>river</b> (populations), the <b>tree</b> (who descended from whom), <b>trait drift</b> (how genes change) and <b>instincts</b> (how behaviour evolves).</li>
-        <li>Instincts are found by <b>probing</b> each brain with test situations, such as food on the left or a predator on the right, and watching how it reacts. Nobody tells creatures to chase food or flee. Watch those instincts appear and fade.</li>
-        <li><b>Space</b> pause · <b>1–4</b> speed · <b>I / F / M / R</b> tools · <b>T</b> temperature map · <b>A</b> follow the action · <b>+ − 0</b> zoom · <b>Esc</b> stop following</li>
-        <li>Your pool saves itself in this browser. The <b>seed</b> makes a fresh world reproducible.</li>
+        <li>The <b>field guide</b> lists the living species. Hover one to see where it lives; click it to follow its eldest.</li>
+        <li><b>Feed</b> sprinkles plankton. <b>Meteor</b> strikes. <b>Reef</b> builds rock that nothing crosses (Shift-drag erases).</li>
+        <li><b>Layers</b> show the temperature and the depth. <b>Follow the action</b> lets the camera chase the news.</li>
+        <li>Below the sea: the <b>river</b> (populations), the <b>tree</b> (who descended from whom), <b>trait drift</b>, <b>instincts</b> (found by probing every brain with test situations) and the <b>chronicle</b>.</li>
+        <li><kbd>Space</kbd> pause · <kbd>1</kbd>–<kbd>4</kbd> speed · <kbd>I</kbd> <kbd>F</kbd> <kbd>M</kbd> <kbd>R</kbd> tools · <kbd>T</kbd> temperature · <kbd>C</kbd> depth lines · <kbd>A</kbd> follow the action · <kbd>G</kbd> field guide · <kbd>H</kbd> history · <kbd>W</kbd> this world · <kbd>+</kbd> <kbd>−</kbd> <kbd>0</kbd> zoom · <kbd>Esc</kbd> stop following</li>
+        <li>Your sea saves itself in this browser. Its <b>name</b> makes it reproducible: share the address and a friend gets the same sea.</li>
       </ul>
-      <button class="close">Dive in</button>
+      <div class="dlg-actions"><button class="on" value="close">Dive in</button></div>
     </form>
   </dialog>
   <script type="module" src="src/main.js?v=202612201246"></script>

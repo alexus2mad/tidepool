@@ -553,5 +553,92 @@ for (const [L_IN, L_OUT, map, label] of [
   check('keen eyes see a still creature in kelp that ordinary eyes miss', look(1) && !look(0));
 }
 
+// 30. the ocean: an enclosed sea from the seed, with shores, crevices, currents, day and night, geysers and whale falls
+{
+  const OCEAN = { ocean: true, width: 4800, height: 2700 };
+  const O = new World(77, OCEAN, { empty: true });
+  const O2 = new World(77, OCEAN, { empty: true });
+  const O3 = new World(78, OCEAN, { empty: true });
+  const sum = (t) => { let h = 0; for (let i = 0; i < t.depth.length; i += 97) h = (h * 31 + Math.round(t.depth[i] * 1000)) | 0; return h; };
+  check('the same name grows the same sea, another name another', sum(O.terrain) === sum(O2.terrain) && sum(O.terrain) !== sum(O3.terrain));
+  check('the sea is bounded: nothing wraps', O.wrapDx(4000) === 4000 && O.wrapX(-50) === 1 && new World(5).wrapDx(2900) !== 2900);
+  let water = 0, land = 0;
+  for (let i = 0; i < O.terrain.sdf.length; i += 7) (O.terrain.sdf[i] > 0 ? water++ : land++);
+  check('mostly water, with coasts and islands', water / (water + land) > 0.65 && land / (water + land) > 0.1, `${Math.round((100 * water) / (water + land))}% water`);
+  // a creature swimming at the shore cannot get onto it
+  const T = O.terrain;
+  let shore = null;
+  for (let y = 300; y < 2400 && !shore; y += 37) for (let x = 300; x < 4500; x += 41) if (T.sdfAt(x, y) > 6 && T.sdfAt(x, y) < 14 && T.depthAt(x, y) < 0.15) { shore = { x, y }; break; }
+  T.sdfGrad(shore.x, shore.y);
+  const g0 = randomGenome(O.rng);
+  g0.w.fill(0);
+  g0.w[outputBiasIndex(OUT.thrust)] = 5;
+  g0.size = 3;
+  const swimmer = O.spawnCreature(g0, { x: shore.x, y: shore.y, angle: Math.atan2(-T.gy, -T.gx), energy: 60 });
+  let minGap = Infinity;
+  for (let i = 0; i < 120; i++) {
+    O.step();
+    minGap = Math.min(minGap, T.sdfAt(swimmer.x, swimmer.y) - swimmer.radius);
+  }
+  check('rock and shore are solid: a creature swimming at them stays in the water', minGap > -1.5, `closest ${minGap.toFixed(2)} px`);
+  // crevices are narrow: only small bodies fit
+  const crev = [];
+  for (let i = 0; i < T.encl.length; i++) if (T.encl[i] >= 0.38 * 255 && T.sdf[i] > 0) crev.push(T.sdf[i]);
+  crev.sort((a, b) => a - b);
+  check('crevices between the rocks are narrow (small bodies only)', crev.length > 200 && crev[crev.length >> 1] < 9, `${crev.length} crevice cells, median gap ${crev[crev.length >> 1]?.toFixed(1)} px`);
+  // day and night
+  O.tick = Math.round(O.opts.dayLength * 0.25);
+  const noon = O.daylight();
+  O.tick = Math.round(O.opts.dayLength * 0.75);
+  const midnight = O.daylight();
+  O.light = midnight;
+  const seeNight = O.sightAt(shore.x, shore.y);
+  O.light = noon;
+  const seeDay = O.sightAt(shore.x, shore.y);
+  check('day and night: sunlight, and eyes see less in the dark', noon > 0.95 && midnight < 0.05 && seeNight < seeDay * 0.6, `noon ${noon.toFixed(2)}, midnight ${midnight.toFixed(2)}`);
+  // the currents pile nothing up (divergence-free)
+  O.flow.update(0);
+  let div = 0, mag = 0, n = 0;
+  for (let y = 400; y < 2300; y += 53) for (let x = 400; x < 4400; x += 61) {
+    if (T.sdfAt(x, y) < 300) continue;
+    O.flow.at(x + 20, y); const ux = O.flow.fx; O.flow.at(x - 20, y); const ux0 = O.flow.fx;
+    O.flow.at(x, y + 20); const vy = O.flow.fy; O.flow.at(x, y - 20); const vy0 = O.flow.fy;
+    O.flow.at(x, y); mag += Math.hypot(O.flow.fx, O.flow.fy);
+    div += Math.abs(ux - ux0 + vy - vy0) / 40;
+    n++;
+  }
+  check('currents are divergence-free (no sinks where plankton piles up)', n > 50 && div / n < (mag / n) * 0.02, `|div| ${(div / n).toExponential(1)} vs speed ${(mag / n).toFixed(3)}`);
+  // a geyser erupts: it throws creatures outward and leaves nutrients
+  const G = new World(79, OCEAN);
+  const gy = G.geysers[0];
+  gy.next = G.tick + 1;
+  const g1 = randomGenome(G.rng);
+  g1.w.fill(0);
+  const near = G.spawnCreature(g1, { x: gy.x + 60, y: gy.y, energy: 50 });
+  const d0 = Math.hypot(near.x - gy.x, near.y - gy.y);
+  for (let i = 0; i < 40; i++) G.step();
+  const d1 = near.alive ? Math.hypot(near.x - gy.x, near.y - gy.y) : Infinity;
+  G.rebuildSources();
+  check('a geyser erupts: its blast throws creatures outward and nutrients pour out', d1 > d0 + 10 && !!gy.fed && G.sources.some((q) => q.kind === 3), `pushed ${(d1 - d0).toFixed(0)} px`);
+  // a whale falls and feeds scavengers with meat
+  G.nextWhale = G.tick;
+  G.maybeWhaleFall();
+  const wh = G.whales[G.whales.length - 1];
+  const meatNear = () => G.food.filter((f) => f.alive && f.t === 2 && Math.hypot(f.x - wh.x, f.y - wh.y) < wh.len).length;
+  const meatBefore = meatNear();
+  for (let i = 0; i < 300; i++) G.step();
+  check('a whale fall leaks meat for scavengers', !!wh && meatNear() > meatBefore + 30, `${meatNear() - meatBefore} meat pellets near it`);
+  // an ocean world saves and restores, shores and all
+  for (let i = 0; i < 200; i++) G.step();
+  const back = World.deserialize(JSON.parse(JSON.stringify(G.serialize())));
+  check('an ocean world saves and restores (its sea, geysers and whale falls)', back.bounded && sum(back.terrain) === sum(G.terrain) && back.geysers.length === G.geysers.length && back.whales.length === G.whales.length && back.creatures.length === G.creatures.length);
+  // the ocean senses start silent in a brain from before them
+  const old = new Float32Array(66 * N_HID + (N_HID + 1) * N_OUT).map((_, i) => (i % 7) - 3);
+  const mw = migrateWeights(old);
+  let silent = true;
+  for (let h = 0; h < N_HID; h++) for (let i = 66; i < N_IN; i++) if (mw[h * N_IN + i] !== 0) silent = false;
+  check('brains from before the ocean keep their behaviour (new senses start at zero)', N_IN === 72 && silent);
+}
+
 console.log(failed ? `\n${failed} check(s) failed` : '\nall feature checks passed');
 process.exit(failed ? 1 : 0);

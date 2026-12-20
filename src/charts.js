@@ -27,7 +27,7 @@ const MARK_STYLE = {
 export function drawMarks(ctx, world, t0, t1, xOf, h) {
   if (!world.marks || t1 <= t0) return [];
   const placed = [];
-  ctx.font = '10px system-ui, sans-serif';
+  ctx.font = '11px "Alegreya Sans", system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
   for (const m of world.marks) {
@@ -63,7 +63,7 @@ export class SpeciesRiver {
     const hist = world.history;
     if (hist.length < 2) {
       ctx.fillStyle = 'rgba(200,230,240,0.35)';
-      ctx.font = '12px system-ui, sans-serif';
+      ctx.font = '12.5px "Alegreya Sans", system-ui, sans-serif';
       ctx.fillText('The river of life fills in as time passes…', 12, h / 2 + 4);
       this.layout = null;
       return;
@@ -153,7 +153,7 @@ export class SpeciesRiver {
 
     // time axis
     ctx.fillStyle = 'rgba(200,230,240,0.45)';
-    ctx.font = '10px ui-monospace, monospace';
+    ctx.font = '11px "Alegreya Sans", system-ui, sans-serif';
     ctx.textAlign = 'right';
     ctx.fillText(`t=${hist[N - 1].tick.toLocaleString()}`, w - 4, h - 3);
     ctx.textAlign = 'left';
@@ -251,7 +251,7 @@ export function drawBrain(canvas, c, hue) {
     ctx.stroke();
   };
 
-  ctx.font = '9px ui-monospace, monospace';
+  ctx.font = '10.5px "Alegreya Sans", system-ui, sans-serif';
   ctx.textBaseline = 'middle';
   // label each input when there is room, otherwise each group of senses
   const roomy = step >= 9;
@@ -342,7 +342,7 @@ export class TreeOfLife {
     }
     if (!nodes.length) {
       ctx.fillStyle = 'rgba(200,230,240,0.35)';
-      ctx.font = '12px system-ui, sans-serif';
+      ctx.font = '12.5px "Alegreya Sans", system-ui, sans-serif';
       ctx.fillText('The tree of life grows as species establish themselves…', 12, h / 2 + 4);
       this.layout = null;
       return;
@@ -423,7 +423,7 @@ export class TreeOfLife {
     ctx.lineWidth = 1;
 
     // labels for the living, where there is room
-    ctx.font = 'italic 10.5px Fraunces, Georgia, serif';
+    ctx.font = 'italic 11.5px Alegreya, Georgia, serif';
     ctx.textBaseline = 'middle';
     let lastY = -99;
     const living = order.filter((s) => s.extinct === null).sort((a, b) => rowOf.get(a.id) - rowOf.get(b.id));
@@ -501,7 +501,7 @@ export class TraitChart {
     const hist = world.history.filter((s) => s.tr);
     if (hist.length < 2) {
       ctx.fillStyle = 'rgba(200,230,240,0.35)';
-      ctx.font = '12px system-ui, sans-serif';
+      ctx.font = '12.5px "Alegreya Sans", system-ui, sans-serif';
       ctx.fillText('Trait drift appears after a few hundred ticks…', 12, h / 2 + 4);
       return;
     }
@@ -535,7 +535,7 @@ export class TraitChart {
     ctx.lineTo(plotW, h);
     ctx.fill();
 
-    ctx.font = '10.5px Inter, system-ui, sans-serif';
+    ctx.font = '11.5px "Alegreya Sans", system-ui, sans-serif';
     ctx.textBaseline = 'middle';
     // centred moving average: instantaneous behaviours like glow are noisy
     const win = Math.max(1, Math.round(N / 80));
@@ -618,6 +618,9 @@ const INSTINCT_COLORS = {
   puff: '#ffd36b',
   carry: '#b8c4c8',
   blood: '#e0505a',
+  nocturnal: '#8fa8ff',
+  shallows: '#7fe0b0',
+  drift: '#7cc8ff',
   school: '#c3a6ff',
   align: '#6fffd2',
   court: '#ff8fd0',
@@ -641,7 +644,7 @@ export class InstinctChart {
     const hist = world.history.filter((s) => s.ins);
     if (hist.length < 2) {
       ctx.fillStyle = 'rgba(200,230,240,0.35)';
-      ctx.font = '12px system-ui, sans-serif';
+      ctx.font = '12.5px "Alegreya Sans", system-ui, sans-serif';
       ctx.fillText('Instincts appear as brains are probed over time…', 12, h / 2 + 4);
       this.layout = null;
       return;
@@ -657,7 +660,7 @@ export class InstinctChart {
     // gridlines at 25/50/75%
     ctx.strokeStyle = 'rgba(200,230,240,0.07)';
     ctx.fillStyle = 'rgba(200,230,240,0.3)';
-    ctx.font = '9px ui-monospace, monospace';
+    ctx.font = '10.5px "Alegreya Sans", system-ui, sans-serif';
     for (const g of [0.25, 0.5, 0.75]) {
       ctx.beginPath();
       ctx.moveTo(0, y(g));
@@ -706,7 +709,7 @@ export class InstinctChart {
       ctx.fillStyle = color;
       ctx.fillRect(plotW + 12, ly - 1, 10, 2.5);
       ctx.fillStyle = 'rgba(200,230,240,0.75)';
-      ctx.font = '10.5px Inter, system-ui, sans-serif';
+      ctx.font = '11.5px "Alegreya Sans", system-ui, sans-serif';
       ctx.textBaseline = 'middle';
       ctx.fillText(ins.short, plotW + 28, ly);
       const last = hist[N - 1].ins[key];

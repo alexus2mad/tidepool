@@ -544,7 +544,7 @@ export const SCENARIOS = {
   },
   divided: {
     name: 'Divided ocean',
-    blurb: 'Two reef walls split the sea. Watch isolated halves become different worlds.',
+    blurb: 'Two reef walls split the sea. Watch isolated parts become different worlds.',
     opts: sea(),
     setup: (w) => w.splitOcean(),
   },
@@ -1312,6 +1312,7 @@ export class World {
         f.x += this.cx * 1.2;
         f.y += this.cy * 1.2;
         if (T.sdfAt(f.x, f.y) < 1) f.alive = false; // washed up on the rocks
+        else if (this.rocks.length) this.collideRocks(f, 1);
         continue;
       }
       f.x = (f.x + this.cx * 1.2 + W) % W;
@@ -3596,7 +3597,7 @@ export class World {
     let herb = 0, omni = 0, carn = 0;
     let size = 0, sense = 0, diet = 0, speed = 0, glow = 0, toxR = 0, tOpt = 0, learnG = 0, poisonG = 0, armourG = 0, growG = 0, bigness = 0, eyesG = 0;
     // instinct prevalence, from probing every brain (cached per genome)
-    const ins = { forage: 0, flee: 0, bolt: 0, hunt: 0, mob: 0, school: 0, align: 0, court: 0, share: 0, detox: 0, thermo: 0, scare: 0, alarm: 0, beacon: 0, hide: 0, ambush: 0, intercept: 0, dash: 0, wary: 0, smell: 0, spare: 0, fight: 0, retaliate: 0, help: 0, cleaner: 0, crowd: 0, cannibal: 0, puff: 0, carry: 0, blood: 0 };
+    const ins = { forage: 0, flee: 0, bolt: 0, hunt: 0, mob: 0, school: 0, align: 0, court: 0, share: 0, detox: 0, thermo: 0, scare: 0, alarm: 0, beacon: 0, hide: 0, ambush: 0, intercept: 0, dash: 0, wary: 0, smell: 0, spare: 0, fight: 0, retaliate: 0, help: 0, cleaner: 0, crowd: 0, cannibal: 0, puff: 0, carry: 0, blood: 0, nocturnal: 0, shallows: 0, drift: 0 };
     let grazers = 0, hunters = 0, sexuals = 0;
     const T = INSTINCT_THRESHOLD;
     for (const c of this.creatures) {
@@ -3656,9 +3657,12 @@ export class World {
       if (p.cannibal > T) ins.cannibal++;
       if (p.puff > T) ins.puff++;
       if (p.carry > T) ins.carry++;
+      if (p.nocturnal > T) ins.nocturnal++;
+      if (p.shallows > T) ins.shallows++;
+      if (p.drift > T) ins.drift++;
     }
     const n = Math.max(1, this.creatures.length);
-    for (const k of ['forage', 'bolt', 'school', 'align', 'share', 'detox', 'thermo', 'scare', 'alarm', 'beacon', 'dash', 'smell', 'fight', 'retaliate', 'help', 'cleaner', 'crowd', 'cannibal', 'puff', 'carry']) ins[k] /= n;
+    for (const k of ['forage', 'bolt', 'school', 'align', 'share', 'detox', 'thermo', 'scare', 'alarm', 'beacon', 'dash', 'smell', 'fight', 'retaliate', 'help', 'cleaner', 'crowd', 'cannibal', 'puff', 'carry', 'nocturnal', 'shallows', 'drift']) ins[k] /= n;
     ins.flee = grazers >= 5 ? ins.flee / grazers : null;
     ins.hunt = hunters >= 5 ? ins.hunt / hunters : null;
     ins.mob = hunters >= 5 ? ins.mob / hunters : null;
