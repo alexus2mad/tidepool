@@ -1643,6 +1643,9 @@ export class World {
 
   // A fight: the attacker pays for it, the one attacked is hurt (armour, a bush
   // and the attacker's size matter); if it dies, its body becomes food.
+  // (tested: letting the one attacked hit back, harder the bigger it is, cut
+  // fights by 40-60% but changed neither hunters nor body size, and creatures
+  // kept picking on bigger foes as often as before)
   fight(c, o) {
     c.attackCool = ATTACK_COOLDOWN;
     const s2 = c.size * c.size;
