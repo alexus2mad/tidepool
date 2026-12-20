@@ -2,7 +2,7 @@
 // host's snapshots, with just the parts the renderer, charts and panels read.
 // The Engine talks to the host in a Web Worker, or runs it on the page when
 // module workers are unavailable (old browsers, or a page opened from disk).
-import { CR } from './host.js?v=202612201903';
+import { CR } from './host.js?v=202612202142';
 
 const TAU = Math.PI * 2;
 
@@ -280,7 +280,7 @@ export class Engine {
     this.early = []; // everything sent before the first 'ready', replayed if the worker fails
     this.mode = 'worker';
     try {
-      this.worker = new Worker(new URL('./worker.js?v=202612201903', import.meta.url), { type: 'module' });
+      this.worker = new Worker(new URL('./worker.js?v=202612202142', import.meta.url), { type: 'module' });
       this.worker.onmessage = (e) => this.receive(e.data);
       this.worker.onerror = (e) => {
         if (!this.readySeen) {
@@ -298,7 +298,7 @@ export class Engine {
     this.mode = 'page';
     if (this.worker) this.worker.terminate();
     this.worker = null;
-    const { SimHost } = await import('./host.js?v=202612201903');
+    const { SimHost } = await import('./host.js?v=202612202142');
     this.host = new SimHost((m) => this.receive(m));
     const replay = [...this.early, ...this.queue];
     this.queue = [];

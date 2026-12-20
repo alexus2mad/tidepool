@@ -100,19 +100,22 @@ for (const [L_IN, L_OUT, map, label] of [
   [48, 9, (i) => i, 'v3 cover'],
   [52, 10, (i) => i, 'v3 chase'],
   [63, 13, (i) => i, 'v3 pebbles'],
+  [66, 13, (i) => i, 'v3 blood'],
+  [72, 13, (i) => i, 'v3 ocean (10 neurons)'],
 ]) {
-  const legacy = new Float32Array(L_IN * N_HID + (N_HID + 1) * L_OUT).map(() => Math.random() * 2 - 1);
+  const L_HID = 10; // every brain before the six new neurons
+  const legacy = new Float32Array(L_IN * L_HID + (L_HID + 1) * L_OUT).map(() => Math.random() * 2 - 1);
   const legacyThink = (w, input, out) => {
-    const hid = new Float32Array(N_HID);
+    const hid = new Float32Array(L_HID);
     let k = 0;
-    for (let h = 0; h < N_HID; h++) {
+    for (let h = 0; h < L_HID; h++) {
       let s = 0;
       for (let i = 0; i < L_IN; i++) s += input[i] * w[k++];
       hid[h] = Math.tanh(s);
     }
     for (let o = 0; o < L_OUT; o++) {
       let s = w[k++];
-      for (let h = 0; h < N_HID; h++) s += hid[h] * w[k++];
+      for (let h = 0; h < L_HID; h++) s += hid[h] * w[k++];
       out[o] = Math.tanh(s);
     }
   };
@@ -633,11 +636,43 @@ for (const [L_IN, L_OUT, map, label] of [
   const back = World.deserialize(JSON.parse(JSON.stringify(G.serialize())));
   check('an ocean world saves and restores (its sea, geysers and whale falls)', back.bounded && sum(back.terrain) === sum(G.terrain) && back.geysers.length === G.geysers.length && back.whales.length === G.whales.length && back.creatures.length === G.creatures.length);
   // the ocean senses start silent in a brain from before them
-  const old = new Float32Array(66 * N_HID + (N_HID + 1) * N_OUT).map((_, i) => (i % 7) - 3);
+  const old = new Float32Array(66 * 10 + 11 * N_OUT).map((_, i) => (i % 7) - 3);
   const mw = migrateWeights(old);
   let silent = true;
   for (let h = 0; h < N_HID; h++) for (let i = 66; i < N_IN; i++) if (mw[h * N_IN + i] !== 0) silent = false;
-  check('brains from before the ocean keep their behaviour (new senses start at zero)', N_IN === 72 && silent);
+  // and the six new hidden neurons start silent: nothing in, nothing out
+  for (let h = 10; h < N_HID; h++) {
+    for (let i = 0; i < N_IN; i++) if (mw[h * N_IN + i] !== 0) silent = false;
+    for (let o = 0; o < N_OUT; o++) if (mw[outputBiasIndex(o) + 1 + h] !== 0) silent = false;
+  }
+  check('brains from before the ocean and the bigger brain keep their behaviour (new senses and neurons start silent)', N_IN === 72 && N_HID === 16 && silent);
+}
+
+// 31. feeding never switches off the sea's own plankton; what nobody eats decays; plagues weaken rather than kill
+{
+  // a world with plankton at its cap and nobody to eat it: a big pile of fed plankton must not stop growth
+  const F = new World(91, {}, { empty: true });
+  const cap = F.opts.maxFood * F.areaScale;
+  while (F.food.length < cap) F.spawnPellet();
+  for (let i = 0; i < 2000; i++) F.feed(1500, 900, 12);
+  const fedAt = F.tick;
+  const fedNow = F.fedCount;
+  // eat (remove) natural plankton by hand, as creatures would, and see whether it grows back
+  let removed = 0;
+  for (const f of F.food) if (!f.fed && f.alive && removed < 1000) { f.alive = false; removed++; }
+  for (let i = 0; i < 400; i++) F.step();
+  const regrown = F.food.filter((f) => f.alive && !f.fed && f.born > fedAt).length;
+  check('feeding never stops the sea\'s own plankton growing', fedNow > 20000 && regrown > 500, `${fedNow} fed pellets, ${regrown} natural ones grew back`);
+  const soon = F.food.filter((f) => f.alive && f.fed).length;
+  for (let i = 0; i < 6000; i++) F.step();
+  const later = F.food.filter((f) => f.alive && f.fed).length;
+  check('plankton sprinkled by the Feed tool decays if nothing eats it', soon > 20000 && later === 0 && F.fedCount === 0, `${soon} after 400 ticks, ${later} after 6400`);
+  // saves remember which plankton was sprinkled
+  for (let i = 0; i < 50; i++) F.feed(800, 500, 12);
+  const back = World.deserialize(JSON.parse(JSON.stringify(F.serialize())));
+  check('saves remember sprinkled plankton', back.fedCount === F.food.filter((f) => f.alive && f.fed).length && back.fedCount > 0, `${back.fedCount}`);
+  // a plague weakens: it drains about a third of a body's reserves over its course, not nearly all of them
+  check('a plague weakens rather than kills (and old saves get the gentler one)', F.opts.plagueDrain * 700 < 0.4 && World.deserialize({ ...JSON.parse(JSON.stringify(F.serialize())), opts: { ...F.opts, plagueDrain: 0.0013 } }).opts.plagueDrain < 0.001);
 }
 
 console.log(failed ? `\n${failed} check(s) failed` : '\nall feature checks passed');

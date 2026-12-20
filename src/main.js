@@ -1,14 +1,14 @@
-import { genomeToDNA, dnaToGenome, dietWord, SCENARIOS } from './sim.js?v=202612201903';
-import { Engine } from './view.js?v=202612201903';
-import { Renderer } from './render.js?v=202612201903';
-import { SpeciesRiver, TreeOfLife, TraitChart, InstinctChart, drawBrain, markAt } from './charts.js?v=202612201903';
-import { probe, INSTINCTS, INSTINCT_THRESHOLD } from './probe.js?v=202612201903';
-import { Soundscape } from './sound.js?v=202612201903';
-import { hashString } from './rng.js?v=202612201903';
-import { drawAlmanac, partOfDay } from './almanac.js?v=202612201903';
-import { FieldGuide } from './fieldguide.js?v=202612201903';
-import { Minimap } from './minimap.js?v=202612201903';
-import { drawPortrait } from './bodies.js?v=202612201903';
+import { genomeToDNA, dnaToGenome, dietWord, SCENARIOS } from './sim.js?v=202612202142';
+import { Engine } from './view.js?v=202612202142';
+import { Renderer } from './render.js?v=202612202142';
+import { SpeciesRiver, TreeOfLife, TraitChart, InstinctChart, drawBrain, markAt } from './charts.js?v=202612202142';
+import { probe, INSTINCTS, INSTINCT_THRESHOLD } from './probe.js?v=202612202142';
+import { Soundscape } from './sound.js?v=202612202142';
+import { hashString } from './rng.js?v=202612202142';
+import { drawAlmanac, partOfDay } from './almanac.js?v=202612202142';
+import { FieldGuide } from './fieldguide.js?v=202612202142';
+import { Minimap } from './minimap.js?v=202612202142';
+import { drawPortrait } from './bodies.js?v=202612202142';
 
 const $ = (id) => document.getElementById(id);
 // The app never scrolls as a page; if focus or anything else nudges it sideways, snap back.
@@ -865,6 +865,7 @@ function updateInspector() {
     ['toxins', `${Math.round(c.toxHere * 100)}% here · resists ${Math.round(c.genome.tox * 100)}%`],
     ['in its body', c.burden > 0.03 ? `${Math.round(c.burden * 100)}% toxic` : 'clean'],
     ['learns', c.genome.learn < 0.02 ? 'no: pure instinct' : `${Math.round(c.genome.learn * 100)}% · rewired ${Math.round(world.learnedShift(c) * 100)}%`],
+    ['memory', (() => { const n = c.genome.leak ? Array.from(c.genome.leak).filter((v) => v > 0.3).length : 0; return n ? `${n} slow neuron${n > 1 ? 's' : ''}: holds on to what it sensed a moment ago` : 'none: lives in the moment'; })()],
   ];
   const dl = (rows) => rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
   $('iTraits').innerHTML = dl(vitals);

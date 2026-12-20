@@ -2,8 +2,8 @@
 // name, what it eats, where it lives, whether it is rising or falling, and a
 // line of its recent numbers. Plates are kept and updated in place (their
 // portraits are drawn once), and reordered as the species rise and fall.
-import { drawPortrait } from './bodies.js?v=202612201903';
-import { HAB_NAMES } from './terrain.js?v=202612201903';
+import { drawPortrait } from './bodies.js?v=202612202142';
+import { HAB_NAMES } from './terrain.js?v=202612202142';
 
 const dietWord = (d) => (d > 0.6 ? 'predator' : d > 0.3 ? 'omnivore' : 'grazer');
 

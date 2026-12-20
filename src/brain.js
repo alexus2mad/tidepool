@@ -1,4 +1,5 @@
-// A tiny recurrent neural net: inputs -> tanh hidden layer -> tanh outputs.
+// A tiny recurrent neural net: inputs -> tanh hidden layer (16 neurons, some of
+// them slow, so it has a short memory) -> tanh outputs.
 // Two outputs are fed back as "memory" inputs on the next tick, which lets
 // creatures evolve simple stateful behaviours (persistence, wandering, ambush).
 // One output is a bioluminescent signal that neighbours can perceive, so
@@ -35,7 +36,7 @@ export const INPUT_GROUP_NAMES = ['food', 'neighbour', 'threat', 'prey', 'self',
 export const OUTPUT_LABELS = ['turn', 'thrust', 'memory A', 'memory B', 'glow', 'bite', 'mate', 'give', 'clean', 'sprint', 'attack', 'puff', 'carry'];
 
 export const N_IN = INPUT_LABELS.length;
-export const N_HID = 10;
+export const N_HID = 16; // (10 before; the six added neurons start silent in older brains)
 export const N_OUT = OUTPUT_LABELS.length;
 export const N_WEIGHTS = N_IN * N_HID + (N_HID + 1) * N_OUT;
 
@@ -47,13 +48,84 @@ export const DEFAULT_BIAS = { [OUT.bite]: 1.5, [OUT.mate]: 1.5, [OUT.give]: -1.5
 export const V2_INPUTS = 23; // inputs that existed before v3; the rest start at zero weight
 export const V2_OUTPUTS = 5;
 
-export function think(w, input, hid, out) {
-  let k = 0;
-  for (let h = 0; h < N_HID; h++) {
-    let s = 0;
-    for (let i = 0; i < N_IN; i++) s += input[i] * w[k++];
-    hid[h] = Math.tanh(s);
+// Most senses are silent at any moment (no threat in sight, no mate, no
+// blood...), and silent ones are skipped: the same sums, in the same order.
+// A hidden neuron may also be slow: its leak (0..0.95, evolvable) is how much
+// of its last state it keeps, so it can hold on to what it sensed a moment ago.
+// A creature's sense weights never change during its life (learning only
+// touches its decisions), so it keeps them laid out sense by sense as well
+// (wT, worked out once): each active sense then adds into all the hidden
+// neurons in one tight loop. The sums come out exactly the same.
+export function transposeInputs(w, wT = new Float32Array(N_IN * N_HID)) {
+  for (let h = 0; h < N_HID; h++) for (let i = 0; i < N_IN; i++) wT[i * N_HID + h] = w[h * N_IN + i];
+  return wT;
+}
+const ACC = new Float64Array(N_HID);
+export function think(w, input, hid, out, leak, wT) {
+  if (wT && N_HID === 16) {
+    // (sixteen running sums kept in locals: about a third faster than an array)
+    let a0 = 0, a1 = 0, a2 = 0, a3 = 0, a4 = 0, a5 = 0, a6 = 0, a7 = 0, a8 = 0, a9 = 0, a10 = 0, a11 = 0, a12 = 0, a13 = 0, a14 = 0, a15 = 0;
+    for (let i = 0, b = 0; i < N_IN; i++, b += 16) {
+      const x = input[i];
+      if (x === 0) continue;
+      a0 += x * wT[b + 0];
+      a1 += x * wT[b + 1];
+      a2 += x * wT[b + 2];
+      a3 += x * wT[b + 3];
+      a4 += x * wT[b + 4];
+      a5 += x * wT[b + 5];
+      a6 += x * wT[b + 6];
+      a7 += x * wT[b + 7];
+      a8 += x * wT[b + 8];
+      a9 += x * wT[b + 9];
+      a10 += x * wT[b + 10];
+      a11 += x * wT[b + 11];
+      a12 += x * wT[b + 12];
+      a13 += x * wT[b + 13];
+      a14 += x * wT[b + 14];
+      a15 += x * wT[b + 15];
+    }
+    ACC[0] = a0;
+    ACC[1] = a1;
+    ACC[2] = a2;
+    ACC[3] = a3;
+    ACC[4] = a4;
+    ACC[5] = a5;
+    ACC[6] = a6;
+    ACC[7] = a7;
+    ACC[8] = a8;
+    ACC[9] = a9;
+    ACC[10] = a10;
+    ACC[11] = a11;
+    ACC[12] = a12;
+    ACC[13] = a13;
+    ACC[14] = a14;
+    ACC[15] = a15;
+  } else if (wT) {
+    ACC.fill(0);
+    for (let i = 0; i < N_IN; i++) {
+      const x = input[i];
+      if (x === 0) continue;
+      const base = i * N_HID;
+      for (let h = 0; h < N_HID; h++) ACC[h] += x * wT[base + h];
+    }
+  } else {
+    for (let h = 0; h < N_HID; h++) {
+      const row = h * N_IN;
+      let s = 0;
+      for (let i = 0; i < N_IN; i++) {
+        const x = input[i];
+        if (x !== 0) s += x * w[row + i];
+      }
+      ACC[h] = s;
+    }
   }
+  for (let h = 0; h < N_HID; h++) {
+    const a = Math.tanh(ACC[h]);
+    const l = leak ? leak[h] : 0;
+    hid[h] = l > 0 ? hid[h] * l + a * (1 - l) : a;
+  }
+  let k = N_IN * N_HID;
   for (let o = 0; o < N_OUT; o++) {
     let s = w[k++];
     for (let h = 0; h < N_HID; h++) s += hid[h] * w[k++];
@@ -64,31 +136,35 @@ export function think(w, input, hid, out) {
 // Brains from older versions are migrated with identical behaviour: senses
 // they never had get zero weights, outputs they never had get default biases.
 const LAYOUTS = [
-  { nIn: 20, nOut: 5, map: (i) => (i < 14 ? i : i + 3) }, // v1, before the prey sense (inserted at 14)
-  { nIn: 23, nOut: 5, map: (i) => i }, // v2, before social senses and choices
-  { nIn: 35, nOut: 9, map: (i) => i }, // v3, before the environment senses
-  { nIn: 41, nOut: 9, map: (i) => i }, // v3, before the bloom sense
-  { nIn: 42, nOut: 9, map: (i) => i }, // v3, before the alarm scent
-  { nIn: 45, nOut: 9, map: (i) => i }, // v3, before the cover senses
-  { nIn: 48, nOut: 9, map: (i) => i }, // v3, before sprinting
-  { nIn: 52, nOut: 10, map: (i) => i }, // v3, before smell, feelings and attack
-  { nIn: 63, nOut: 13, map: (i) => i }, // v3, before the smell of blood
-  { nIn: 66, nOut: 13, map: (i) => i }, // v3, before the ocean senses (daylight, depth, current, shallows)
+  { nIn: 20, nOut: 5, nHid: 10, map: (i) => (i < 14 ? i : i + 3) }, // v1, before the prey sense (inserted at 14)
+  { nIn: 23, nOut: 5, nHid: 10, map: (i) => i }, // v2, before social senses and choices
+  { nIn: 35, nOut: 9, nHid: 10, map: (i) => i }, // v3, before the environment senses
+  { nIn: 41, nOut: 9, nHid: 10, map: (i) => i }, // v3, before the bloom sense
+  { nIn: 42, nOut: 9, nHid: 10, map: (i) => i }, // v3, before the alarm scent
+  { nIn: 45, nOut: 9, nHid: 10, map: (i) => i }, // v3, before the cover senses
+  { nIn: 48, nOut: 9, nHid: 10, map: (i) => i }, // v3, before sprinting
+  { nIn: 52, nOut: 10, nHid: 10, map: (i) => i }, // v3, before smell, feelings and attack
+  { nIn: 63, nOut: 13, nHid: 10, map: (i) => i }, // v3, before the smell of blood
+  { nIn: 66, nOut: 13, nHid: 10, map: (i) => i }, // v3, before the ocean senses (daylight, depth, current, shallows)
+  { nIn: 72, nOut: 13, nHid: 10, map: (i) => i }, // v3, before the six new hidden neurons
 ];
 export function migrateWeights(w) {
   if (w.length === N_WEIGHTS) return w;
-  const L = LAYOUTS.find((l) => w.length === l.nIn * N_HID + (N_HID + 1) * l.nOut);
+  const L = LAYOUTS.find((l) => w.length === l.nIn * l.nHid + (l.nHid + 1) * l.nOut);
   if (!L) throw new Error('incompatible genome');
   const out = new Float32Array(N_WEIGHTS);
-  for (let h = 0; h < N_HID; h++) {
+  for (let h = 0; h < L.nHid; h++) {
     for (let i = 0; i < L.nIn; i++) out[h * N_IN + L.map(i)] = w[h * L.nIn + i];
   }
-  const oldOff = L.nIn * N_HID;
+  const oldOff = L.nIn * L.nHid;
   const newOff = N_IN * N_HID;
   for (let o = 0; o < N_OUT; o++) {
     const dst = newOff + o * (N_HID + 1);
-    if (o < L.nOut) out.set(w.subarray(oldOff + o * (N_HID + 1), oldOff + (o + 1) * (N_HID + 1)), dst);
-    else out[dst] = DEFAULT_BIAS[o] ?? 0;
+    if (o < L.nOut) {
+      const src = oldOff + o * (L.nHid + 1);
+      out[dst] = w[src]; // the bias
+      for (let h = 0; h < L.nHid; h++) out[dst + 1 + h] = w[src + 1 + h];
+    } else out[dst] = DEFAULT_BIAS[o] ?? 0;
   }
   return out;
 }

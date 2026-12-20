@@ -1,9 +1,9 @@
 // tidepool — simulation core. Pure logic, no DOM: runs in the browser and in Node.
-import { mulberry32, gauss, f32ToB64, b64ToF32, quantToB64, b64ToQuant } from './rng.js?v=202612201903';
-import { think, migrateWeights, N_IN, N_HID, N_OUT, N_WEIGHTS, IN, OUT, DEFAULT_BIAS, V2_INPUTS, V2_OUTPUTS, outputBiasIndex, N_BLOCKS, BLOCK_OF } from './brain.js?v=202612201903';
-import { makeSpeciesName } from './names.js?v=202612201903';
-import { probe, INSTINCT_THRESHOLD } from './probe.js?v=202612201903';
-import { Terrain, Flow, HAB } from './terrain.js?v=202612201903';
+import { mulberry32, gauss, f32ToB64, b64ToF32, quantToB64, b64ToQuant } from './rng.js?v=202612202142';
+import { think, transposeInputs, migrateWeights, N_IN, N_HID, N_OUT, N_WEIGHTS, IN, OUT, DEFAULT_BIAS, V2_INPUTS, V2_OUTPUTS, outputBiasIndex, N_BLOCKS, BLOCK_OF } from './brain.js?v=202612202142';
+import { makeSpeciesName } from './names.js?v=202612202142';
+import { probe, INSTINCT_THRESHOLD } from './probe.js?v=202612202142';
+import { Terrain, Flow, HAB } from './terrain.js?v=202612202142';
 
 export const DEFAULTS = {
   // a bigger ocean holds more creatures, and so more species (tested against 2400 x 1500)
@@ -19,7 +19,8 @@ export const DEFAULTS = {
   meatGain: 0.8,
   plagues: true, // dominant, crowded species suffer outbreaks of disease
   plagueTransmit: 0.18,
-  plagueDrain: 0.0013,
+  plagueDrain: 0.00045, // energy lost per tick while sick (times capacity): about a third of a body's reserves over an illness
+  // (it used to be 0.0013, nine tenths: in a sea where one species was nearly everyone, a plague killed nearly everyone)
   plagueShare: 0.35,
   plagueWindow: 3000,
   seasons: 0.5, // amplitude of the seasonal plankton cycle, 0..1
@@ -97,6 +98,7 @@ export const DEFAULTS = {
   nightSight: 0.45, // in the dark, eyes see strangers at this share of their daylight range (glowing ones stay visible)
   geysers: 4, // geysers on the sea floor (ocean): they rumble, then erupt in a burst of heat and nutrients
   whaleFalls: true, // now and then a whale's carcass sinks into deep water and feeds scavengers for a long time
+  youngGraze: true, // the young of every species graze like grazers, taking on their adult diet as they grow
 };
 
 const SPECIES_THRESHOLD = 1.35;
@@ -107,6 +109,7 @@ const TAU = Math.PI * 2;
 const SAVE_VERSION = 5; // v3 added the prey sense, v4 social senses and choices, v5 the environment; older saves are migrated
 const PLAGUE_DURATION = 700;
 const IMMUNITY = 3000;
+const FED_LIFE = 4000; // ticks plankton sprinkled by the Feed tool lasts if nothing eats it (it sinks and decays)
 // infection risk by number of immune loci that differ from the strain's target
 const IMM_RISK = [1, 0.4, 0.12, 0.04, 0.02];
 // Sex is broadcast spawning, as in most marine life: a ready creature that
@@ -263,14 +266,21 @@ const POISON = 0.5; // eating a fully toxic body costs this share of the prey's 
 // (Tested: plain reward-modulated Hebbian learning, with no exploration, could
 // only amplify what a creature already did; the learning gene stayed neutral
 // on the decision layer and was selected against on the whole brain.)
-const LEARN_RATE = 0.06; // weight change per unit of surprise and trace, at learn = 1
+const LEARN_RATE = 0.1; // weight change per unit of surprise and trace, at learn = 1 (0.06 before the brains grew)
 const EXPLORE = 0.3; // wobble (sd, in output units) at learn = 1
 const TRACE_DECAY = 0.9; // eligibility traces remember the last ~10 ticks of activity
 const PAIN_WEIGHT = 10; // energy lost to the world hurts more than food pleases
 const FORGET = 0.0005; // learned changes fade back toward instinct (half-life ~1400 ticks)
 const LEARN_COST = 0.005; // basal cost of a fully plastic brain
-// Plastic weights: the bias and hidden connections of the turn and thrust outputs.
-const LEARN_OUTS = [OUT.turn, OUT.thrust];
+// Plastic weights: the bias and hidden connections of the turn, thrust, sprint and bite
+// outputs (when to dash and what to bite can be learned too, as well as where to swim)
+const LEARN_OUTS = [OUT.turn, OUT.thrust, OUT.sprint, OUT.bite];
+// cheap wobbles for learners: a table of normal deviates, picked at random
+const GAUSS_TABLE = (() => {
+  const r = mulberry32(20261220);
+  return Float32Array.from({ length: 1024 }, () => gauss(r));
+})();
+const WREF = 863; // weights counted for genetic distance as in the brain before it grew (so species split as before)
 const PLASTIC = Int32Array.from(LEARN_OUTS.flatMap((o) => Array.from({ length: N_HID + 1 }, (_, k) => outputBiasIndex(o) + k)));
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
@@ -364,6 +374,7 @@ export function randomGenome(rng) {
     armour: 0,
     grow: 0.04,
     eyes: 0,
+    leak: new Float32Array(N_HID),
   };
 }
 
@@ -387,11 +398,11 @@ export function firstCellGenome(rng) {
   w[2 * N_IN + IN.toxinDir] = 2.0;
   w[outputBiasIndex(OUT.turn) + 1 + 2] = -1.0;
   // born by a hot vent, it is comfortable in warm water
-  return { w, size: 3.4, sense: 95, diet: 0.08, osc: 0.03 + rng() * 0.03, sexual: 0, imm: (rng() * 256) | 0, tOpt: 0.65, tWidth: 0.2, tox: 0, learn: 0, poison: 0, armour: 0, grow: 0.04, eyes: 0 };
+  return { w, size: 3.4, sense: 95, diet: 0.08, osc: 0.03 + rng() * 0.03, sexual: 0, imm: (rng() * 256) | 0, tOpt: 0.65, tWidth: 0.2, tox: 0, learn: 0, poison: 0, armour: 0, grow: 0.04, eyes: 0, leak: new Float32Array(N_HID) };
 }
 
 export function cloneGenome(g) {
-  return { w: new Float32Array(g.w), size: g.size, sense: g.sense, diet: g.diet, osc: g.osc, sexual: g.sexual, imm: g.imm, tOpt: g.tOpt, tWidth: g.tWidth, tox: g.tox, learn: g.learn, poison: g.poison ?? 0, armour: g.armour ?? 0, grow: g.grow ?? 0.04, eyes: g.eyes ?? 0 };
+  return { w: new Float32Array(g.w), size: g.size, sense: g.sense, diet: g.diet, osc: g.osc, sexual: g.sexual, imm: g.imm, tOpt: g.tOpt, tWidth: g.tWidth, tox: g.tox, learn: g.learn, poison: g.poison ?? 0, armour: g.armour ?? 0, grow: g.grow ?? 0.04, eyes: g.eyes ?? 0, leak: g.leak ? Float32Array.from(g.leak) : new Float32Array(N_HID) };
 }
 
 export function mutate(g, rng, rate) {
@@ -415,6 +426,11 @@ export function mutate(g, rng, rate) {
   if (rng() < 0.2 * rate) c.armour = clamp(c.armour + gauss(rng) * 0.05, 0, 1);
   if (rng() < 0.2 * rate) c.grow = clamp(c.grow + gauss(rng) * 0.02, 0, 0.3);
   if (rng() < 0.2 * rate) c.eyes = clamp((c.eyes ?? 0) + gauss(rng) * 0.05, 0, 1);
+  // a hidden neuron may become slower or quicker (a short memory)
+  if (rng() < 0.25 * rate) {
+    const h = (rng() * N_HID) | 0;
+    c.leak[h] = clamp(c.leak[h] + gauss(rng) * 0.15, 0, 0.95);
+  }
   if (rng() < 0.02 * rate) {
     const k = ((rng() * 4) | 0) * 2;
     c.imm = (c.imm & ~(3 << k)) | (((rng() * 4) | 0) << k);
@@ -428,6 +444,7 @@ export function mutate(g, rng, rate) {
 export function crossover(a, b, rng, mode = 'blocks') {
   const w = new Float32Array(N_WEIGHTS);
   const aw = a.w, bw = b.w;
+  let pick = null;
   if (mode === 'blend') {
     // polygenic inheritance: each weight near the parents' midpoint, with
     // scatter that grows with how much the parents differ
@@ -436,7 +453,7 @@ export function crossover(a, b, rng, mode = 'blocks') {
       w[i] = (aw[i] + bw[i]) * 0.5 + (d === 0 ? 0 : gauss(rng) * Math.abs(d) * 0.25);
     }
   } else {
-    const pick = new Uint8Array(N_BLOCKS);
+    pick = new Uint8Array(N_BLOCKS);
     for (let k = 0; k < N_BLOCKS; k++) pick[k] = rng() < 0.5 ? 1 : 0;
     for (let i = 0; i < N_WEIGHTS; i++) w[i] = pick[BLOCK_OF[i]] ? bw[i] : aw[i];
   }
@@ -459,6 +476,10 @@ export function crossover(a, b, rng, mode = 'blocks') {
     armour: either(a.armour ?? 0, b.armour ?? 0),
     grow: either(a.grow ?? 0.04, b.grow ?? 0.04),
     eyes: either(a.eyes ?? 0, b.eyes ?? 0),
+    leak: Float32Array.from({ length: N_HID }, (_, h) => {
+      const la = a.leak ? a.leak[h] : 0, lb = b.leak ? b.leak[h] : 0;
+      return pick ? (pick[h] ? lb : la) : (la + lb) / 2;
+    }),
   };
 }
 
@@ -468,29 +489,36 @@ export function immMismatch(a, b) {
   return (x & 3 ? 1 : 0) + (x & 12 ? 1 : 0) + (x & 48 ? 1 : 0) + (x & 192 ? 1 : 0);
 }
 
+function leakDistance(a, b) {
+  if (!a.leak || !b.leak) return 0;
+  let d = 0;
+  for (let h = 0; h < N_HID; h++) d += Math.abs(a.leak[h] - b.leak[h]);
+  return (d / N_HID) * 0.6;
+}
+
 // A cheaper estimate (every third weight) for comparing whole populations.
 function quickDistance(a, b) {
   const aw = a.w, bw = b.w;
   let s = 0;
   let n = 0;
   for (let i = 0; i < N_WEIGHTS; i += 3, n++) s += Math.abs(aw[i] - bw[i]);
-  return (s / n) * 2.2 + Math.abs(a.size - b.size) / 2.5 + Math.abs(a.sense - b.sense) / 70 + Math.abs(a.diet - b.diet) * 3 + Math.abs(a.tOpt - b.tOpt) * 2 + Math.abs(a.tox - b.tox) * 1.5 + Math.abs((a.poison ?? 0) - (b.poison ?? 0)) * 1.5 + Math.abs((a.armour ?? 0) - (b.armour ?? 0)) * 1.5 + Math.abs((a.eyes ?? 0) - (b.eyes ?? 0)) * 1.5;
+  return (s / (WREF / 3)) * 2.2 + leakDistance(a, b) + Math.abs(a.size - b.size) / 2.5 + Math.abs(a.sense - b.sense) / 70 + Math.abs(a.diet - b.diet) * 3 + Math.abs(a.tOpt - b.tOpt) * 2 + Math.abs(a.tox - b.tox) * 1.5 + Math.abs((a.poison ?? 0) - (b.poison ?? 0)) * 1.5 + Math.abs((a.armour ?? 0) - (b.armour ?? 0)) * 1.5 + Math.abs((a.eyes ?? 0) - (b.eyes ?? 0)) * 1.5;
 }
 
 export function geneticDistance(a, b) {
   let s = 0;
   for (let i = 0; i < N_WEIGHTS; i++) s += Math.abs(a.w[i] - b.w[i]);
-  return (s / N_WEIGHTS) * 2.2 + Math.abs(a.size - b.size) / 2.5 + Math.abs(a.sense - b.sense) / 70 + Math.abs(a.diet - b.diet) * 3 + Math.abs(a.tOpt - b.tOpt) * 2 + Math.abs(a.tox - b.tox) * 1.5 + Math.abs((a.poison ?? 0) - (b.poison ?? 0)) * 1.5 + Math.abs((a.armour ?? 0) - (b.armour ?? 0)) * 1.5 + Math.abs((a.eyes ?? 0) - (b.eyes ?? 0)) * 1.5;
+  return (s / WREF) * 2.2 + leakDistance(a, b) + Math.abs(a.size - b.size) / 2.5 + Math.abs(a.sense - b.sense) / 70 + Math.abs(a.diet - b.diet) * 3 + Math.abs(a.tOpt - b.tOpt) * 2 + Math.abs(a.tox - b.tox) * 1.5 + Math.abs((a.poison ?? 0) - (b.poison ?? 0)) * 1.5 + Math.abs((a.armour ?? 0) - (b.armour ?? 0)) * 1.5 + Math.abs((a.eyes ?? 0) - (b.eyes ?? 0)) * 1.5;
 }
 
 export function encodeGenome(g) {
   // weights as 16-bit steps of 1/2048 (half the size of float32; older saves use w)
   const r4 = (v) => Math.round(v * 10000) / 10000;
-  return { q: quantToB64(g.w), size: r4(g.size), sense: r4(g.sense), diet: r4(g.diet), osc: r4(g.osc), s: r4(g.sexual), m: g.imm, tO: r4(g.tOpt), tW: r4(g.tWidth), tx: r4(g.tox), l: r4(g.learn), po: r4(g.poison ?? 0), ar: r4(g.armour ?? 0), gr: r4(g.grow ?? 0.04), ey: r4(g.eyes ?? 0) };
+  return { q: quantToB64(g.w), size: r4(g.size), sense: r4(g.sense), diet: r4(g.diet), osc: r4(g.osc), s: r4(g.sexual), m: g.imm, tO: r4(g.tOpt), tW: r4(g.tWidth), tx: r4(g.tox), l: r4(g.learn), po: r4(g.poison ?? 0), ar: r4(g.armour ?? 0), gr: r4(g.grow ?? 0.04), ey: r4(g.eyes ?? 0), ...(g.leak && g.leak.some((v) => v > 0) ? { lk: Array.from(g.leak, (v) => Math.round(v * 1000) / 1000) } : {}) };
 }
 export function decodeGenome(o) {
   const w = migrateWeights(o.q ? b64ToQuant(o.q) : b64ToF32(o.w));
-  return { w, size: +o.size, sense: +o.sense, diet: +o.diet, osc: +o.osc, sexual: clamp(+(o.s ?? 0), 0, 1), imm: (o.m ?? 0) & 255, tOpt: clamp(+(o.tO ?? 0.5), 0, 1), tWidth: clamp(+(o.tW ?? 0.18), 0.05, 0.5), tox: clamp(+(o.tx ?? 0), 0, 1), learn: clamp(+(o.l ?? 0), 0, 1), poison: clamp(+(o.po ?? 0), 0, 1), armour: clamp(+(o.ar ?? 0), 0, 1), grow: clamp(+(o.gr ?? 0.04), 0, 0.3), eyes: clamp(+(o.ey ?? 0), 0, 1) };
+  return { w, size: +o.size, sense: +o.sense, diet: +o.diet, osc: +o.osc, sexual: clamp(+(o.s ?? 0), 0, 1), imm: (o.m ?? 0) & 255, tOpt: clamp(+(o.tO ?? 0.5), 0, 1), tWidth: clamp(+(o.tW ?? 0.18), 0.05, 0.5), tox: clamp(+(o.tx ?? 0), 0, 1), learn: clamp(+(o.l ?? 0), 0, 1), poison: clamp(+(o.po ?? 0), 0, 1), armour: clamp(+(o.ar ?? 0), 0, 1), grow: clamp(+(o.gr ?? 0.04), 0, 0.3), eyes: clamp(+(o.ey ?? 0), 0, 1), leak: Float32Array.from({ length: N_HID }, (_, h) => clamp(+((o.lk && o.lk[h]) ?? 0), 0, 0.95)) };
 }
 
 // Shareable DNA codes: a creature's genome plus its species' name and colour.
@@ -655,6 +683,7 @@ export class World {
     this.nextSpeciesId = 1;
     this.creatures = [];
     this.food = []; // {x, y, e, alive}
+    this.fedCount = 0; // pellets sprinkled by the Feed tool (they don't count against the sea's own plankton)
     this.foodAcc = 0;
     this.species = new Map();
     this.events = [];
@@ -1056,6 +1085,7 @@ export class World {
       alive: true,
       input: new Float32Array(N_IN),
       hid: new Float32Array(N_HID),
+      wT: transposeInputs(genome.w), // its sense weights laid out sense by sense (for a quicker brain)
       out: new Float32Array(N_OUT),
       thrust: 0,
       turn: 0,
@@ -1300,7 +1330,7 @@ export class World {
     this.foodAcc += this.effectiveFoodRate();
     while (this.foodAcc >= 1) {
       this.foodAcc -= 1;
-      if (this.food.length < this.opts.maxFood * this.areaScale) this.spawnPellet();
+      if (this.food.length - this.fedCount < this.opts.maxFood * this.areaScale) this.spawnPellet();
     }
 
     // food drifts in the current (update a rotating slice to keep it cheap)
@@ -1309,6 +1339,10 @@ export class World {
       const f = food[i];
       if (f.t === 2 && this.tick - f.born > MEAT_ROT) {
         f.alive = false; // meat rots away
+        continue;
+      }
+      if (f.fed && this.tick - f.born > f.life) {
+        f.alive = false; // sprinkled plankton nobody ate sinks and decays
         continue;
       }
       if (f.sh) continue; // plankton in a bush stays put
@@ -2151,7 +2185,11 @@ export class World {
     const food = this.food;
     if (this.tick % 2 === 0 || food.length > this.opts.maxFood) {
       let j = 0;
-      for (let i = 0; i < food.length; i++) if (food[i].alive) food[j++] = food[i];
+      for (let i = 0; i < food.length; i++) {
+        const f = food[i];
+        if (f.alive) food[j++] = f;
+        else if (f.fed) this.fedCount--;
+      }
       food.length = j;
     }
     const cs = this.creatures;
@@ -2589,7 +2627,7 @@ export class World {
     c.fed += (c.energy / c.cap - c.fed) * 0.005; // how well fed it has been, lately
     c.gain = 0;
     c.pain = 0;
-    think(c.w, inp, c.hid, c.out);
+    think(c.w, inp, c.hid, c.out, c.genome.leak, c.wT);
     if (c.trace) {
       // remember which decision connections were just active
       // explore: wobble the turn and thrust, and remember which connections carried the wobble
@@ -2597,7 +2635,7 @@ export class World {
       const sd = EXPLORE * c.genome.learn;
       let k = 0;
       for (const o of LEARN_OUTS) {
-        const xi = gauss(this.rng) * sd;
+        const xi = GAUSS_TABLE[(this.rng() * 1024) | 0] * sd;
         out[o] = clamp(out[o] + xi, -1, 1);
         tr[k] = tr[k] * TRACE_DECAY + xi; // the bias
         k++;
@@ -2827,6 +2865,10 @@ export class World {
 
     const diet = c.genome.diet;
     const reach = c.radius + 2;
+    // the young graze like grazers and take on their adult diet as they grow: born at
+    // 65% of their size they eat plankton as well as anyone, and grown they eat as
+    // their genes say (tested: most young predators starved before they could hunt)
+    const gDiet = this.opts.youngGraze !== false && c.size < c.genome.size * 0.98 ? diet * clamp((c.size / c.genome.size - 0.65) / 0.33, 0, 1) : diet;
 
     // grazing (and scavenging: pure meat-eaters only take meat)
     {
@@ -2840,7 +2882,7 @@ export class World {
           const cell = row * gCols + ((((gcx + ox) % gCols) + gCols) % gCols);
           for (let k = start[cell], e = start[cell + 1]; k < e; k++) {
         const f = food[items[k]];
-        if (!f.alive || (diet >= 0.92 && f.t !== 2)) continue;
+        if (!f.alive || (gDiet >= 0.92 && f.t !== 2)) continue;
         const dx = this.wrapDx(f.x - c.x);
         const dy = this.wrapDy(f.y - c.y);
         if (dx * dx + dy * dy < reach2) {
@@ -2855,7 +2897,7 @@ export class World {
           } else if (f.t === 3) {
             // krill: only a large mouth handles it well
             const handling = clamp((c.size - 2.5) / 3, 0.15, 1);
-            const got = f.e * handling * (1 - Math.pow(diet, this.opts.grazeExp)) * 1.1;
+            const got = f.e * handling * (1 - Math.pow(gDiet, this.opts.grazeExp)) * 1.1;
             c.energy = Math.min(c.cap, c.energy + got);
             c.gain += got;
           } else if (f.t === 2) {
@@ -2864,7 +2906,7 @@ export class World {
             c.energy = Math.min(c.cap, c.energy + got);
             c.gain += got;
           } else {
-            const got = f.e * (1 - Math.pow(diet, this.opts.grazeExp)) * 1.1;
+            const got = f.e * (1 - Math.pow(gDiet, this.opts.grazeExp)) * 1.1;
             c.energy = Math.min(c.cap, c.energy + got);
             c.gain += got;
           }
@@ -3600,7 +3642,7 @@ export class World {
 
   recordHistory() {
     let herb = 0, omni = 0, carn = 0;
-    let size = 0, sense = 0, diet = 0, speed = 0, glow = 0, toxR = 0, tOpt = 0, learnG = 0, poisonG = 0, armourG = 0, growG = 0, bigness = 0, eyesG = 0;
+    let size = 0, sense = 0, diet = 0, speed = 0, glow = 0, toxR = 0, tOpt = 0, learnG = 0, poisonG = 0, armourG = 0, growG = 0, bigness = 0, eyesG = 0, memG = 0;
     // instinct prevalence, from probing every brain (cached per genome)
     const ins = { forage: 0, flee: 0, bolt: 0, hunt: 0, mob: 0, school: 0, align: 0, court: 0, share: 0, detox: 0, thermo: 0, scare: 0, alarm: 0, beacon: 0, hide: 0, ambush: 0, intercept: 0, dash: 0, wary: 0, smell: 0, spare: 0, fight: 0, retaliate: 0, help: 0, cleaner: 0, crowd: 0, cannibal: 0, puff: 0, carry: 0, blood: 0, nocturnal: 0, shallows: 0, drift: 0 };
     let grazers = 0, hunters = 0, sexuals = 0;
@@ -3648,6 +3690,7 @@ export class World {
       armourG += c.genome.armour ?? 0;
       growG += c.genome.grow ?? 0.04;
       eyesG += c.genome.eyes ?? 0;
+      if (c.genome.leak) for (let h = 0; h < N_HID; h++) if (c.genome.leak[h] > 0.3) memG++;
       bigness += c.size / c.genome.size;
       if (p.detox > T) ins.detox++;
       if (p.thermo > T) ins.thermo++;
@@ -3690,7 +3733,7 @@ export class World {
       pop: this.creatures.length,
       food: this.food.length,
       herb, omni, carn,
-      tr: round3({ size: size / n, sense: sense / n, diet: diet / n, speed: speed / n, glow: glow / n, sex: dB > 0 ? dS / dB : 0, tox: toxR / n, tOpt: tOpt / n, learn: learnG / n, poison: poisonG / n, armour: armourG / n, grow: growG / n, bigness: bigness / n, eyes: eyesG / n }),
+      tr: round3({ size: size / n, sense: sense / n, diet: diet / n, speed: speed / n, glow: glow / n, sex: dB > 0 ? dS / dB : 0, tox: toxR / n, tOpt: tOpt / n, learn: learnG / n, poison: poisonG / n, armour: armourG / n, grow: growG / n, bigness: bigness / n, eyes: eyesG / n, memory: memG / n }),
       ins: round3(ins),
       s3,
     });
@@ -3719,8 +3762,21 @@ export class World {
     return best;
   }
 
+  // Plankton sprinkled by the Feed tool. It does not count against the sea's
+  // own plankton, so feeding never stops the vents, blooms and meadows growing
+  // (it used to: a big enough pile switched off growth everywhere else), and
+  // if nothing eats it, it sinks and decays after a while.
   feed(x, y, n = 12) {
-    for (let i = 0; i < n; i++) this.spawnPellet(x + gauss(this.rng) * 18, y + gauss(this.rng) * 18);
+    for (let i = 0; i < n; i++) {
+      const before = this.food.length;
+      this.spawnPellet(x + gauss(this.rng) * 18, y + gauss(this.rng) * 18);
+      if (this.food.length > before) {
+        const p = this.food[this.food.length - 1];
+        p.fed = 1;
+        p.life = Math.round(FED_LIFE * (0.6 + 0.8 * this.rng()));
+        this.fedCount++;
+      }
+    }
   }
 
   // ------------------------------------------------------------ reefs
@@ -3900,7 +3956,7 @@ export class World {
     const r1 = (v) => Math.round(v * 10) / 10;
     const r4 = (v) => Math.round(v * 10000) / 10000;
     const food = [];
-    for (const f of this.food) if (f.alive) food.push(r1(f.x), r1(f.y), f.e, (f.t === 1 ? 1 : 0) | (f.bad ? 2 : 0) | (f.t === 2 ? 4 : 0) | (f.t === 3 ? 8 : 0) | (f.sh ? 16 : 0));
+    for (const f of this.food) if (f.alive) food.push(r1(f.x), r1(f.y), f.e, (f.t === 1 ? 1 : 0) | (f.bad ? 2 : 0) | (f.t === 2 ? 4 : 0) | (f.t === 3 ? 8 : 0) | (f.sh ? 16 : 0) | (f.fed ? 32 : 0));
     return {
       v: SAVE_VERSION,
       seed: this.seed,
@@ -3957,6 +4013,7 @@ export class World {
     // worlds saved before social choices were free keep the rules they evolved under
     const w = new World(o.seed, o.opts && o.opts.oldSocial === undefined ? { ...o.opts, oldSocial: true } : o.opts, { empty: true });
     w.rng.setState(o.rng);
+    if (w.opts.plagueDrain === 0.0013) w.opts.plagueDrain = DEFAULTS.plagueDrain; // (the old, deadly plague)
     Object.assign(w, {
       tick: o.tick,
       nextSpeciesId: o.nextSpeciesId,
@@ -3987,7 +4044,8 @@ export class World {
     const fs = o.foodStride || 3;
     for (let i = 0; i < o.food.length; i += fs) {
       const fl = fs === 4 ? o.food[i + 3] : 0;
-      w.food.push({ x: o.food[i], y: o.food[i + 1], e: o.food[i + 2], alive: true, t: fl & 8 ? 3 : fl & 4 ? 2 : fl & 1, bad: (fl >> 1) & 1, born: o.tick, ...(fl & 16 ? { sh: 1 } : {}) });
+      w.food.push({ x: o.food[i], y: o.food[i + 1], e: o.food[i + 2], alive: true, t: fl & 8 ? 3 : fl & 4 ? 2 : fl & 1, bad: (fl >> 1) & 1, born: o.tick, ...(fl & 16 ? { sh: 1 } : {}), ...(fl & 32 ? { fed: 1, life: FED_LIFE } : {}) });
+      if (fl & 32) w.fedCount++;
     }
     w.blooms = (o.blooms || []).map((bl) => ({ ...bl }));
     // worlds saved before krill swarms and kelp get them now
@@ -4024,10 +4082,13 @@ export class World {
       const cr = w.spawnCreature(decodeGenome(c.g), { ...c, species: sp });
       cr.id = c.id;
       if (c.learned) {
-        cr.w = new Float32Array(cr.genome.w);
         const lw = b64ToF32(c.learned);
-        PLASTIC.forEach((i, k) => (cr.w[i] = lw[k]));
-        cr.trace = c.trace ? b64ToF32(c.trace) : new Float32Array(PLASTIC.length);
+        if (lw.length === PLASTIC.length) {
+          cr.w = new Float32Array(cr.genome.w);
+          PLASTIC.forEach((i, k) => (cr.w[i] = lw[k]));
+          const tr = c.trace ? b64ToF32(c.trace) : null;
+          cr.trace = tr && tr.length === PLASTIC.length ? tr : new Float32Array(PLASTIC.length);
+        }
       }
     }
     if (o.geysers) w.geysers = o.geysers.map((g) => ({ ...g, fed: g.fed ? { ...g.fed } : null }));

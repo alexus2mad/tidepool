@@ -1,5 +1,5 @@
-import { INPUT_LABELS, INPUT_GROUPS, INPUT_GROUP_NAMES, OUTPUT_LABELS, N_IN, N_HID, N_OUT, inputWeight, outputWeight } from './brain.js?v=202612201903';
-import { INSTINCTS } from './probe.js?v=202612201903';
+import { INPUT_LABELS, INPUT_GROUPS, INPUT_GROUP_NAMES, OUTPUT_LABELS, N_IN, N_HID, N_OUT, inputWeight, outputWeight } from './brain.js?v=202612202142';
+import { INSTINCTS } from './probe.js?v=202612202142';
 
 function fit(canvas) {
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -467,6 +467,7 @@ export const TRAITS = [
   { key: 'poison', label: 'poison', color: '#b8ff6a', fmt: (v) => `${Math.round(v * 100)}%` },
   { key: 'armour', label: 'armour', color: '#9fb3c8', fmt: (v) => `${Math.round(v * 100)}%` },
   { key: 'eyes', label: 'keen eyes', color: '#9fe3ff', fmt: (v) => `${Math.round(v * 100)}%` },
+  { key: 'memory', label: 'memory (slow neurons)', color: '#c8b6ff', fmt: (v) => v.toFixed(1) },
   { key: 'grow', label: 'growing on (share of food)', color: '#ffcf8f', fmt: (v) => `${Math.round(v * 100)}%` },
   { key: 'bigness', label: 'size, times adult', color: '#ffa36b', fmt: (v) => `${v.toFixed(2)}×` },
   { key: 'tOpt', label: 'liked temperature', color: '#ff9d5c', fmt: (v) => `${Math.round(2 + v * 38)}°C` },

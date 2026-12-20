@@ -3,8 +3,8 @@
 // is drawn exactly once: the ocean has shores, and even the classic pool (a
 // torus) is shown as a single rectangle. Beyond the world is the dark margin
 // of the chart, with a grid reference along its edges.
-import { OceanGL } from './ocean-gl.js?v=202612201903';
-import { Bodies } from './bodies.js?v=202612201903';
+import { OceanGL } from './ocean-gl.js?v=202612202142';
+import { Bodies } from './bodies.js?v=202612202142';
 
 const TAU = Math.PI * 2;
 const MAX_ZOOM = 8;

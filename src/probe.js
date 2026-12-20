@@ -1,11 +1,12 @@
 // Brain probing: put a creature's neural network in controlled, synthetic
 // situations and read off how it responds. This turns an opaque bundle of
 // weights into legible instincts ("chases food", "flees threats").
-import { think, N_IN, N_HID, N_OUT, IN, OUT } from './brain.js?v=202612201903';
+import { think, transposeInputs, N_IN, N_HID, N_OUT, IN, OUT } from './brain.js?v=202612202142';
 
 const inp = new Float32Array(N_IN);
 const hid = new Float32Array(N_HID);
 const out = new Float32Array(N_OUT);
+const wT = new Float32Array(N_IN * N_HID); // the probed brain's sense weights, laid out for its quick path
 
 const SIN60 = Math.sin(Math.PI / 3);
 const COS60 = 0.5;
@@ -19,7 +20,7 @@ function baseline() {
 }
 
 function run(w) {
-  think(w, inp, hid, out);
+  think(w, inp, hid, out, null, wT);
   return { turn: out[OUT.turn], thrust: (out[OUT.thrust] + 1) / 2, glow: Math.max(0, out[OUT.glow]), give: out[OUT.give], clean: out[OUT.clean], sprint: out[OUT.sprint], attack: out[OUT.attack], bite: out[OUT.bite], puff: out[OUT.puff], carry: out[OUT.carry] };
 }
 
@@ -45,6 +46,7 @@ export function probe(genome) {
 
 function probeUncached(genome) {
   const w = genome.w;
+  transposeInputs(w, wT);
   baseline();
   const rest = run(w);
 
