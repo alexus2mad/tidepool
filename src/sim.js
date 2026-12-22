@@ -1323,7 +1323,7 @@ export class World {
       }
     }
 
-    this.updateSpecies();
+    if (this.tick % 4 === 0) this.updateSpecies(); // (the books of the species can lag a few ticks behind)
     if (this.tick % 1000 === 0) this.splitSpecies();
     if (this.tick % this.opts.seasonLength === 0) this.yearSummary();
     if (this.opts.plagues && this.tick % 250 === 0) this.maybeOutbreak();
