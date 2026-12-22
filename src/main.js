@@ -1,15 +1,15 @@
-import { genomeToDNA, dnaToGenome, guildWord, SCENARIOS } from './sim.js?v=202612222159';
-import { Engine } from './view.js?v=202612222159';
-import { Renderer } from './render.js?v=202612222159';
-import { SpeciesRiver, TreeOfLife, TraitChart, InstinctChart, drawBrain, markAt } from './charts.js?v=202612222159';
-import { probe, INSTINCTS, INSTINCT_THRESHOLD } from './probe.js?v=202612222159';
-import { Soundscape } from './sound.js?v=202612222159';
-import { hashString } from './rng.js?v=202612222159';
-import { drawAlmanac, partOfDay } from './almanac.js?v=202612222159';
-import { FieldGuide } from './fieldguide.js?v=202612222159';
-import { Minimap } from './minimap.js?v=202612222159';
-import { portrait } from './scene-gl.js?v=202612222159';
-import { tint, retint } from './color.js?v=202612222159';
+import { genomeToDNA, dnaToGenome, guildWord, SCENARIOS } from './sim.js?v=202612222304';
+import { Engine } from './view.js?v=202612222304';
+import { Renderer } from './render.js?v=202612222304';
+import { SpeciesRiver, TreeOfLife, TraitChart, InstinctChart, drawBrain, markAt } from './charts.js?v=202612222304';
+import { probe, INSTINCTS, INSTINCT_THRESHOLD } from './probe.js?v=202612222304';
+import { Soundscape } from './sound.js?v=202612222304';
+import { hashString } from './rng.js?v=202612222304';
+import { drawAlmanac, partOfDay } from './almanac.js?v=202612222304';
+import { FieldGuide } from './fieldguide.js?v=202612222304';
+import { Minimap } from './minimap.js?v=202612222304';
+import { portrait } from './scene-gl.js?v=202612222304';
+import { tint, retint } from './color.js?v=202612222304';
 
 const $ = (id) => document.getElementById(id);
 // The app never scrolls as a page; if focus or anything else nudges it sideways, snap back.
@@ -131,6 +131,12 @@ function resetWorld(name, scenarioKey = world.opts.scenario || 'open') {
 // The host has a world ready: a new one, or the saved pool resumed.
 let welcomed = false;
 let cameraOnLife = false;
+let firstVisit = false;
+try {
+  firstVisit = localStorage.getItem('tidepool.coach') === null && !localStorage.getItem('tidepool.seenAbout');
+} catch {
+  // storage unavailable: like any other visit
+}
 function onReady(m) {
   seedName = m.seedName;
   $('seed').value = seedName;
@@ -161,7 +167,9 @@ function onSnap(m, sel) {
     const c = world.creatures[0];
     renderer.cam.x = c.x;
     renderer.cam.y = c.y;
-    renderer.cam.zoom = renderer.clamp(Math.max(defaultZoom(), 2.2));
+    renderer.cam.zoom = renderer.clamp(Math.max(defaultZoom(), firstVisit ? 4 : 2.2));
+    if (firstVisit) select(c, 'the first of them all'); // a newcomer starts out swimming along with it
+    firstVisit = false;
   }
   if (pendingFollow !== null && m.sum && world.species.has(pendingFollow)) {
     followSpecies(pendingFollow);
@@ -188,7 +196,7 @@ function onSnap(m, sel) {
 }
 let heirNext = null;
 // Stay with the one that died: its body sinks and is picked at, or its eater swims off with it.
-const WITNESS = 4000, WITNESS_EATEN = 2500; // ms
+const WITNESS = 3000, WITNESS_EATEN = 2500; // ms
 function witness(cause) {
   if (heirNext) return;
   heirNext = { at: performance.now() + (cause === 'eaten' ? WITNESS_EATEN : WITNESS) };
@@ -1252,8 +1260,8 @@ requestAnimationFrame(frame);
 // visitor does the thing it suggests, or when they press Next.
 const COACH = [
   {
-    text: 'Every creature in this sea is steered by a tiny neural network. Life began as a single cell by a vent; everything since has evolved. <b>Click one</b> to look inside its head.',
-    done: () => selected !== null,
+    text: 'Every creature in this sea is steered by a tiny neural network. Life began as a single cell by a vent; everything since has evolved. You are swimming along with the first of them. <b>Click any creature</b> to follow that one instead.',
+    minMs: 4000,
   },
   {
     text: 'That is its brain thinking, live. The chips under its stats are <b>instincts</b> found by testing its brain. Nobody programmed them.',

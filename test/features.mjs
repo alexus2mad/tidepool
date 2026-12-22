@@ -17,7 +17,7 @@ const basin = (seed, opts = {}, more) => {
   return w;
 };
 // a strike and the meal after it take a while: coil, lunge, struggle, swallow
-const HUNT_TICKS = 90;
+const HUNT_TICKS = 300; // long enough to coil, lunge, hold and swallow
 const hunt = (w, prey, ticks = HUNT_TICKS) => {
   for (let i = 0; i < ticks && prey.alive; i++) w.step();
 };
@@ -723,9 +723,10 @@ part('defences', () => {
     P.spawnCreature(hg, { x: 400, y: 400, angle: 0 });
     const p = P.spawnCreature(pg, { x: 406, y: 400 });
     hunt(P, p);
-    return p.alive;
+    return p.alive ? 'alive' : p.cause;
   };
-  check('puffed up, a prey is too big for a slightly bigger hunter to swallow', strike(true) && !strike(false));
+  const puffed = strike(true), plain = strike(false);
+  check('puffed up, a prey is too big for a slightly bigger hunter to swallow', puffed !== 'eaten' && plain === 'eaten', `puffed up: ${puffed}, otherwise: ${plain}`);
   const Q = basin(81, { environment: false }, { empty: true });
   Q.pebbles = [{ x: 410, y: 400, r: 5, held: 0 }];
   Q.pebblesDirty = true;

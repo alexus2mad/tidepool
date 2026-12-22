@@ -2,12 +2,12 @@
 // everything that lives and moves is drawn on a 2D canvas above it. The world
 // is drawn exactly once, shores and all. Beyond it is the dark margin of the
 // chart, with a grid reference along its edges.
-import { SceneGL } from './scene-gl.js?v=202612222159';
-import { Bodies, speciesLook } from './bodies.js?v=202612222159';
-import { spring, ease } from './motion.js?v=202612222159';
+import { SceneGL } from './scene-gl.js?v=202612222304';
+import { Bodies, speciesLook } from './bodies.js?v=202612222304';
+import { spring, ease } from './motion.js?v=202612222304';
 
 const TAU = Math.PI * 2;
-const MAX_ZOOM = 8;
+const MAX_ZOOM = 16;
 const HAB_SEAGRASS = 2;
 const GRID_COLS = 10;
 
@@ -208,7 +208,31 @@ export class Renderer {
   }
   // Move the camera: springs that start from its present speed and never
   // overshoot, so any movement can be redirected midway without a jolt.
-  update(followed) {
+  // The flight from one creature to another: out, across and in again, along the
+  // smoothest path there is (van Wijk and Nuij, 2003), so that the picture moves
+  // evenly all the way. It aims at where its goal is now, not where it was.
+  travel(to, dt) {
+    const p = this.trip, W = Math.max(300, this.safeW), R = 1.4;
+    if (this.zoomTarget) {
+      p.z1 = this.zoomTarget.zoom; // (a zoom asked for on the way is where it ends)
+      this.zoomTarget = null;
+      this.zoomV = 0;
+    }
+    const dx = to.x - p.x, dy = to.y - p.y, d = Math.max(1, Math.hypot(dx, dy)), w0 = W / p.z0, w1 = W / p.z1;
+    const r0 = Math.asinh(-(w1 * w1 - w0 * w0 + R ** 4 * d * d) / (2 * w0 * R * R * d)), r1 = Math.asinh(-(w1 * w1 - w0 * w0 - R ** 4 * d * d) / (2 * w1 * R * R * d));
+    const S = (r1 - r0) / R;
+    p.t += dt / Math.min(2.6, Math.max(1.2, S * 0.4));
+    const t = Math.min(1, p.t), s = S * t * t * t * (t * (t * 6 - 15) + 10);
+    const f = Math.min(1, ((w0 / (R * R)) * (Math.cosh(r0) * Math.tanh(R * s + r0) - Math.sinh(r0))) / d);
+    const x = p.x + dx * f, y = p.y + dy * f;
+    if (dt > 0) (this.vx = (x - this.cam.x) / dt), (this.vy = (y - this.cam.y) / dt);
+    this.cam.x = x;
+    this.cam.y = y;
+    this.cam.zoom = this.clamp((W / w0) * (Math.cosh(R * s + r0) / Math.cosh(r0)));
+    if (t >= 1) this.trip = null;
+  }
+
+  update(followed, key = null) {
     const now = performance.now();
     const dt = Math.min(0.1, (now - this.lastUpdate) / 1000);
     this.lastUpdate = now;
@@ -216,7 +240,16 @@ export class Renderer {
     this.cx += (this.goalCx - this.cx) * ease(dt, 0.16);
     this.cy += (this.goalCy - this.cy) * ease(dt, 0.16);
     const calm = this.calm; // reduced motion: arrive at once
-    const t = this.zoomTarget;
+    // someone else to follow, a good way off: fly there
+    if (key !== this.followKey) {
+      this.followKey = key;
+      this.trip = null;
+      if (followed && !calm) {
+        const far = (Math.hypot(followed.x - this.cam.x, followed.y - this.cam.y) * this.cam.zoom) / Math.max(300, this.safeW);
+        if (far > 0.6) this.trip = { x: this.cam.x, y: this.cam.y, z0: this.cam.zoom, z1: this.cam.zoom, t: 0 };
+      }
+    }
+    const t = this.trip ? null : this.zoomTarget;
     if (t) {
       // zooming is even to the eye when the logarithm of the zoom moves evenly
       const s = { x: Math.log(this.cam.zoom), v: this.zoomV };
@@ -234,6 +267,10 @@ export class Renderer {
       }
     }
     const goal = followed || this.flight;
+    if (this.trip) {
+      this.travel(followed, dt);
+      return;
+    }
     if (goal && calm) {
       this.cam.x = goal.x;
       this.cam.y = goal.y;
@@ -273,7 +310,7 @@ export class Renderer {
     if (goal && !goal.alive && !goal.isBody && goal.eater && goal.eater.alive) goal = goal.eater;
     const other = goal && goal.alive && (goal.strike === 3 || goal.strike === 4) && this.world.byId && this.world.byId.get(goal.strikeWith);
     if (other) goal = { x: (goal.x + other.x) / 2, y: (goal.y + other.y) / 2 }; // a catch: both in view
-    this.update(goal);
+    this.update(goal, selected ? selected.id : null);
     this.clampCam();
     const { ctx, world: w, cam, vw, vh, dpr } = this;
     const now = performance.now();

@@ -70,6 +70,10 @@ What a strike looks like follows what it is; nothing is staged.
 - The dead stay the same fish, now limp and pale, and are picked down to the ribs.
 - Grazers peck and loosen crumbs of algae, filter feeders swim with open mouths, sifters raise small puffs of silt, each as fast as it is really eating.
 
+## From one creature to another
+
+When the camera changes creature it zooms out, crosses, and zooms in along the smoothest path (van Wijk and Nuij, *Smooth and efficient zooming and panning*, 2003), aiming at where the creature is now. It takes 1.2 to 2.6 s, across the whole sea too; short hops just glide. With reduced motion it arrives at once.
+
 ## How it will be judged
 
 Taste cannot be measured here, but smoothness can: per creature, how often it

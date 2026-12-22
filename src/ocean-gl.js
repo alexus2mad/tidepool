@@ -41,6 +41,15 @@ float vnoise(vec2 p) {
   vec2 u = f * f * (3.0 - 2.0 * f);
   return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
 }
+// the caustics seen from very close by: a smooth curve through their pixels, not straight lines between them
+float causNear(vec2 uv, float lod) {
+  float n = 512.0 / exp2(lod);
+  vec2 p = uv * n - 0.5, i = floor(p), f = p - i, g = 1.0 - f;
+  vec2 w0 = g * g * g / 6.0, w1 = (4.0 - 6.0 * f * f + 3.0 * f * f * f) / 6.0, w3 = f * f * f / 6.0, w2 = 1.0 - w0 - w1 - w3;
+  vec2 a = w0 + w1, b = w2 + w3, q0 = (i - 0.5 + w1 / a) / n, q1 = (i + 1.5 + w3 / b) / n;
+  return a.y * (a.x * textureLod(uCaus, vec2(q0.x, q0.y), lod).r + b.x * textureLod(uCaus, vec2(q1.x, q0.y), lod).r)
+    + b.y * (a.x * textureLod(uCaus, vec2(q0.x, q1.y), lod).r + b.x * textureLod(uCaus, vec2(q1.x, q1.y), lod).r);
+}
 vec4 ter(vec2 wp) { return texture(uTer, wp / (uTerSize * uCell)); }
 float depthOf(vec4 t) { return t.r * 1.6 - 0.6; }
 float sdfOf(vec4 t) { return t.b * 127.5 - 64.0; }
@@ -135,6 +144,11 @@ void main() {
         // (from close by a softer copy is used, or its pixels would show)
         float soft = 1.0 + 1.5 * smoothstep(1.5, 4.0, uCam.z);
         float c1 = texture(uCaus, wp / 210.0, soft).r, c2 = texture(uCaus, wp.yx / 337.0 + 0.37, soft).r;
+        float nearer = smoothstep(4.0, 7.0, uCam.z);
+        if (nearer > 0.0) {
+          c1 = mix(c1, causNear(wp / 210.0, 1.0), nearer);
+          c2 = mix(c2, causNear(wp.yx / 337.0 + 0.37, 1.0), nearer);
+        }
         float far = texture(uCaus, wp / 1300.0 + 0.2).r;
         float net = mix(clamp(far - 0.7, 0.0, 1.2) * 0.16, clamp(c1 * 0.62 + c2 * 0.38 - 0.62, 0.0, 2.2) * 0.52, close);
         col += (col * vec3(0.85, 1.0, 0.92) + vec3(0.05, 0.09, 0.08)) * net * 0.85 * cs;

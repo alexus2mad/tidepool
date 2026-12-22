@@ -1,10 +1,10 @@
 // tidepool — simulation core. Pure logic, no DOM: runs in the browser and in Node.
-import { mulberry32, gauss, f32ToB64, b64ToF32, quantToB64, b64ToQuant } from './rng.js?v=202612222159';
-import { think, transposeInputs, migrateWeights, N_IN, N_HID, N_OUT, N_WEIGHTS, IN, OUT, DEFAULT_BIAS, V2_INPUTS, V2_OUTPUTS, outputBiasIndex, N_BLOCKS, BLOCK_OF } from './brain.js?v=202612222159';
-import { makeSpeciesName } from './names.js?v=202612222159';
-import { probe, INSTINCT_THRESHOLD } from './probe.js?v=202612222159';
-import { Terrain, Flow, HAB } from './terrain.js?v=202612222159';
-import { Fields, F_CELL } from './fields.js?v=202612222159';
+import { mulberry32, gauss, f32ToB64, b64ToF32, quantToB64, b64ToQuant } from './rng.js?v=202612222304';
+import { think, transposeInputs, migrateWeights, N_IN, N_HID, N_OUT, N_WEIGHTS, IN, OUT, DEFAULT_BIAS, V2_INPUTS, V2_OUTPUTS, outputBiasIndex, N_BLOCKS, BLOCK_OF } from './brain.js?v=202612222304';
+import { makeSpeciesName } from './names.js?v=202612222304';
+import { probe, INSTINCT_THRESHOLD } from './probe.js?v=202612222304';
+import { Terrain, Flow, HAB } from './terrain.js?v=202612222304';
+import { Fields, F_CELL } from './fields.js?v=202612222304';
 
 export const DEFAULTS = {
   width: 4800,
@@ -15,7 +15,7 @@ export const DEFAULTS = {
   originCells: 1,
   ventBirth: false,
   satiety: 0.7, // predators only kill below this fraction of their capacity
-  meatGain: 0.8,
+  meatGain: 1,
   plagues: true, // dominant, crowded species suffer outbreaks of disease
   plagueTransmit: 0.18,
   plagueDrain: 0.00045, // energy lost per tick while sick (times capacity): about a third of a body's reserves over an illness

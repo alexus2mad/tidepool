@@ -2,10 +2,10 @@
 // the page with compact snapshots, applies the page's commands, and saves the
 // pool. It runs inside a Web Worker (worker.js) so simulating never blocks the
 // page, or on the page itself where workers are unavailable.
-import { World, SCENARIOS, HUNT, dnaToGenome } from './sim.js?v=202612222159';
-import { saveRecord, loadRecord, storageAvailable } from './store.js?v=202612222159';
-import { F_CELL } from './fields.js?v=202612222159';
-import { hashString } from './rng.js?v=202612222159';
+import { World, SCENARIOS, HUNT, dnaToGenome } from './sim.js?v=202612222304';
+import { saveRecord, loadRecord, storageAvailable } from './store.js?v=202612222304';
+import { F_CELL } from './fields.js?v=202612222304';
+import { hashString } from './rng.js?v=202612222304';
 
 // floats per creature in a snapshot:
 // id, x, y, angle, size, species, energy/cap, glow, thrust, phase, diet, flags (1 sick, 2 seeking), parasites, age, mouth,
@@ -389,11 +389,22 @@ export class SimHost {
         for (next = c.killer; next && !next.alive; next = next.killer) eaten.push(next.species);
       }
       if (next) heir = 'killer';
-      else next = w.creatures.find((x) => x.parentId === deadId || x.mateId === deadId);
+      // (the closest one, and not one about to die itself)
+      const nearest = (is) => {
+        let best = null, least = Infinity;
+        for (const x of w.creatures) {
+          if (!is(x)) continue;
+          const weak = x.heldBy || x.energy < x.cap * 0.2 || x.age > x.lifespan * 0.8;
+          const d = (c ? Math.hypot(x.x - c.x, x.y - c.y) : 0) + (weak ? 1e6 : 0);
+          if (d < least) (least = d), (best = x);
+        }
+        return best;
+      };
+      if (!next) next = nearest((x) => x.parentId === deadId || x.mateId === deadId);
       if (heir) ;
       else if (next) heir = 'child';
       else if (deadSp !== null) {
-        next = w.creatures.find((x) => x.species === deadSp);
+        next = nearest((x) => x.species === deadSp);
         if (next) heir = 'kin';
       }
       this.sel = c = next || null;

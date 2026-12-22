@@ -1,7 +1,7 @@
 // The minimap: the whole sea at a glance, with every creature as a speck of
 // its species' colour and the camera's view outlined. Click or drag to look
 // somewhere else.
-import { tint } from './color.js?v=202612222159';
+import { tint } from './color.js?v=202612222304';
 
 export class Minimap {
   constructor(canvas, renderer, world) {
