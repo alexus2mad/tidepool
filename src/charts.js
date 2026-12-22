@@ -1,3 +1,4 @@
+import { tint } from './color.js?v=202612202317';
 import { INPUT_LABELS, INPUT_GROUPS, INPUT_GROUP_NAMES, OUTPUT_LABELS, N_IN, N_HID, N_OUT, inputWeight, outputWeight } from './brain.js?v=202612202317';
 import { INSTINCTS } from './probe.js?v=202612202317';
 
@@ -142,7 +143,7 @@ export class SpeciesRiver {
         const hue = sp ? sp.hue : hueOf.get(id) ?? 200; // forgotten species keep their colour
         const alive = sp && sp.extinct === null;
         const dim = hoverSpecies !== null && hoverSpecies !== id;
-        ctx.fillStyle = `hsla(${hue},${alive ? 70 : 45}%,${alive ? 58 : 45}%,${dim ? 0.18 : alive ? 0.92 : 0.6})`;
+        ctx.fillStyle = tint(hue, alive ? 0.72 : 0.5, alive ? 0.11 : 0.05, dim ? 0.16 : alive ? 0.95 : 0.65);
         ctx.fill();
       }
       bands.push({ id, lower: new Float32Array(lower), top });
@@ -282,7 +283,7 @@ export function drawBrain(canvas, c, hue) {
   for (let o = 0; o < N_OUT; o++) {
     const y = ys(N_OUT, o);
     node(colX[2], y, c.out[o], 6);
-    ctx.fillStyle = `hsl(${hue},70%,75%)`;
+    ctx.fillStyle = tint(hue, 0.82, 0.1);
     ctx.textAlign = 'left';
     ctx.fillText(OUTPUT_LABELS[o], colX[2] + 10, y);
   }
@@ -392,7 +393,7 @@ export class TreeOfLife {
       const pid = parentRow.get(s.id);
       if (pid === undefined) continue;
       const dim = hoverSpecies !== null && hoverSpecies !== s.id && hoverSpecies !== pid;
-      ctx.strokeStyle = `hsla(${s.hue},50%,60%,${dim ? 0.12 : 0.45})`;
+      ctx.strokeStyle = tint(s.hue, 0.66, 0.07, dim ? 0.12 : 0.45);
       ctx.beginPath();
       ctx.moveTo(x(s.born), rowOf.get(pid));
       ctx.lineTo(x(s.born), rowOf.get(s.id));
@@ -404,7 +405,7 @@ export class TreeOfLife {
       const x0 = x(s.born);
       const x1 = x(alive ? world.tick : s.extinct);
       const dim = hoverSpecies !== null && hoverSpecies !== s.id;
-      ctx.strokeStyle = `hsla(${s.hue},${alive ? 75 : 40}%,${alive ? 62 : 48}%,${dim ? 0.2 : alive ? 1 : 0.7})`;
+      ctx.strokeStyle = tint(s.hue, alive ? 0.76 : 0.56, alive ? 0.12 : 0.06, dim ? 0.2 : alive ? 1 : 0.7);
       ctx.lineWidth = Math.max(1, Math.min(rowH * 0.8, alive ? 1.5 + s.count / 25 : 1 + s.peak / 60));
       ctx.lineCap = 'round';
       ctx.beginPath();
@@ -412,7 +413,7 @@ export class TreeOfLife {
       ctx.lineTo(Math.max(x0 + 1, x1), y);
       ctx.stroke();
       if (alive) {
-        ctx.fillStyle = `hsl(${s.hue},80%,70%)`;
+        ctx.fillStyle = tint(s.hue, 0.8, 0.12);
         ctx.beginPath();
         ctx.arc(x1, y, Math.min(3, rowH * 0.5 + 1), 0, Math.PI * 2);
         ctx.fill();
@@ -431,7 +432,7 @@ export class TreeOfLife {
       const y = rowOf.get(s.id);
       if (y - lastY < 11) continue;
       lastY = y;
-      ctx.fillStyle = `hsla(${s.hue},75%,72%,${hoverSpecies !== null && hoverSpecies !== s.id ? 0.3 : 0.95})`;
+      ctx.fillStyle = tint(s.hue, 0.82, 0.1, hoverSpecies !== null && hoverSpecies !== s.id ? 0.3 : 0.95);
       ctx.fillText(s.name, x(world.tick) + 8, y);
     }
     const marks = drawMarks(ctx, world, 0, t1, x, h);

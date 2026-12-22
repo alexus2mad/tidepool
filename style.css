@@ -22,10 +22,13 @@
   --pred: #ff6b6b;
   --serif: 'Alegreya', Georgia, 'Times New Roman', serif;
   --sans: 'Alegreya Sans', 'Segoe UI', system-ui, sans-serif;
-  --panel-bg: rgba(7, 24, 34, 0.9);
-  --shadow: 0 10px 34px rgba(0, 6, 12, 0.42);
+  --panel-bg: rgba(6, 23, 33, 0.72);
+  --glass: blur(18px) saturate(1.25);
+  --shadow: 0 14px 44px rgba(0, 8, 16, 0.32);
+  /* a critically damped spring: quick to answer, soft to arrive, no overshoot */
+  --spring: linear(0, 0.045, 0.151, 0.283, 0.418, 0.541, 0.647, 0.734, 0.803, 0.857, 0.898, 0.927, 0.949, 0.965, 0.976, 0.984, 0.989, 0.993, 0.996, 1);
   --top: 56px; /* top bar */
-  --dock: 176px; /* history dock */
+  --dock: 148px; /* history dock */
   --gap: 12px;
   --guide-w: 300px;
   --insp-w: 336px;
@@ -107,11 +110,14 @@ button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  transition: background 0.15s, border-color 0.15s, color 0.15s;
+  transition: background 0.18s, border-color 0.18s, color 0.18s, transform 0.3s var(--spring);
 }
 button:hover {
   background: var(--hull-2);
   border-color: var(--rule-2);
+}
+button:active {
+  transform: scale(0.96);
 }
 button.on {
   background: var(--lagoon);
@@ -144,29 +150,50 @@ button.wide {
   width: 13px;
   height: 13px;
 }
+/* segmented controls: the highlight slides under the chosen button */
 .seg {
+  position: relative;
   display: inline-flex;
   border: 1px solid var(--rule);
-  border-radius: 8px;
+  border-radius: 11px;
   overflow: hidden;
-  background: var(--hull);
+  background: rgba(12, 35, 48, 0.6);
+}
+.seg::before,
+.tabs::before {
+  content: '';
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 0;
+  width: calc(var(--w, 0px) - 6px);
+  transform: translateX(calc(var(--x, 0px) + 3px));
+  border-radius: 8px;
+  background: var(--lagoon);
+  transition: transform 0.5s var(--spring), width 0.5s var(--spring);
+}
+.tabs::before {
+  top: 0;
+  bottom: 0;
+  width: var(--w, 0px);
+  transform: translateX(var(--x, 0px));
+  background: rgba(120, 200, 205, 0.16);
 }
 .seg button {
+  position: relative;
   border: 0;
   border-radius: 0;
   background: transparent;
-  padding: 5px 9px;
-  min-width: 34px;
+  padding: 6px 10px;
+  min-width: 36px;
   justify-content: center;
 }
-.seg button + button {
-  border-left: 1px solid var(--rule);
-}
-.seg button:hover {
-  background: var(--hull-2);
+.seg button:not(.on):hover {
+  color: #fff;
+  background: rgba(120, 200, 205, 0.09);
 }
 .seg button.on {
-  background: var(--lagoon);
+  background: transparent;
   color: var(--lagoon-ink);
 }
 .seg.tools button span {
@@ -230,9 +257,8 @@ kbd {
   align-items: center;
   gap: 18px;
   padding: 0 14px 0 16px;
-  background: linear-gradient(to bottom, rgba(3, 16, 26, 0.94), rgba(3, 16, 26, 0.82));
-  border-bottom: 1px solid var(--rule);
-  backdrop-filter: blur(8px);
+  background: linear-gradient(to bottom, rgba(3, 16, 26, 0.86), rgba(3, 16, 26, 0.5) 60%, transparent);
+  transition: transform 0.7s var(--spring), opacity 0.5s;
   z-index: 5;
 }
 .brand {
@@ -328,15 +354,15 @@ kbd {
   bottom: calc(var(--dock) + var(--gap) * 2);
   background: var(--panel-bg);
   border: 1px solid var(--rule);
-  border-radius: 12px;
+  border-radius: 16px;
   box-shadow: var(--shadow);
-  backdrop-filter: blur(8px);
+  backdrop-filter: var(--glass);
   overflow-y: auto;
   overflow-x: hidden;
   scrollbar-width: thin;
   scrollbar-color: var(--hull-2) transparent;
   z-index: 3;
-  transition: transform 0.28s ease, opacity 0.28s ease;
+  transition: transform 0.6s var(--spring), opacity 0.35s, bottom 0.6s var(--spring);
 }
 .guide {
   left: var(--gap);
@@ -472,7 +498,7 @@ body.guide-folded .guide {
 }
 .plates li {
   display: grid;
-  grid-template-columns: 62px 1fr auto;
+  grid-template-columns: 72px 1fr auto;
   grid-template-rows: auto auto;
   column-gap: 10px;
   align-items: center;
@@ -480,14 +506,21 @@ body.guide-folded .guide {
   border-radius: 9px;
   cursor: pointer;
 }
+.plates li {
+  transition: background 0.25s;
+}
 .plates li:hover,
 .plates li.hot {
-  background: var(--hull);
+  background: rgba(120, 200, 205, 0.09);
 }
 .plates li canvas.pp {
   grid-row: 1 / 3;
-  width: 62px;
-  height: 30px;
+  width: 72px;
+  height: 34px;
+  transition: transform 0.6s var(--spring);
+}
+.plates li:hover canvas.pp {
+  transform: scale(1.12) translateX(3px);
 }
 .plates .nm {
   font: italic 500 15px/1.2 var(--serif);
@@ -606,12 +639,12 @@ details.fold[open] > summary::before {
   position: relative;
   margin: -12px -14px 4px;
   background: radial-gradient(ellipse at 50% 60%, rgba(98, 214, 198, 0.1), transparent 70%), linear-gradient(to bottom, rgba(18, 48, 63, 0.7), transparent);
-  border-radius: 12px 12px 0 0;
+  border-radius: 16px 16px 0 0;
 }
 .insp-head .portrait {
   display: block;
   width: 100%;
-  height: 116px;
+  height: 148px;
 }
 .insp-head .x {
   position: absolute;
@@ -648,7 +681,7 @@ details.fold[open] > summary::before {
   display: block;
   height: 100%;
   background: linear-gradient(to right, var(--ember), var(--sun) 40%, var(--grazer));
-  transition: width 0.3s;
+  transition: width 0.6s var(--spring);
 }
 .mood {
   font-size: 14px;
@@ -751,50 +784,63 @@ details.fold[open] > summary::before {
   list-style: none;
   z-index: 2;
   pointer-events: none;
-  transition: left 0.28s ease;
+  transition: left 0.6s var(--spring), opacity 0.5s;
 }
 body.guide-folded .events {
   left: calc(var(--gap) + 132px);
 }
 .events li {
   pointer-events: auto;
-  font-size: 13px;
-  line-height: 1.35;
-  padding: 6px 10px 6px 11px;
-  margin-bottom: 5px;
-  background: rgba(3, 16, 26, 0.78);
-  border: 1px solid var(--rule);
-  border-left: 3px solid var(--rule-2);
-  border-radius: 8px;
-  backdrop-filter: blur(6px);
+  position: relative;
+  width: fit-content;
+  max-width: 100%;
+  font-size: 13.5px;
+  line-height: 1.4;
+  padding: 8px 14px 8px 28px;
+  margin-bottom: 6px;
+  background: rgba(4, 19, 29, 0.6);
+  border-radius: 14px;
+  backdrop-filter: var(--glass);
+  transition: opacity 0.6s, transform 0.6s var(--spring);
 }
-.events li time {
-  color: var(--dim);
-  font-size: 11.5px;
-  margin-right: 6px;
+@starting-style {
+  .events li {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+}
+.events li.gone {
+  opacity: 0;
+  transform: translateY(6px);
+}
+/* a bead in the colour of the news */
+.events li::before {
+  content: '';
+  position: absolute;
+  left: 13px;
+  top: 15px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--bead, var(--mist));
+  box-shadow: 0 0 9px var(--bead, transparent);
 }
 .events li.milestone {
-  border-left-color: var(--sun);
+  --bead: var(--sun);
 }
 .events li.plague {
-  border-left-color: var(--anemone);
+  --bead: var(--anemone);
 }
 .events li.eruption,
 .events li.meteor {
-  border-left-color: var(--ember);
+  --bead: var(--ember);
 }
 .events li.birth,
 .events li.era {
-  border-left-color: var(--lagoon);
-}
-.events li.death {
-  border-left-color: var(--dim);
+  --bead: var(--lagoon);
 }
 .events li.link {
   cursor: pointer;
-}
-.events li:nth-child(n + 4) {
-  display: none;
 }
 
 /* the minimap, zoom and layer legend */
@@ -806,7 +852,7 @@ body.guide-folded .events {
   align-items: flex-end;
   gap: 8px;
   z-index: 2;
-  transition: right 0.28s ease;
+  transition: right 0.6s var(--spring), bottom 0.6s var(--spring), opacity 0.5s;
 }
 body.inspecting .mapdock {
   right: calc(var(--insp-w) + var(--gap) * 2);
@@ -878,13 +924,13 @@ body.inspecting .mapdock {
   height: var(--dock);
   background: var(--panel-bg);
   border: 1px solid var(--rule);
-  border-radius: 12px;
+  border-radius: 16px;
   box-shadow: var(--shadow);
-  backdrop-filter: blur(8px);
+  backdrop-filter: var(--glass);
   display: flex;
   flex-direction: column;
   z-index: 3;
-  transition: height 0.28s ease;
+  transition: height 0.6s var(--spring), transform 0.7s var(--spring), opacity 0.5s;
 }
 .river-head {
   display: flex;
@@ -894,6 +940,7 @@ body.inspecting .mapdock {
   min-height: 34px;
 }
 .tabs {
+  position: relative;
   display: flex;
   gap: 2px;
   overflow-x: auto;
@@ -903,6 +950,7 @@ body.inspecting .mapdock {
   display: none;
 }
 .tabs button {
+  position: relative;
   background: transparent;
   border-color: transparent;
   color: var(--mist);
@@ -914,9 +962,9 @@ body.inspecting .mapdock {
   color: var(--foam);
 }
 .tabs button.on {
-  background: var(--hull-2);
+  background: transparent;
+  border-color: transparent;
   color: var(--foam);
-  border-color: var(--rule);
 }
 .river-hint {
   font-size: 12.5px;
@@ -1014,6 +1062,15 @@ body.tall-chart:not(.dock-folded) {
   padding: 6px;
   box-shadow: var(--shadow);
 }
+.popover {
+  transition: opacity 0.25s, transform 0.45s var(--spring);
+}
+@starting-style {
+  .popover {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+}
 .popover[hidden] {
   display: none;
 }
@@ -1026,6 +1083,19 @@ dialog.sheet {
   border: 1px solid var(--rule-2);
   border-radius: 14px;
   box-shadow: 0 24px 80px rgba(0, 0, 0, 0.6);
+  opacity: 0;
+  transform: translateY(14px) scale(0.985);
+  transition: opacity 0.3s, transform 0.5s var(--spring), overlay 0.3s allow-discrete, display 0.3s allow-discrete;
+}
+dialog.sheet[open] {
+  opacity: 1;
+  transform: none;
+}
+@starting-style {
+  dialog.sheet[open] {
+    opacity: 0;
+    transform: translateY(14px) scale(0.985);
+  }
 }
 dialog.sheet.small {
   width: min(480px, calc(100vw - 24px));
@@ -1123,15 +1193,6 @@ label.slider output {
 .scenarios button.current {
   border-color: var(--lagoon);
 }
-.classic {
-  margin-top: 12px;
-  padding: 10px 12px;
-  border: 1px dashed var(--rule-2);
-  border-radius: 9px;
-}
-.classic .note {
-  margin-bottom: 6px;
-}
 .dlg-actions {
   display: flex;
   justify-content: flex-end;
@@ -1161,7 +1222,7 @@ label.slider output {
   box-shadow: var(--shadow);
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.25s, transform 0.25s;
+  transition: opacity 0.35s, transform 0.6s var(--spring);
   z-index: 9;
 }
 .toast.show {
@@ -1174,10 +1235,12 @@ label.slider output {
   bottom: calc(var(--dock) + var(--gap) * 2 + 8px);
   transform: translateX(-50%);
   width: min(460px, calc(100vw - 32px));
-  background: var(--abyss);
-  border: 1px solid var(--lagoon);
-  border-radius: 12px;
-  padding: 12px 16px;
+  background: rgba(6, 23, 33, 0.86);
+  backdrop-filter: var(--glass);
+  border: 1px solid var(--rule-2);
+  border-radius: 16px;
+  padding: 14px 18px;
+  transition: opacity 0.5s, bottom 0.6s var(--spring);
   box-shadow: var(--shadow);
   z-index: 7;
 }
@@ -1202,6 +1265,57 @@ label.slider output {
   background: transparent;
   border-color: transparent;
   color: var(--mist);
+}
+
+/* watching: the panels slip off the edges they belong to, and only the sea is left */
+body.watching .topbar {
+  transform: translateY(-110%);
+  opacity: 0;
+}
+body.watching .river {
+  transform: translateY(calc(100% + 30px));
+  opacity: 0;
+}
+body.watching .guide {
+  transform: translateX(calc(-100% - 30px));
+  opacity: 0;
+}
+body.watching .inspector {
+  transform: translateX(calc(100% + 30px));
+  opacity: 0;
+}
+body.watching :is(.mapdock, .guide-tab, .coach, .events) {
+  opacity: 0;
+}
+body.watching :is(.topbar, .river, .guide, .inspector, .mapdock, .guide-tab, .coach, .events, .events li) {
+  pointer-events: none;
+}
+body.watching.idle #world {
+  cursor: none;
+}
+.watch-hint {
+  position: fixed;
+  left: 50%;
+  bottom: 26px;
+  transform: translate(-50%, 16px);
+  padding: 9px 16px;
+  border-radius: 20px;
+  background: rgba(4, 19, 29, 0.6);
+  backdrop-filter: var(--glass);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.6s, transform 0.6s var(--spring);
+  z-index: 6;
+}
+.watch-hint.show {
+  opacity: 1;
+  transform: translate(-50%, 0);
+  pointer-events: auto;
+}
+/* on machines that struggle, panels are plain instead of frosted */
+body.lite {
+  --glass: none;
+  --panel-bg: rgba(7, 24, 34, 0.92);
 }
 
 /* ---------------------------------------------------------------- smaller screens */
@@ -1281,5 +1395,6 @@ label.slider output {
 @media (prefers-reduced-motion: reduce) {
   * {
     transition: none !important;
+    animation: none !important;
   }
 }

@@ -2,7 +2,7 @@
 // everything that lives and moves is drawn on a 2D canvas above it. The world
 // is drawn exactly once, shores and all. Beyond it is the dark margin of the
 // chart, with a grid reference along its edges.
-import { OceanGL } from './ocean-gl.js?v=202612202317';
+import { SceneGL } from './scene-gl.js?v=202612202317';
 import { Bodies } from './bodies.js?v=202612202317';
 import { spring, ease } from './motion.js?v=202612202317';
 
@@ -36,7 +36,7 @@ export class Renderer {
     this.glCanvas.setAttribute('aria-hidden', 'true');
     canvas.parentNode.insertBefore(this.glCanvas, canvas);
     try {
-      this.gl = new OceanGL(this.glCanvas);
+      this.gl = new SceneGL(this.glCanvas);
     } catch (err) {
       console.warn('tidepool: drawing the sea floor without WebGL2', err);
       this.gl = null;
@@ -69,8 +69,7 @@ export class Renderer {
     this.vh = r.height;
     this.canvas.width = Math.round(r.width * dpr);
     this.canvas.height = Math.round(r.height * dpr);
-    // the sea floor needs no retina sharpness: it is drawn at up to 1.25x
-    if (this.gl) this.gl.resize(r.width, r.height, Math.min(dpr, 1.25));
+    if (this.gl) this.gl.resize(r.width, r.height, dpr);
     this.updateCentre();
     this.cam.zoom = this.clamp(this.cam.zoom);
   }
@@ -85,8 +84,12 @@ export class Renderer {
     const i = this.insets;
     this.safeW = Math.max(100, this.vw - i.left - i.right);
     this.safeH = Math.max(100, this.vh - i.top - i.bottom);
-    this.cx = i.left + this.safeW / 2;
-    this.cy = i.top + this.safeH / 2;
+    this.goalCx = i.left + this.safeW / 2;
+    this.goalCy = i.top + this.safeH / 2;
+    if (!this.lastUpdate || this.calm) {
+      this.cx = this.goalCx;
+      this.cy = this.goalCy;
+    }
   }
 
   // zoom at which the whole world fits in the safe area, with its chart margin
@@ -106,7 +109,7 @@ export class Renderer {
   clampCam() {
     const w = this.world, z = this.cam.zoom;
     const halfW = this.safeW / 2 / z, halfH = this.safeH / 2 / z;
-    const m = 90 / z;
+    const m = this.bare ? 0 : 90 / z; // (watching: no margin at all)
     this.cam.x = halfW * 2 >= w.W + 2 * m ? w.W / 2 : Math.min(w.W - halfW + m, Math.max(halfW - m, this.cam.x));
     this.cam.y = halfH * 2 >= w.H + 2 * m ? w.H / 2 : Math.min(w.H - halfH + m, Math.max(halfH - m, this.cam.y));
   }
@@ -209,6 +212,9 @@ export class Renderer {
     const now = performance.now();
     const dt = Math.min(0.1, (now - this.lastUpdate) / 1000);
     this.lastUpdate = now;
+    // panels came or went: the view glides to the middle of what is left
+    this.cx += (this.goalCx - this.cx) * ease(dt, 0.16);
+    this.cy += (this.goalCy - this.cy) * ease(dt, 0.16);
     const calm = this.calm; // reduced motion: arrive at once
     const t = this.zoomTarget;
     if (t) {
@@ -234,8 +240,11 @@ export class Renderer {
       if (!followed) this.flight = null;
     } else if (goal) {
       const sx = { x: this.cam.x, v: this.vx }, sy = { x: this.cam.y, v: this.vy };
-      spring(sx, goal.x, followed ? 5 : 6.5, dt);
-      spring(sy, goal.y, followed ? 5 : 6.5, dt);
+      // a long way to go is taken slowly: a sea rushing past is unpleasant
+      const screens = (Math.hypot(goal.x - sx.x, goal.y - sy.x) * this.cam.zoom) / Math.max(300, this.safeW);
+      const om = 6 / (1 + Math.max(0, screens - 0.4) * 0.9);
+      spring(sx, goal.x, Math.max(1.1, om), dt);
+      spring(sy, goal.y, Math.max(1.1, om), dt);
       this.cam.x = sx.x;
       this.cam.y = sy.x;
       this.vx = sx.v;
@@ -255,7 +264,7 @@ export class Renderer {
     }
   }
   addEffect(kind, x, y, r) {
-    this.effects.push({ kind, x, y, r, t0: performance.now() });
+    if (this.effects.length < 60) this.effects.push({ kind, x, y, r, t0: performance.now(), life: kind === 'meteor' ? 2200 : kind === 'feed' ? 1600 : 1400 });
   }
 
   draw(selected, hoverSpecies) {
@@ -265,23 +274,33 @@ export class Renderer {
     const now = performance.now();
     const time = (now - this.t0) / 1000;
     const light = w.terrain ? w.light : 1;
-    // the sea floor
-    let floorDrawn = false;
+    const visible = (sx, sy, m) => sx > -m && sx < vw + m && sy > -m && sy < vh + m;
+    this.effects = this.effects.filter((e) => now - e.t0 < e.life);
+    let drawn = false;
     if (this.gl) {
-      if (w.terrain) this.gl.setTerrain(w.terrain);
-      if (w.fields) this.gl.setFields(w.fields);
-      if (this.showTemp && w.envT) this.gl.setTemperature(w.envT, w.envCols, w.envRows, `${w.envVersion}:${w.seed}`);
-      floorDrawn = this.gl.draw({
-        camX: cam.x, camY: cam.y, zoom: cam.zoom, cx: this.cx, cy: this.cy, W: w.W, H: w.H, time,
-        light, dusk: w.terrain ? 1 - Math.abs(2 * light - 1) : 0, ocean: !!w.terrain, showTemp: this.showTemp, contours: this.showContours,
-      });
+      drawn = this.gl.draw(
+        {
+          camX: cam.x, camY: cam.y, zoom: cam.zoom, cx: this.cx, cy: this.cy, vw, vh, W: w.W, H: w.H, time: this.calm ? time * 0.35 : time,
+          light, dusk: w.terrain ? 1 - Math.abs(2 * light - 1) : 0, ocean: !!w.terrain, showTemp: this.showTemp, contours: this.showContours,
+        },
+        w,
+        { selected, hover: hoverSpecies, effects: this.effects },
+      );
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, vw, vh);
-    if (!floorDrawn) this.drawFloorFallback(ctx);
-    const visible = (sx, sy, m) => sx > -m && sx < vw + m && sy > -m && sy < vh + m;
-    this.drawScene(selected, hoverSpecies, visible, time, light);
-    this.drawFrame();
+    if (drawn) {
+      // the GPU drew the sea; only the viewer's marks go on this canvas
+      if (this.bare) return; // watching: nothing but the sea
+      if (selected && selected.alive && selected.genome.sense) this.drawSenses(selected);
+      if (selected && selected.alive) this.drawRing(selected);
+      this.drawFrame();
+      return;
+    }
+    // without WebGL2: a simpler picture
+    this.drawFloorFallback(ctx);
+    this.drawScene(this.bare ? null : selected, hoverSpecies, visible, time, light);
+    if (!this.bare) this.drawFrame();
     this.drawEffects();
   }
 
@@ -349,10 +368,10 @@ export class Renderer {
   drawRing(selected) {
     const { ctx } = this;
     const z = this.cam.zoom;
-    const sx = this.toScreenX(selected.x);
-    const sy = this.toScreenY(selected.y);
-    const t = performance.now() / 420;
-    const r = selected.radius * z * 1.9 + 7 + Math.sin(t) * 1.2;
+    const mid = selected.mid; // the middle of the drawn body
+    const sx = this.toScreenX(mid ? mid.x : selected.x);
+    const sy = this.toScreenY(mid ? mid.y : selected.y);
+    const r = (mid ? mid.r : selected.radius * 1.9) * z + 8 + (this.calm ? 0 : Math.sin(performance.now() / 700) * 1.2);
     const l = Math.max(4, r * 0.38);
     ctx.strokeStyle = 'rgba(240,250,248,0.9)';
     ctx.lineWidth = 1.5;
@@ -1175,48 +1194,63 @@ export class Renderer {
     pass(rim * 0.5, rim * 0.6, rim, '#3a4340');
   }
 
+  // What the followed creature is aware of: a strand of light to each thing,
+  // curving out of its heading, brightest where it ends.
   drawSenses(s) {
-    const { ctx, world: w } = this;
+    const { ctx } = this;
     const z = this.cam.zoom;
-    const sx = this.toScreenX(s.x);
-    const sy = this.toScreenY(s.y);
-    ctx.strokeStyle = 'rgba(255,255,255,0.12)';
-    ctx.setLineDash([4, 6]);
-    ctx.beginPath();
-    ctx.arc(sx, sy, s.genome.sense * z, 0, TAU);
-    ctx.stroke();
-    ctx.setLineDash([]);
-    const line = (o, color) => {
-      ctx.strokeStyle = color;
-      ctx.beginPath();
-      ctx.moveTo(sx, sy);
-      ctx.lineTo(sx + (o.x - s.x) * z, sy + (o.y - s.y) * z);
-      ctx.stroke();
+    const sx = this.toScreenX(s.x), sy = this.toScreenY(s.y);
+    const hx = Math.cos(s.angle), hy = Math.sin(s.angle);
+    const strands = this.strands || (this.strands = {});
+    const now = performance.now();
+    const dt = Math.min(0.1, (now - (strands.at || now)) / 1000);
+    strands.at = now;
+    if (strands.of !== s.id) {
+      strands.of = s.id;
+      strands.list = {};
+    }
+    const seen = {
+      food: s.seeFood && ['130,240,170', 0.6, s.seeFood],
+      peer: s.seePeer && s.seePeer !== s.seeThreat && [s.seePeer.species === s.species ? '150,200,255' : '255,224,160', 0.5, s.seePeer],
+      prey: s.genome.diet > 0.3 && s.seePrey && ['255,178,96', 0.8, s.seePrey],
+      threat: s.seeThreat && ['255,112,112', 0.9, s.seeThreat],
+      mate: s.seeking > 0 && s.seeMate && ['255,160,214', 0.85, s.seeMate],
     };
-    if (s.seeFood && s.seeFood.alive) line(s.seeFood, 'rgba(120,255,170,0.5)');
-    if (s.seePeer && s.seePeer.alive && s.seePeer !== s.seeThreat) {
-      line(s.seePeer, s.seePeer.species === s.species ? 'rgba(140,190,255,0.5)' : 'rgba(255,220,150,0.45)');
+    ctx.lineCap = 'round';
+    for (const k in seen) {
+      // strands fade in and out, and their ends glide from one thing to the next
+      const l = strands.list[k] || (strands.list[k] = { a: 0, x: 0, y: 0, rgb: '' });
+      const to = seen[k];
+      if (to) {
+        const f = l.a < 0.02 ? 1 : ease(dt, 0.09);
+        l.x += (to[2].x - l.x) * f;
+        l.y += (to[2].y - l.y) * f;
+        l.rgb = to[0];
+      }
+      l.a += ((to ? to[1] : 0) - l.a) * ease(dt, 0.14);
+      if (l.a < 0.02) continue;
+      const ex = this.toScreenX(l.x), ey = this.toScreenY(l.y);
+      const d = Math.hypot(ex - sx, ey - sy);
+      const r = s.radius * z * 1.6;
+      if (d < r + 3) continue;
+      const g = ctx.createLinearGradient(sx, sy, ex, ey);
+      g.addColorStop(0, `rgba(${l.rgb},0)`);
+      g.addColorStop(1, `rgba(${l.rgb},${l.a})`);
+      ctx.strokeStyle = g;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(sx + hx * r, sy + hy * r);
+      ctx.quadraticCurveTo(sx + hx * (r + d * 0.4), sy + hy * (r + d * 0.4), ex, ey);
+      ctx.stroke();
     }
-    if (s.genome.diet > 0.3 && s.seePrey && s.seePrey.alive && s.seePrey !== s.seePeer) line(s.seePrey, 'rgba(255,170,80,0.7)');
-    if (s.seeThreat && s.seeThreat.alive) {
-      ctx.lineWidth = 1.5;
-      ctx.setLineDash([3, 3]);
-      line(s.seeThreat, 'rgba(255,90,90,0.8)');
-      ctx.setLineDash([]);
-      ctx.lineWidth = 1;
-    }
-    if (s.seeking > 0 && s.seeMate && s.seeMate.alive) {
-      ctx.setLineDash([2, 4]);
-      line(s.seeMate, 'rgba(255,150,210,0.75)');
-      ctx.setLineDash([]);
-    }
+    ctx.lineCap = 'butt';
+    ctx.lineWidth = 1;
   }
 
   drawEffects() {
     const { ctx } = this;
     const z = this.cam.zoom;
     const now = performance.now();
-    this.effects = this.effects.filter((e) => now - e.t0 < 1400);
     for (const e of this.effects) {
       const t = (now - e.t0) / 1400;
       const sx = this.toScreenX(e.x);

@@ -2,7 +2,8 @@
 // name, what it eats, where it lives, whether it is rising or falling, and a
 // line of its recent numbers. Plates are kept and updated in place (their
 // portraits are drawn once), and reordered as the species rise and fall.
-import { drawPortrait } from './bodies.js?v=202612202317';
+import { portrait } from './scene-gl.js?v=202612202317';
+import { tint } from './color.js?v=202612202317';
 import { HAB_NAMES } from './terrain.js?v=202612202317';
 
 import { guildWord } from './sim.js?v=202612202317';
@@ -80,6 +81,9 @@ export class FieldGuide {
     const habitat = this.habitats(world);
     const keep = new Set();
     let prev = null;
+    const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const before = new Map();
+    if (!calm) for (const [id, p] of this.plates) before.set(id, p.li.offsetTop);
     for (const s of shown) {
       keep.add(s.id);
       let p = this.plates.get(s.id);
@@ -96,11 +100,11 @@ export class FieldGuide {
       prev = p.li;
       if (!p.drawn) {
         // (drawn once it is in the page, so it has a size)
-        requestAnimationFrame(() => drawPortrait(p.pp, s, { diet: s.diet, size: Math.max(2.4, Math.min(4.2, s.size || 3)), poison: s.poison || 0, armour: s.armour || 0 }));
+        requestAnimationFrame(() => portrait(p.pp, s, { diet: s.diet, size: Math.max(2.4, Math.min(4.2, s.size || 3)), poison: s.poison || 0, armour: s.armour || 0 }));
         p.drawn = true;
       }
       p.nm.textContent = s.name;
-      p.nm.style.color = `hsl(${s.hue},62%,74%)`;
+      p.nm.style.color = tint(s.hue, 0.82, 0.1);
       p.ct.textContent = s.count.toLocaleString();
       const ser = this.series(world, s.id);
       const then = ser.length > 12 ? ser[ser.length - 12] : 0;
@@ -111,12 +115,20 @@ export class FieldGuide {
         p.key = key;
         p.meta.innerHTML = `${s.invader ? 'invader · ' : ''}${s.plagueActive ? '<span class="ill">plague</span> · ' : ''}${guildWord(s.diet, s.mouth)}${where ? ` · ${where}` : ''}${trend}`;
       }
-      sparkline(p.spark, ser, `hsl(${s.hue},62%,66%)`);
+      sparkline(p.spark, ser, tint(s.hue, 0.76, 0.11));
     }
     for (const [id, p] of this.plates) {
       if (!keep.has(id)) {
         p.li.remove();
         this.plates.delete(id);
+      }
+    }
+    if (!calm) {
+      for (const [id, p] of this.plates) {
+        const was = before.get(id);
+        if (was === undefined) {
+          if (before.size) p.li.animate([{ opacity: 0, transform: 'translateX(-10px)' }, { opacity: 1, transform: 'none' }], { duration: 420, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' });
+        } else if (was !== p.li.offsetTop) p.li.animate([{ transform: `translateY(${was - p.li.offsetTop}px)` }, { transform: 'none' }], { duration: 520, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)', composite: 'add' });
       }
     }
     const tiny = live.length - established.length;

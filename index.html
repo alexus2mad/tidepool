@@ -47,6 +47,7 @@
         <button data-tool="reef" title="Reef: drag to build rock; Shift-drag erases (R)"><svg viewBox="0 0 16 16"><path d="M1.5 13.5c1-4 3-6 5-6.5 1-2.5 3.5-3.5 5.5-2.5 1.6.8 2.4 3 2.5 9z" /></svg><span>Reef</span></button>
       </div>
       <button class="ctl" id="layersBtn" aria-haspopup="true" aria-expanded="false" title="Map layers (L)"><svg viewBox="0 0 16 16"><path d="M8 2l6 3.2-6 3.2-6-3.2z" /><path d="M2 8.4l6 3.2 6-3.2" /><path d="M2 11.4l6 3.2 6-3.2" /></svg><span>Layers</span></button>
+      <button class="ctl" id="watch" aria-pressed="false" title="Just watch: hide everything but the sea (V)"><svg viewBox="0 0 16 16"><path d="M1.5 8c1.8-3 4-4.5 6.5-4.5S12.700 5 14.5 8c-1.800 3-4 4.500-6.500 4.500S3.300 11 1.500 8z" /><circle cx="8" cy="8" r="2" /></svg><span>Watch</span></button>
       <button class="ctl icon" id="sound" aria-pressed="false" title="Generative soundscape"><svg viewBox="0 0 16 16"><path d="M2.5 6h2.5l3.5-3v10l-3.5-3H2.5z" /><path class="waves" d="M11 5.5c1.2 1.4 1.2 3.6 0 5M12.8 3.8c2.2 2.4 2.2 6 0 8.4" /></svg></button>
       <button class="ctl icon" id="snapshot" title="Save the view as a picture"><svg viewBox="0 0 16 16"><rect x="1.5" y="4" width="13" height="9.5" rx="1.6" /><circle cx="8" cy="8.8" r="2.6" /><path d="M5.5 4l1-1.8h3l1 1.8" /></svg></button>
       <button class="ctl icon" id="about" title="How it works (?)"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.3" /><path d="M6.2 6.3c0-1.2.9-1.9 1.9-1.9s1.9.7 1.9 1.8c0 1.5-1.9 1.6-1.9 3" /><circle cx="8.1" cy="11.6" r="0.6" class="fill" /></svg></button>
@@ -187,6 +188,8 @@
     </form>
   </dialog>
 
+  <button class="watch-hint" id="watchHint">Back to the controls <kbd>Esc</kbd></button>
+
   <div class="toast" id="toast" role="status"></div>
 
   <div class="coach" id="coach" role="status" hidden>
@@ -228,7 +231,7 @@
         <li><b>Feed</b> sprinkles plankton and the nutrients it grows from. <b>Meteor</b> strikes. <b>Reef</b> builds rock that nothing crosses (Shift-drag erases).</li>
         <li><b>Layers</b> show the temperature and the depth. <b>Follow the action</b> lets the camera chase the news.</li>
         <li>Below the sea: the <b>river</b> (populations), the <b>tree</b> (who descended from whom), <b>trait drift</b>, <b>instincts</b> (found by probing every brain with test situations) and the <b>chronicle</b>.</li>
-        <li><kbd>Space</kbd> pause · <kbd>1</kbd>–<kbd>4</kbd> speed · <kbd>I</kbd> <kbd>F</kbd> <kbd>M</kbd> <kbd>R</kbd> tools · <kbd>T</kbd> temperature · <kbd>C</kbd> depth lines · <kbd>A</kbd> follow the action · <kbd>G</kbd> field guide · <kbd>H</kbd> history · <kbd>W</kbd> this world · <kbd>+</kbd> <kbd>−</kbd> <kbd>0</kbd> zoom · <kbd>Esc</kbd> stop following</li>
+        <li><kbd>Space</kbd> pause · <kbd>1</kbd>–<kbd>4</kbd> speed · <kbd>I</kbd> <kbd>F</kbd> <kbd>M</kbd> <kbd>R</kbd> tools · <kbd>T</kbd> temperature · <kbd>C</kbd> depth lines · <kbd>A</kbd> follow the action · <kbd>V</kbd> just watch · <kbd>G</kbd> field guide · <kbd>H</kbd> history · <kbd>W</kbd> this world · <kbd>+</kbd> <kbd>−</kbd> <kbd>0</kbd> zoom · <kbd>Esc</kbd> stop following</li>
         <li>Your sea saves itself in this browser. Its <b>name</b> makes it reproducible: share the address and a friend gets the same sea.</li>
       </ul>
       <div class="dlg-actions"><button class="on" value="close">Dive in</button></div>

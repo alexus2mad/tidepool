@@ -8,7 +8,8 @@ import { hashString } from './rng.js?v=202612202317';
 import { drawAlmanac, partOfDay } from './almanac.js?v=202612202317';
 import { FieldGuide } from './fieldguide.js?v=202612202317';
 import { Minimap } from './minimap.js?v=202612202317';
-import { drawPortrait } from './bodies.js?v=202612202317';
+import { portrait } from './scene-gl.js?v=202612202317';
+import { tint, retint } from './color.js?v=202612202317';
 
 const $ = (id) => document.getElementById(id);
 // The app never scrolls as a page; if focus or anything else nudges it sideways, snap back.
@@ -53,6 +54,7 @@ const renderer = new Renderer(canvas, world);
 function updateInsets() {
   const vw = window.innerWidth;
   const vh = window.innerHeight;
+  if (document.body.classList.contains('watching')) return renderer.setInsets({ left: 0, top: 0, right: 0, bottom: 0 });
   const narrow = vw <= 760;
   const top = $('topbar').getBoundingClientRect().bottom;
   const bottom = vh - $('dock').getBoundingClientRect().top;
@@ -135,6 +137,8 @@ function onReady(m) {
   syncSliders();
   syncUrl();
   lastEventSeq = 0;
+  newsSeen = -1;
+  $('events').textContent = '';
   chronicleKey = null;
   updateEvents.key = null;
   chartDirty = true;
@@ -227,7 +231,8 @@ function followSpecies(id, note = 'eldest of its species') {
   for (const c of world.creatures) if (c.species === id && (!best || c.age > best.age)) best = c;
   if (best) {
     select(best, note);
-    if (renderer.cam.zoom < 1) renderer.zoomTo(1.4);
+    if (watching) renderer.zoomTo(2.2 + Math.random() * 1.6);
+    else if (renderer.cam.zoom < 1) renderer.zoomTo(1.4);
   } else if (!director) toast('That species is extinct.');
 }
 
@@ -237,12 +242,12 @@ function followSpecies(id, note = 'eldest of its species') {
 let director = false;
 let directorAt = 0;
 let directorSeq = 0;
-function setDirector(on) {
+function setDirector(on, quiet = false) {
   director = on;
   $('director').checked = on;
   directorSeq = world.eventSeq;
   directorAt = 0;
-  if (on) toast('Following the action: the camera goes wherever the news is.');
+  if (on && !quiet) toast('Following the action: the camera goes wherever the news is.');
 }
 function directorTick(now) {
   if (!director) return;
@@ -254,8 +259,9 @@ function directorTick(now) {
   if (pick && now - directorAt > 12000) {
     directorAt = now;
     followSpecies(pick.sp, 'following the news');
-  } else if (now - directorAt > 30000) {
-    const top = world.livingSpecies()[0];
+  } else if (now - directorAt > (watching ? 20000 : 30000)) {
+    // when watching, wander among the ten commonest species
+    const top = world.livingSpecies()[watching ? Math.floor(Math.random() * Math.min(10, world.livingSpecies().length)) : 0];
     if (top) {
       directorAt = now;
       followSpecies(top.id, 'checking in on the leading species');
@@ -273,8 +279,10 @@ let pinchDist = 0;
 function applyTool(sx, sy, dragging) {
   if (!renderer.insidePool(sx, sy)) return;
   const [wx, wy] = renderer.toWorld(sx, sy);
-  if (tool === 'feed') engine.cmd('feed', { x: wx, y: wy, n: dragging ? 3 : 12 });
-  else if (tool === 'reef') {
+  if (tool === 'feed') {
+    engine.cmd('feed', { x: wx, y: wy, n: dragging ? 3 : 12 });
+    renderer.addEffect('feed', wx, wy, dragging ? 16 : 34);
+  } else if (tool === 'reef') {
     if (reefErase) engine.cmd('eraseRocks', { x: wx, y: wy, r: 26 / Math.max(0.6, renderer.cam.zoom) + 10 });
     else {
       // lay stones every 14 units along the path since the last one, so even a
@@ -385,6 +393,7 @@ $('zoomFit').addEventListener('click', () => {
 window.addEventListener('resize', () => {
   renderer.resize();
   updateInsets();
+  slideMarks();
   chartDirty = true;
 });
 
@@ -393,6 +402,7 @@ function setSpeed(s) {
   speed = s;
   engine.send({ type: 'speed', speed: s });
   document.querySelectorAll('[data-speed]').forEach((b) => b.classList.toggle('on', Number(b.dataset.speed) === s));
+  slideMarks();
 }
 function setTool(t) {
   tool = t;
@@ -400,6 +410,7 @@ function setTool(t) {
   canvas.classList.toggle('feed', t === 'feed');
   canvas.classList.toggle('meteor', t === 'meteor');
   canvas.classList.toggle('reef', t === 'reef');
+  slideMarks();
 }
 function setView(v) {
   view = v;
@@ -407,6 +418,7 @@ function setView(v) {
   $('chronicle').hidden = v !== 'chronicle';
   chronicleKey = null;
   document.querySelectorAll('[data-view]').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
+  slideMarks();
   $('viewHint').textContent = VIEW_HINTS[v];
   document.body.classList.toggle('tall-chart', v !== 'river');
   chartDirty = true;
@@ -416,6 +428,16 @@ function setView(v) {
     chartDirty = true;
   }, 320);
 }
+// The highlight of a segmented control slides from one choice to the next.
+function slideMarks() {
+  for (const seg of document.querySelectorAll('.seg, .tabs')) {
+    const on = seg.querySelector('button.on');
+    if (!on || !on.offsetWidth) continue;
+    seg.style.setProperty('--x', `${on.offsetLeft}px`);
+    seg.style.setProperty('--w', `${on.offsetWidth}px`);
+  }
+}
+document.fonts?.ready.then(slideMarks);
 document.querySelectorAll('[data-speed]').forEach((b) => b.addEventListener('click', () => setSpeed(Number(b.dataset.speed))));
 document.querySelectorAll('[data-tool]').forEach((b) => b.addEventListener('click', () => setTool(b.dataset.tool)));
 document.querySelectorAll('[data-view]').forEach((b) => b.addEventListener('click', () => setView(b.dataset.view)));
@@ -453,7 +475,8 @@ window.addEventListener('keydown', (e) => {
   else if (k === '0') {
     select(null);
     renderer.fit();
-  } else if (k === 'Escape') select(null);
+  } else if (k === 'v' || k === 'V') setWatch(!watching);
+  else if (k === 'Escape') watching ? setWatch(false) : select(null);
   else if (k === '?') $('aboutDialog').showModal();
 });
 
@@ -573,6 +596,41 @@ function setDock(open) {
     chartDirty = true;
   }, 320);
 }
+// Watch: everything but the sea slips away, and the camera goes by itself.
+let watching = false;
+let directorBefore = false;
+let watchHint = 0;
+function setWatch(on) {
+  if (on === watching) return;
+  watching = on;
+  document.body.classList.toggle('watching', on);
+  $('watch').setAttribute('aria-pressed', String(on));
+  if (on) {
+    directorBefore = director;
+    setTool('inspect');
+    setLayers(false);
+    if (!director) setDirector(true, true);
+    directorAt = selected ? performance.now() : 0;
+    showWatchHint();
+  } else {
+    setDirector(directorBefore, true);
+    $('watchHint').classList.remove('show');
+  }
+  updateInsets();
+}
+function showWatchHint() {
+  if (!watching) return;
+  $('watchHint').classList.add('show');
+  document.body.classList.remove('idle');
+  clearTimeout(watchHint);
+  watchHint = setTimeout(() => {
+    $('watchHint').classList.remove('show');
+    document.body.classList.add('idle');
+  }, 2600);
+}
+$('watch').addEventListener('click', () => setWatch(true));
+$('watchHint').addEventListener('click', () => setWatch(false));
+window.addEventListener('pointermove', showWatchHint);
 $('dockToggle').addEventListener('click', () => setDock(document.body.classList.contains('dock-folded')));
 const layersPop = $('layersPop');
 function setLayers(open) {
@@ -693,7 +751,7 @@ chartCanvas.addEventListener('mousemove', (e) => {
     const status = sp.extinct === null ? `${sp.count} alive` : `extinct at t=${sp.extinct.toLocaleString()}`;
     const parent = sp.parent !== null ? world.species.get(sp.parent) : null;
     tip.innerHTML =
-      `<i style="color:hsl(${sp.hue},75%,70%)">${sp.name}</i> · ${guildWord(sp.diet, sp.mouth)} · ${status} · peak ${sp.peak}` +
+      `<i style="color:${tint(sp.hue, 0.8, 0.11)}">${sp.name}</i> · ${guildWord(sp.diet, sp.mouth)} · ${status} · peak ${sp.peak}` +
       (parent ? ` · from <i>${parent.name}</i>` : '') +
       (sp.invader ? ' · 🧬 invader' : '');
     tip.style.left = `${Math.min(fr.width - 160, Math.max(160, e.clientX - fr.left))}px`;
@@ -777,7 +835,7 @@ function updateRecords() {
   rows.push(['longest dynasty', dyn]);
   const html = rows
     .filter(([, r]) => r && r.value > 0)
-    .map(([k, r]) => `<dt>${k}</dt><dd title="${r.name}: ${r.label}"><i style="color:hsl(${r.hue},70%,70%)">${r.name}</i><small>${r.label}</small></dd>`)
+    .map(([k, r]) => `<dt>${k}</dt><dd title="${r.name}: ${r.label}"><i style="color:${tint(r.hue, 0.8, 0.11)}">${r.name}</i><small>${r.label}</small></dd>`)
     .join('');
   $('records').innerHTML = html || '<span class="none">Legends are still being written…</span>';
 }
@@ -789,10 +847,10 @@ function updateInspector() {
   const c = selected;
   if (!c || !c.input) return; // its details arrive with the next snapshot
   const sp = world.species.get(c.species);
-  if (sp) drawPortrait($('iPortrait'), sp, { diet: c.genome.diet, size: Math.max(2.2, Math.min(4.6, c.size)), poison: c.genome.poison || 0, armour: c.genome.armour || 0, glow: c.glow, phase: performance.now() / 160, thrust: 0.6 });
+  if (sp) portrait($('iPortrait'), sp, { diet: c.genome.diet, size: Math.max(2.2, Math.min(4.6, c.size)), poison: c.genome.poison || 0, armour: c.genome.armour || 0, glow: c.glow, phase: c.phase, effort: c.effort, time: performance.now() / 1000 });
   const hue = sp ? sp.hue : 0;
-  $('iSwatch').style.background = `hsl(${hue},70%,58%)`;
-  $('iSwatch').style.color = `hsl(${hue},70%,50%)`;
+  $('iSwatch').style.background = tint(hue);
+  $('iSwatch').style.color = tint(hue, 0.66);
   $('iName').textContent = sp ? sp.name : '—';
   $('iSub').textContent = `#${c.id} · generation ${c.gen} · ${guildWord(c.genome.diet, c.genome.mouth)}` + (followNote ? ` · ${followNote}` : '');
   $('iEnergy').style.width = `${Math.max(0, Math.min(100, (c.energy / c.cap) * 100))}%`;
@@ -806,10 +864,10 @@ function updateInspector() {
       `peak ${sp.peak}`,
     ];
     if (sp.plagues) bits.push(`survived ${sp.plagues} plague${sp.plagues > 1 ? 's' : ''}`);
-    $('iSpecies').innerHTML = bits.join(' · ') + (parent ? ` · from <i style="color:hsl(${parent.hue},60%,70%)">${parent.name}</i>` : '');
+    $('iSpecies').innerHTML = bits.join(' · ') + (parent ? ` · from <i style="color:${tint(parent.hue, 0.8, 0.1)}">${parent.name}</i>` : '');
   }
   const place = c.crevice ? 'tucked into a crevice' : c.inGrass ? 'down in the seagrass' : null;
-  const mood = c.sick > 0 ? '✷ sick' : c.puffed ? '🐡 puffed up' : c.carrying ? '🪨 carrying a pebble' : c.nausea ? '🤢 sickened by poisonous prey' : c.sprinting ? (c.seeThreat ? '⚡ sprinting away' : c.seePrey ? '⚡ sprinting after prey' : '⚡ sprinting') : c.seeThreat ? (c.bush ? (c.exposed ? '😨 exposed in a crowded bush' : '🌿 hiding in a bush from a threat') : c.covered ? '🌿 hiding from a threat' : '😨 threatened') : c.energy < c.cap * 0.25 ? '💤 starving, slowed down' : c.toxStress > 0.25 ? '☣ poisoned by the water' : c.heatStress > 0.12 ? (c.temp > c.genome.tOpt ? '🔥 overheating' : '❄ chilled') : c.seeking > 0 ? '💞 looking for a mate' : c.glow > 0.3 ? '✨ signalling' : c.bush ? (c.exposed ? '🌿 in a crowded bush, exposed' : '🌿 hiding in a bush') : c.covered ? '🌿 in the kelp' : place ? (c.seeThreat ? `hiding, ${place}` : place) : c.seeFood ? 'foraging' : 'wandering';
+  const mood = c.sick > 0 ? 'sick' : c.puffed ? 'puffed up' : c.carrying ? 'carrying a pebble' : c.nausea ? 'sickened by poisonous prey' : c.sprinting ? (c.seeThreat ? 'sprinting away' : c.seePrey ? 'sprinting after prey' : 'sprinting') : c.seeThreat ? (c.bush ? (c.exposed ? 'exposed in a crowded bush' : 'hiding in a bush from a threat') : c.covered ? 'hiding from a threat' : 'threatened') : c.energy < c.cap * 0.25 ? 'starving, slowed down' : c.toxStress > 0.25 ? 'poisoned by the water' : c.heatStress > 0.12 ? (c.temp > c.genome.tOpt ? 'overheating' : 'chilled') : c.seeking > 0 ? 'looking for a mate' : c.glow > 0.3 ? 'signalling' : c.bush ? (c.exposed ? 'in a crowded bush, exposed' : 'hiding in a bush') : c.covered ? 'in the kelp' : place ? (c.seeThreat ? `hiding, ${place}` : place) : c.seeFood ? 'foraging' : 'wandering';
   const sexual = c.genome.sexual;
   $('iMood').textContent = mood;
   // the essentials stay in view; the rest folds away, so the live brain fits on screen
@@ -865,7 +923,7 @@ function renderInstincts(c) {
     ? strong
         .map(
           ({ ins, v }) =>
-            `<span class="chip ${v < 0 ? 'neg' : ''}" style="color:hsl(${INSTINCT_HUES[ins.key]},75%,72%)" title="strength ${Math.round(v * 100)}">` +
+            `<span class="chip ${v < 0 ? 'neg' : ''}" style="color:${tint(INSTINCT_HUES[ins.key], 0.82, 0.1)}" title="strength ${Math.round(v * 100)}">` +
             `${v < 0 ? ins.anti : ins.label}<i style="width:${Math.round(Math.abs(v) * 100)}%"></i></span>`,
         )
         .join('')
@@ -878,11 +936,26 @@ function updateEvents() {
   const key = last ? last.seq : 0;
   if (key === updateEvents.key) return;
   updateEvents.key = key;
-  $('events').innerHTML = evs
-    .slice(-6)
-    .reverse()
-    .map((e, i) => `<li class="${e.kind}${e.sp !== undefined ? ' link' : ''}"${e.sp !== undefined ? ` data-sp="${e.sp}"` : ''} style="opacity:${1 - i * 0.16}"><time>t${fmt(e.tick)}</time>${e.text}</li>`)
-    .join('');
+  // News passes over the sea and is gone; the Chronicle keeps it.
+  const box = $('events');
+  const fresh = evs.filter((e) => e.seq > newsSeen);
+  const first = newsSeen < 0;
+  newsSeen = key;
+  if (first) return; // what happened before the visitor came is history
+  for (const e of fresh.slice(-2)) {
+    const li = document.createElement('li');
+    li.className = e.kind + (e.sp !== undefined ? ' link' : '');
+    if (e.sp !== undefined) li.dataset.sp = e.sp;
+    li.innerHTML = `<span>${retint(e.text)}</span>`;
+    box.prepend(li);
+    setTimeout(() => dismissNews(li), 9000);
+  }
+  for (const li of [...box.children].filter((x) => !x.classList.contains('gone')).slice(2)) dismissNews(li);
+}
+let newsSeen = -1;
+function dismissNews(li) {
+  li.classList.add('gone');
+  setTimeout(() => li.remove(), 600);
 }
 
 // ---------------------------------------------------------------- chronicle
@@ -909,7 +982,7 @@ function renderChronicle() {
       lastYear = year;
     }
     const link = e.sp !== undefined && world.species.has(e.sp);
-    html += `<li class="${e.kind}${link ? ' link' : ''}"${link ? ` data-sp="${e.sp}"` : ''}><time>${season} · t${e.tick.toLocaleString()}</time><span>${e.text}</span></li>`;
+    html += `<li class="${e.kind}${link ? ' link' : ''}"${link ? ` data-sp="${e.sp}"` : ''}><time>${season} · t${e.tick.toLocaleString()}</time><span>${retint(e.text)}</span></li>`;
   }
   el.innerHTML = html || '<li>Nothing has happened yet.</li>';
   if (atTop) el.scrollTop = 0;
@@ -964,6 +1037,22 @@ let framesSkipped = 0;
 let refresh = 16.7; // ms between screen refreshes
 let lastRaf = 0;
 let lastAsked = 0;
+// If the graphics card can't keep up, detail goes before smoothness does.
+let fastest = 100; // the shortest steady gap between refreshes
+let late = 0;
+let lateSince = 0;
+function keepPace(gap, now) {
+  if (!renderer.gl || gap > 200 || now < 5000) return;
+  if (gap > 4) fastest = Math.min(fastest * 1.0004, gap);
+  late += ((gap > Math.max(20, fastest * 1.7) ? 1 : 0) - late) * 0.03;
+  if (late < 0.4) lateSince = now;
+  else if (now - lateSince > 2500 && renderer.gl.quality > 0) {
+    renderer.gl.setQuality(renderer.gl.quality - 1);
+    document.body.classList.add('lite'); // (blurred panels cost too)
+    late = 0;
+    lateSince = now;
+  }
+}
 function frameInner(now) {
   const gap = now - lastRaf;
   lastRaf = now;
@@ -974,6 +1063,7 @@ function frameInner(now) {
     return;
   }
   framesSkipped = 0;
+  keepPace(gap, now);
   const t0 = performance.now();
   frameInner2(now);
   frameCost += (performance.now() - t0 - frameCost) * 0.1;
@@ -985,8 +1075,9 @@ function frameInner2(now) {
     engine.requestFrame(); // the simulation runs in the worker; ask for its latest state
   }
   world.animate(performance.now());
+  renderer.bare = watching;
   renderer.draw(selected, hoverSpecies);
-  minimap.draw(minimapDirty);
+  if (!watching) minimap.draw(minimapDirty);
   minimapDirty = false;
   if (selected && selected.input && now - (frameInner2.brainAt || 0) > 30) {
     frameInner2.brainAt = now;
@@ -998,7 +1089,7 @@ function frameInner2(now) {
   if (selected && selected.alive && now - (frameInner2.portraitAt || 0) > 50) {
     frameInner2.portraitAt = now;
     const sp = world.species.get(selected.species);
-    if (sp && selected.input) drawPortrait($('iPortrait'), sp, { diet: selected.genome.diet, size: Math.max(2.2, Math.min(4.6, selected.size)), poison: selected.genome.poison || 0, armour: selected.genome.armour || 0, glow: selected.glow, phase: now / 160, thrust: 0.6 });
+    if (sp && selected.input) portrait($('iPortrait'), sp, { diet: selected.genome.diet, size: Math.max(2.2, Math.min(4.6, selected.size)), poison: selected.genome.poison || 0, armour: selected.genome.armour || 0, glow: selected.glow, phase: selected.phase, effort: selected.effort, time: now / 1000 });
   }
   if (now - lastUi > 200) {
     lastUi = now;
