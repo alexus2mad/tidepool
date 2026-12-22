@@ -171,21 +171,38 @@ function onSnap(m, sel) {
   if (sel.gone) {
     select(null);
     toast(`The creature you followed ${causeText(sel.cause)}, and its species is gone.`);
-  } else if (selected && sel.creature !== selected) {
+  } else if (heirNext && !sel.heir) toHeir(performance.now());
+  else if (selected && sel.creature !== selected) {
     // the one we followed died; the host now follows its child, or its kin
     // (stay with a prey until it is over: the camera leaves a moment later)
-    if (heirNext) heirNext.creature = sel.creature;
-    else {
-      const cause = causeText(sel.cause);
-      heirNext = { creature: sel.creature, at: performance.now() + (sel.cause === 'eaten' || sel.cause === 'mobbed' || sel.cause === 'attacked' ? 1600 : 0), note: sel.heir === 'child' ? `parent ${cause}; following its child` : `previous one ${cause}; following kin` };
+    const cause = causeText(sel.cause), up = sel.heir === 'killer';
+    if (up) for (const id of sel.eaten) foodChain.push(world.species.get(id)?.name || 'a lost species');
+    else foodChain.length = 0;
+    const note = up ? chainNote(sel.cause) : sel.heir === 'child' ? `parent ${cause}; following its child` : `previous one ${cause}; following kin`;
+    if (!heirNext) {
+      heirNext = { at: performance.now() + (up ? 900 : sel.cause === 'eaten' || sel.cause === 'mobbed' || sel.cause === 'attacked' ? 1600 : 0) };
       followNote = cause;
     }
+    Object.assign(heirNext, { creature: sel.creature, note, up });
     toHeir(performance.now());
   }
 }
 let heirNext = null;
+// Up the food chain: those followed so far, each eaten by the next.
+const foodChain = [];
+function chainNote(cause) {
+  const n = foodChain.length + 1, last = foodChain.slice(-3).reverse(), did = cause === 'eaten' ? 'ate' : 'killed';
+  const nth = n + (n % 100 > 10 && n % 100 < 14 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
+  return `${did} ${last.join(', which ate ')}${n > 4 ? '…' : ''} · ${nth} in the chain`;
+}
 function toHeir(now) {
   if (!heirNext || now < heirNext.at) return;
+  if (heirNext.up) {
+    // (following the action, give the new one at least 8 s)
+    directorAt = now;
+    huntAt = Math.max(huntAt, now - 6000);
+    hunting = null;
+  }
   selected = heirNext.creature;
   followNote = heirNext.note;
   heirNext = null;
@@ -229,6 +246,7 @@ window.addEventListener('pagehide', saveNow);
 function select(c, note = '') {
   selected = c;
   heirNext = null;
+  foodChain.length = 0;
   followNote = note;
   engine.send({ type: 'select', id: c ? c.id : null });
   $('inspector').classList.toggle('empty', !c);
@@ -704,6 +722,27 @@ function setContours(on) {
   updateLegend();
 }
 $('contours').addEventListener('change', (e) => setContours(e.target.checked));
+// how the creature you follow is followed and marked; each choice is remembered
+for (const id of ['foodChain', 'showFrame', 'showSenses']) {
+  const set = (on) => {
+    if (id === 'foodChain') engine.send({ type: 'foodChain', on });
+    else renderer[id] = on;
+    $(id).checked = on;
+  };
+  try {
+    set(localStorage.getItem('tidepool.' + id) !== '0');
+  } catch {
+    set(true); // storage unavailable
+  }
+  $(id).addEventListener('change', (e) => {
+    set(e.target.checked);
+    try {
+      localStorage.setItem('tidepool.' + id, e.target.checked ? '1' : '0');
+    } catch {
+      // private mode: only for this visit
+    }
+  });
+}
 function updateLegend() {
   const parts = [];
   if (renderer.showTemp) parts.push('<b>Temperature</b><div class="ramp" style="background:linear-gradient(to right,#2659f2,#80ccE6,#f2d873,#f2381f)"></div><div class="ends"><span>2°C</span><span>40°C</span></div>');
@@ -914,7 +953,7 @@ function updateInspector() {
   }
   const place = c.crevice ? 'tucked into a crevice' : c.inGrass ? 'down in the seagrass' : null;
   const other = c.strike ? world.byId.get(c.strikeWith) : null, osp = other && world.species.get(other.species), whom = osp ? osp.name : 'its prey';
-  const jaws = !c.alive ? (heirNext ? followNote : 'dead') : c.strike === 1 ? `coiling to strike at ${whom}` : c.strike === 2 ? `lunging at ${whom}` : c.strike === 3 ? (c.share > 0 ? `swallowing ${whom}` : `${whom} struggles in its jaws`) : c.strike === 4 ? `caught by ${osp ? osp.name : 'a hunter'}`
+  const jaws = !c.alive ? (heirNext ? followNote : 'dead') : c.strike === 1 ? `coiling to strike at ${whom}` : c.strike === 2 ? `lunging at ${whom}` : c.strike === 3 ? (c.contested ? `tugging over ${whom} with a rival` : c.stage === 2 ? `swallowing ${whom}` : c.stage === 1 ? `turning ${whom}, gone limp, head first` : c.gripping < 0.3 ? `losing its grip on ${whom}` : `${whom} locked in its jaws`) : c.strike === 5 ? `pulling at another hunter's ${whom}` : c.strike === 4 ? (c.contested ? 'pulled between two hunters' : c.stage > 0 ? `gone limp in the jaws of ${osp ? osp.name : 'a hunter'}` : c.gripping < 0.3 ? `nearly free of ${osp ? osp.name : 'a hunter'}` : `locked in the jaws of ${osp ? osp.name : 'a hunter'}`)
     : world.tick - c.snapTick < 50 ? { 3: 'feeding on a body', 5: 'biting something bigger', 4: 'fighting' }[c.snapKind] : null;
   const mood = jaws ? jaws : c.sick > 0 ? 'sick' : c.puffed ? 'puffed up' : c.carrying ? 'carrying a pebble' : c.nausea ? 'sickened by poisonous prey' : c.sprinting ? (c.seeThreat ? 'sprinting away' : c.seePrey ? 'sprinting after prey' : 'sprinting') : c.seeThreat ? (c.bush ? (c.exposed ? 'exposed in a crowded bush' : 'hiding in a bush from a threat') : c.covered ? 'hiding from a threat' : 'threatened') : c.energy < c.cap * 0.25 ? 'starving, slowed down' : c.toxStress > 0.25 ? 'poisoned by the water' : c.heatStress > 0.12 ? (c.temp > c.genome.tOpt ? 'overheating' : 'chilled') : c.seeking > 0 ? 'looking for a mate' : c.glow > 0.3 ? 'signalling' : c.bush ? (c.exposed ? 'in a crowded bush, exposed' : 'hiding in a bush') : c.covered ? 'in the kelp' : place ? (c.seeThreat ? `hiding, ${place}` : place) : c.seeFood ? 'foraging' : 'wandering';
   const sexual = c.genome.sexual;

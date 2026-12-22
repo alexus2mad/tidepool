@@ -39,6 +39,7 @@ export function speciesLook(id) {
 }
 
 // how long a body is drawn, in world px
+export const JOINTS = N;
 export const fishLength = (c, look = speciesLook(c.species)) => c.radius * (2.9 + 1.1 * c.genome.diet) * (look.tail === 3 ? 1.75 : 1);
 
 // half-width along the body (t = 0 at the nose, 1 at the tail)
@@ -97,6 +98,9 @@ export class Bodies {
       px = ux;
       py = uy;
     }
+    // prey in the teeth hangs from the bite (motion.js works out how)
+    const g = c.grip;
+    if (g && g.pts) for (let i = 0; i < N * 2; i++) p[i] += (g.pts[i] - p[i]) * g.k;
     return p;
   }
 

@@ -143,7 +143,7 @@ export class FishLayer {
     const seed = ((c.id || 0) * 0.618034) % 1;
     D[o++] = c.jaw || 0;
     D[o++] = c.bend || 0;
-    D[o++] = c.grip ? c.grip.share * c.grip.k : 0;
+    D[o++] = c.grip ? c.grip.share * c.grip.k : -(c.clench || 0); // (below 0: prey shows between its teeth)
     D[o++] = c.isBody ? seed : c.bulgeAt || 0;
     D[o++] = c.bulge || 0;
     D[o++] = c.marks || 0;
@@ -782,14 +782,14 @@ export class SceneGL {
       if (r < 1.4 || !on(x, y, r * 5)) continue;
       const near = Math.min(1, (r - 1.4) / 2.5), seed = (e.tick + e.of) % 997;
       if (e.t < 0.1 && e.kind !== 'miss') this.splat(x, y, r * 2 + 3, -hx * dt * 60 * z, -hy * dt * 60 * z);
-      const torn = e.kind === 'bite' || e.kind === 'graze' || e.kind === 'seize' ? 1 : e.kind === 'free' ? 0.7 : 0;
+      const torn = e.kind === 'bite' || e.kind === 'graze' || e.kind === 'seize' ? 1 : e.kind === 'free' ? 0.7 : e.kind === 'thrash' ? 0.4 : 0;
       if (torn) {
         for (let k = 0; k < 2; k++) {
           const q = r * (0.7 + 1.5 * out) * (0.8 + 0.4 * scatter(seed + k));
           O.add(CLOUD, x + (scatter(seed + k + 5) - 0.5) * r * 1.6 + hx * out * r, y + (scatter(seed + k + 9) - 0.5) * r * 1.6 + hy * out * r, q, q * 0.8, seed + k, 0.62, 0.24, 0.22, 0.13 * torn * near * (1 - t) ** 1.6 * Math.min(1, t * 10), 0, seed + k * 3);
         }
         const [sr, sg, sb] = tintRGB(e.hue, 0.86, 0.06);
-        for (let k = 0; k < 5; k++) {
+        for (let k = 0; k < (e.kind === 'thrash' ? 3 : 5); k++) {
           const g = scatter(seed + k * 3) * TAU, d = r * (0.4 + 2.1 * scatter(seed + k * 5 + 1)) * out, glint = 0.45 + 0.55 * Math.abs(Math.sin(e.t * (4 + k) + k));
           O.add(MOTE, x + Math.cos(g) * d + hx * r * 0.8 * out, y + Math.sin(g) * d + hy * r * 0.8 * out, Math.max(0.7, r * 0.12), Math.max(0.5, r * 0.07), g + e.t * 3, sr, sg, sb, near * glint * (1 - t));
         }

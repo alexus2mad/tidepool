@@ -11,7 +11,9 @@ import { hashString } from './rng.js?v=202612222159';
 // id, x, y, angle, size, species, energy/cap, glow, thrust, phase, diet, flags (1 sick, 2 seeking), parasites, age, mouth,
 // strike (1 coiling, 2 lunging, 3 prey in its jaws, 4 in another's jaws), whom with (id), share swallowed, bite marks,
 // ticks since its jaws last snapped + 1000 x at what, what it is grazing + how fast (0..0.99)
-export const CR = 21;
+// then of a hold: its stage plus how hard the prey thrashes (0..0.99), where the teeth are (1 head, -1 tail), and
+// how firm the grip is; strike 5 is a rival pulling at the same prey
+export const CR = 24;
 // floats per body of the dead: id, x, y, angle, size, species, share left, diet
 export const BR = 8;
 const TICKS_PER_SEC = 60; // 1x is the same speed on every display
@@ -53,6 +55,7 @@ export class SimHost {
     this.selectedId = null;
     this.selGenome = null;
     this.selWAt = 0;
+    this.foodChain = true; // when the followed creature is eaten, follow its eater
     this.rockVersion = 0;
     this.debt = 0;
     this.lastLoop = performance.now();
@@ -84,6 +87,9 @@ export class SimHost {
         case 'visible':
           this.visible = m.visible;
           return;
+        case 'foodChain':
+          this.foodChain = m.on;
+          break;
         case 'select':
           return this.select(m.id);
         case 'frame':
@@ -267,11 +273,15 @@ export class SimHost {
       cr[o + 13] = c.age;
       cr[o + 14] = c.genome.mouth;
       const h = c.hunt || (c.heldBy && c.heldBy.hunt);
-      cr[o + 15] = c.heldBy ? 4 : c.hunt ? c.hunt.phase : 0;
+      cr[o + 15] = c.heldBy ? 4 : c.hunt ? (c.hunt.phase === HUNT.tug ? 5 : c.hunt.phase) : 0;
       cr[o + 16] = c.heldBy ? c.heldBy.id : c.hunt ? c.hunt.o.id : 0;
       cr[o + 17] = h ? h.share : 0;
       cr[o + 18] = c.marks;
       cr[o + 19] = c.snapKind * 1000 + Math.min(999, w.tick - c.snapAt);
+      const hold = c.heldBy ? c.heldBy.hunt : c.hunt && c.hunt.phase === HUNT.hold ? c.hunt : c.hunt && c.hunt.phase === HUNT.tug && c.hunt.o.heldBy ? c.hunt.o.heldBy.hunt : null;
+      cr[o + 21] = hold ? hold.stage + Math.min(0.99, hold.thrash) : 0;
+      cr[o + 22] = hold ? (c.hunt && !c.heldBy ? c.hunt.at : hold.at) : 0;
+      cr[o + 23] = hold ? Math.max(0, hold.grip) + (c.rival || (c.hunt && c.hunt.o.rival) ? 2 : 0) : 0; // (2 more: a rival has hold of it too)
       cr[o + 20] = c.foodRate > 0 ? c.foodKind + Math.min(0.99, c.foodRate) : 0;
     }
     let fn = 0, bn = 0;
@@ -367,12 +377,21 @@ export class SimHost {
     let c = this.sel;
     let heir = null;
     let cause = null;
+    let eaten = null;
     if (!c || !c.alive) {
       cause = c ? c.cause : 'vanished';
       const deadId = c ? c.id : this.selectedId;
       const deadSp = c ? c.species : null;
-      let next = w.creatures.find((x) => x.parentId === deadId || x.mateId === deadId);
-      if (next) heir = 'child';
+      // up the food chain: whoever killed it, or killed that one since
+      let next = null;
+      if (this.foodChain && c) {
+        eaten = [c.species];
+        for (next = c.killer; next && !next.alive; next = next.killer) eaten.push(next.species);
+      }
+      if (next) heir = 'killer';
+      else next = w.creatures.find((x) => x.parentId === deadId || x.mateId === deadId);
+      if (heir) ;
+      else if (next) heir = 'child';
       else if (deadSp !== null) {
         next = w.creatures.find((x) => x.species === deadSp);
         if (next) heir = 'kin';
@@ -387,6 +406,7 @@ export class SimHost {
       id: c.id,
       heir,
       cause,
+      eaten: heir === 'killer' ? eaten : null,
       f: {
         gen: c.gen, energy: c.energy, cap: c.cap, age: c.age, lifespan: c.lifespan, children: c.children, eaten: c.eaten, kills: c.kills,
         glow: c.glow, mateId: c.mateId, parentId: c.parentId, sick: c.sick, immune: c.immune, parasites: c.parasites, temp: c.temp,

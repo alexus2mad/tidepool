@@ -148,7 +148,8 @@ const GROW_COST = 2; // energy per unit of size^2 gained (tested: at 5, growing 
 // a prey fleeing at full speed is hit about a third of the time.
 const STRIKE_BASE = 0.5; // (tested: at 0.3 predators faded to 1%; at 0.5 prey still escaped often and fleeing evolved further)
 // A strike in the open: coil, lunge, and either a miss or a prey in the jaws.
-export const HUNT = { coil: 1, lunge: 2, hold: 3 };
+export const HUNT = { coil: 1, lunge: 2, hold: 3, tug: 4 };
+export const HOLD = { lock: 0, turn: 1, swallow: 2 }; // the stages of holding prey
 const COIL = 8, COIL_BIG = 4; // ticks of winding up (a bite at something big needs less)
 const LUNGE = 2.3; // speed of the lunge, in top speeds
 const LUNGE_TICKS = 14;
@@ -157,7 +158,14 @@ const STRIKE_REACH = 3.2; // it strikes from this many of its radii away
 const STRIKE_CONE = 0.35; // cosine: its prey must be roughly ahead
 const MOUTH = 1.5; // the mouth is this many radii ahead of a body's middle
 const GULP = 0.45; // prey smaller than this share of the hunter is sucked in at once
-const STRUGGLE = 0.38; // chance that the biggest, fittest prey it can swallow breaks free
+const LOCK = 90, LOCK_BIG = 90; // ticks in the teeth (plus so many for prey nearly its own size)
+const TURN = 21, JERK = 7; // ticks to turn limp prey head first, a jerk of the jaws at a time
+const THRASH = 0.03; // how much of the grip a tick of the hardest thrashing works loose
+const REGRIP = 0.003; // how much of it a tick's pause wins back
+const TIRE = 1 / 220; // stamina a tick of thrashing costs the prey
+const TUG = 50, TUG_MORE = 40; // ticks two hunters pull at one prey
+const TORN = 0.06; // pulling this evenly, they tear it in two
+const BEATEN = 150; // ticks before the one that lost a tug strikes again
 const DROP_BITE = 0.05; // a blow worth this share of its capacity makes a hunter drop its prey
 const BITE_REST = 5; // ticks between bites, on top of coil and lunge
 const MOUTHFUL = 4, CHEW = 14; // meat per bite off a body (at size 3.4), and ticks between bites
@@ -1038,6 +1046,8 @@ export class World {
       strikeCool: 0,
       hunt: null, // a strike or a meal under way: { phase, t, o, gain, share, ... }
       heldBy: null, // whose jaws it is in
+      rival: null, // a second hunter that has hold of it
+      killer: null, // who killed it
       marks: 0, // bite marks, 0..1 (they heal)
       snapAt: -1000, snapKind: 0, // its last snap of the jaws: 1 krill, 2 a scrap, 3 a body, 4 a nip in a fight, 5 a bite of something bigger
       foodKind: 0, foodRate: 0, // what it is grazing (1 plankton, 2 algae, 3 detritus), how fast (0..1)
@@ -1148,9 +1158,11 @@ export class World {
     return true;
   }
 
-  die(c, cause) {
+  die(c, cause, killer = null) {
+    c.killer = killer;
     if (c.carrying >= 0) this.dropPebble(c);
     if (c.hunt) this.endHunt(c);
+    if (c.rival) this.letGo(c.rival);
     if (c.heldBy) {
       c.heldBy.hunt = null;
       c.heldBy.strikeCool = MISS_COOLDOWN;
@@ -1864,7 +1876,7 @@ export class World {
         this.mark('milestone', sp.hue, 'first deadly fight');
         this.log(`⚔ <b>A milestone:</b> a <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> fights ${o.species === c.species ? 'one of its own kind' : `a <i style="color:hsl(${foe.hue},60%,65%)">${foe.name}</i>`} to the death, the first deadly fight.`, 'milestone', { hue: sp.hue, sp: sp.id });
       }
-      this.die(o, 'attacked');
+      this.die(o, 'attacked', c);
     }
   }
 
@@ -2824,7 +2836,7 @@ export class World {
         if (o.covered) this.stats.killsInCover = (this.stats.killsInCover || 0) + 1;
         c.kills++;
         this.stats.kills++;
-        this.die(o, 'eaten');
+        this.die(o, 'eaten', c);
       });
     }
 
@@ -2959,7 +2971,7 @@ export class World {
     this.creatureGrid.query(c.x, c.y, c.radius + reach + 8, (j) => {
       if (j === idx) return;
       const o = cs[j];
-      if (!o.alive || o.heldBy) return;
+      if (!o.alive || (o.heldBy && !this.canGrab(c, o))) return;
       const dx = o.x - c.x, dy = o.y - c.y, d = Math.sqrt(dx * dx + dy * dy), gap = d - c.radius - o.radius;
       if (gap > reach || gap >= best) return;
       const kin = o.species === c.species;
@@ -2986,6 +2998,17 @@ export class World {
     if (h.phase === HUNT.hold) {
       c.thrust *= 0.4;
       c.turn *= 0.4;
+      // thrashing prey drags its hunter about, a big one more
+      if (h.stage === HOLD.lock && h.thrash) c.turn += h.side * 0.022 * (o.size / c.size);
+      return;
+    }
+    if (h.phase === HUNT.tug) {
+      c.thrust = 0;
+      c.vx *= 0.6;
+      c.vy *= 0.6;
+      let to = Math.atan2(o.y - c.y, o.x - c.x) - c.angle;
+      to -= TAU * Math.round(to / TAU);
+      c.turn = clamp(to * 0.3, -0.12, 0.12);
       return;
     }
     const lead = h.phase === HUNT.coil ? h.wait - h.t + 3 : 2;
@@ -3013,7 +3036,10 @@ export class World {
       const dx = o.x + ox * s - c.x, dy = o.y + oy * s - c.y;
       const along = clamp(dx * hx + dy * hy, c.radius * 0.5, c.radius * MOUTH);
       const ex = dx - hx * along, ey = dy - hy * along, d = Math.sqrt(ex * ex + ey * ey);
-      if (d < best) best = d;
+      if (d < best) {
+        best = d;
+        this.bitAt = k / 2; // -1 at the tail, 1 at the head
+      }
     }
     return best - o.radius * 0.5 - c.radius * 0.35 - 1;
   }
@@ -3021,7 +3047,8 @@ export class World {
   advanceHunt(c) {
     const h = c.hunt, o = h.o;
     if (h.phase === HUNT.hold) return this.advanceMeal(c);
-    if (!o.alive || o.heldBy) {
+    if (h.phase === HUNT.tug) return; // (the one who caught it first settles it)
+    if (!o.alive || (o.heldBy && !this.canGrab(c, o))) {
       c.hunt = null;
       c.strikeCool = BITE_COOLDOWN;
       return;
@@ -3078,15 +3105,22 @@ export class World {
       c.vy = -c.hy * c.maxSpeed * 0.7;
       return;
     }
+    if (o.heldBy) return this.grab(c, o);
     if (o.hunt) this.endHunt(o);
     if (o.carrying >= 0) this.dropPebble(o);
     const q = o.size / c.size, room = clamp((q - GULP) / (0.95 - GULP), 0, 1);
     h.phase = HUNT.hold;
     h.t = 0;
-    h.hold = q < GULP ? 0 : Math.round(8 + 22 * room);
-    // the chance to wriggle free, spread over the struggle: a big, fit prey has the best one
-    const fit = 0.4 + 0.6 * clamp(o.energy / (o.cap * 0.6), 0, 1) * (0.5 + 0.5 * o.stamina);
-    h.slip = q < GULP || this.opts.escape === false ? 0 : (STRUGGLE * (0.35 + 0.65 * room) * fit) / h.hold;
+    h.stage = q < GULP ? HOLD.swallow : HOLD.lock;
+    h.lock = q < GULP ? 0 : Math.round(LOCK + LOCK_BIG * room);
+    h.room = room;
+    h.at = this.bitAt; // the teeth close where they hit
+    h.rel = o.angle - c.angle;
+    h.rel -= TAU * Math.round(h.rel / TAU);
+    h.grip = 0.6 + 0.4 * this.rng(); // a good bite or a poor one
+    h.thrash = 0;
+    h.bout = 6 + Math.round(this.rng() * 8); // (stunned for a moment)
+    h.side = this.rng() < 0.5 ? -1 : 1;
     h.rate = 1 / (q < GULP ? 7 : 14 + 26 * room);
     h.share = 0;
     o.heldBy = c;
@@ -3096,20 +3130,51 @@ export class World {
     this.carry(c, o);
   }
 
-  // Prey in the jaws: first it struggles, then it goes down, head first.
+  // Prey in the jaws. Locked in the teeth it struggles in bouts, each working the
+  // grip a little looser, while the hunter bites down again in the pauses. Either
+  // the grip gives, or the prey tires and hangs limp; then it is turned head first
+  // and goes down.
   advanceMeal(c) {
     const h = c.hunt, o = h.o;
     h.t++;
-    if (h.t <= h.hold) {
-      if (this.rng() < h.slip) {
-        this.endHunt(c);
-        this.wound(c, o);
-        o.vx = -c.hy * o.maxSpeed * 1.4 + c.hx * o.maxSpeed;
-        o.vy = c.hx * o.maxSpeed * 1.4 + c.hy * o.maxSpeed;
-        this.stats.brokeFree = (this.stats.brokeFree || 0) + 1;
-        this.noteStrike('free', c, o);
+    if (h.stage === HOLD.lock) {
+      if (--h.bout <= 0) {
+        const fit = clamp(o.stamina, 0, 1);
+        if (h.thrash > 0) {
+          h.thrash = 0;
+          h.bout = 10 + Math.round(this.rng() * 16 + 14 * (1 - fit));
+        } else {
+          // how hard: some bouts are feeble, a few are desperate
+          h.thrash = (0.25 + 0.75 * this.rng() ** 1.5) * (0.35 + 0.65 * fit);
+          h.bout = 14 + Math.round(this.rng() * 18);
+          h.side = -h.side;
+          this.noteStrike('thrash', c, o);
+        }
+      }
+      c.energy -= 0.004 * c.size;
+      c.stamina = Math.max(0, c.stamina - 1 / 700);
+      if (h.thrash > 0) {
+        o.stamina = Math.max(0, o.stamina - TIRE);
+        const fed = 0.55 + 0.45 * clamp(o.energy / (o.cap * 0.6), 0, 1);
+        const pull = THRASH * h.thrash * (0.4 + 0.6 * h.room) * fed * (1 + 0.4 * this.armourOf(o));
+        if (this.opts.escape !== false) {
+          h.grip -= pull * (o.rival ? 1.3 : 1);
+          if (o.rival) o.rival.hunt.grip -= pull * 1.3;
+        }
+      } else h.grip = Math.min(1, h.grip + REGRIP);
+      if (o.rival && this.tug(c, o)) return;
+      if (h.grip <= 0) {
+        if (o.rival) this.handOver(c, o);
+        else this.breakFree(c, o);
         return;
       }
+      if (h.t >= h.lock && !o.rival) {
+        h.stage = HOLD.turn;
+        h.t = 0;
+        h.thrash = 0;
+      }
+    } else if (h.stage === HOLD.turn) {
+      if (h.t >= TURN) h.stage = HOLD.swallow;
     } else {
       if (h.share === 0) h.gain = this.mealOf(c, o, o.species === c.species);
       const part = Math.min(h.rate, 1 - h.share);
@@ -3125,27 +3190,113 @@ export class World {
         if (o.covered) this.stats.killsInCover = (this.stats.killsInCover || 0) + 1;
         c.kills++;
         this.stats.kills++;
-        this.die(o, 'eaten');
+        this.die(o, 'eaten', c);
         return;
       }
     }
     this.carry(c, o);
   }
 
-  // held prey goes where the jaws go, and is turned head first
+  // it tears loose, wounded, and darts off to the side
+  breakFree(c, o) {
+    if (o.rival) this.letGo(o.rival);
+    this.endHunt(c);
+    this.wound(c, o);
+    o.vx = -c.hy * o.maxSpeed * 1.4 + c.hx * o.maxSpeed;
+    o.vy = c.hx * o.maxSpeed * 1.4 + c.hy * o.maxSpeed;
+    this.stats.brokeFree = (this.stats.brokeFree || 0) + 1;
+    this.noteStrike('free', c, o);
+  }
+
+  // ---- two hunters, one prey
+  // May c take hold of prey already in another's teeth? Only while it still hangs there.
+  canGrab(c, o) {
+    const by = o.heldBy, h = by && by.hunt;
+    return !!h && by !== c && !o.rival && h.stage === HOLD.lock && h.t < h.lock - 15 && this.opts.rivals !== false && o.look * 1.05 <= c.size;
+  }
+  grab(c, o) {
+    const h = c.hunt, first = o.heldBy.hunt;
+    h.phase = HUNT.tug;
+    h.t = 0;
+    h.grip = 0.6 + 0.4 * this.rng();
+    h.at = Math.abs(this.bitAt - first.at) < 0.8 ? (first.at > 0 ? -1 : 1) : this.bitAt; // (its other end)
+    first.tug = TUG + Math.round(this.rng() * TUG_MORE);
+    o.rival = c;
+    c.vx *= 0.3;
+    c.vy *= 0.3;
+    this.stats.tugs = (this.stats.tugs || 0) + 1;
+    this.noteStrike('seize', c, o);
+  }
+  // Both pull. Returns true when the prey is no longer c's.
+  tug(c, o) {
+    const r = o.rival, h = c.hunt;
+    if (r.hunt.grip <= 0) {
+      this.letGo(r); // it lost its hold
+      return false;
+    }
+    if (--h.tug > 0) return false;
+    const might = (x) => x.size * (0.6 + 0.4 * x.stamina) * (0.6 + 0.4 * x.hunt.grip);
+    const a = might(c), b = might(r), edge = (a - b) / (a + b) + (this.rng() - 0.5) * 0.4;
+    if (Math.abs(edge) < TORN) {
+      // torn: neither has it whole, and both can feed on what is left
+      this.stats.torn = (this.stats.torn || 0) + 1;
+      this.stats.kills++;
+      c.kills++;
+      this.noteStrike('bite', c, o);
+      this.die(o, 'mobbed', c);
+      c.strikeCool = r.strikeCool = BITE_COOLDOWN;
+      return true;
+    }
+    if (edge > 0) {
+      this.letGo(r);
+      return false;
+    }
+    this.handOver(c, o);
+    return true;
+  }
+  // the rival has it now
+  handOver(c, o) {
+    const r = o.rival, h = c.hunt, g = r.hunt;
+    c.hunt = null;
+    c.strikeCool = BEATEN;
+    o.rival = null;
+    o.heldBy = r;
+    const room = clamp((o.size / r.size - GULP) / (0.95 - GULP), 0, 1);
+    let rel = o.angle - r.angle;
+    rel -= TAU * Math.round(rel / TAU);
+    Object.assign(g, { phase: HUNT.hold, stage: HOLD.lock, t: Math.min(h.t, Math.round(LOCK * 0.6)), lock: Math.round(LOCK + LOCK_BIG * room), room, rel, thrash: 0, bout: 10, side: h.side, rate: 1 / (14 + 26 * room), share: 0, gain: 0 });
+    g.grip = Math.max(0.35, g.grip);
+    this.stats.stolen = (this.stats.stolen || 0) + 1;
+  }
+  letGo(r) {
+    const o = r.hunt && r.hunt.o;
+    if (o && o.rival === r) o.rival = null;
+    r.hunt = null;
+    r.strikeCool = BEATEN;
+  }
+
+  // Held prey hangs from the teeth by where they bit it: out by the tail, across
+  // by the flank, nose in by the head. Limp, it is turned head first.
   carry(c, o) {
-    const h = c.hunt, out = c.radius * MOUTH + o.radius * 1.5 * (1 - 2 * h.share);
-    let turn = c.angle + Math.PI - o.angle;
-    turn -= TAU * Math.round(turn / TAU);
-    o.angle += turn * (h.hold ? 0.12 : 0.3);
+    const h = c.hunt, near = (a, b) => a - b - TAU * Math.round((a - b) / TAU);
+    if (h.stage === HOLD.lock) {
+      const hang = h.at < -0.6 ? 0 : h.at > 0.6 ? Math.PI : h.rel < 0 ? -Math.PI / 2 : Math.PI / 2;
+      h.rel += near(hang, h.rel) * 0.09;
+    } else {
+      const k = h.lock === 0 ? 0.3 : h.stage === HOLD.swallow ? 0.25 : h.t % JERK < 4 ? 0.2 : 0;
+      h.rel += near(Math.PI, h.rel) * k;
+      h.at += (1 - h.at) * k;
+    }
+    o.angle = c.angle + h.rel;
     o.angle -= TAU * Math.round(o.angle / TAU);
     o.hx = Math.cos(o.angle);
     o.hy = Math.sin(o.angle);
     o.vx = c.vx;
     o.vy = c.vy;
     o.phase += 0.7;
-    o.thrust = 1;
-    const x = this.clampX(c.x + Math.cos(c.angle) * out), y = this.clampY(c.y + Math.sin(c.angle) * out);
+    o.thrust = h.stage === HOLD.lock ? h.thrash : 0;
+    const hx = Math.cos(c.angle), hy = Math.sin(c.angle), out = c.radius * MOUTH - o.radius * 3 * h.share, along = h.at * o.radius * 1.5;
+    const x = this.clampX(c.x + hx * out - o.hx * along), y = this.clampY(c.y + hy * out - o.hy * along);
     if (this.terrain.sdfAt(x, y) > 1) {
       o.x = x;
       o.y = y;
@@ -3153,11 +3304,23 @@ export class World {
       o.x = c.x;
       o.y = c.y;
     }
+    const r = o.rival;
+    if (r) {
+      // the rival's jaws stay at its end
+      const e = r.hunt.at * o.radius * 1.5, tx = o.x + o.hx * e - Math.cos(r.angle) * r.radius * MOUTH, ty = o.y + o.hy * e - Math.sin(r.angle) * r.radius * MOUTH;
+      const nx = this.clampX(r.x + (tx - r.x) * 0.3), ny = this.clampY(r.y + (ty - r.y) * 0.3);
+      if (this.terrain.sdfAt(nx, ny) > r.radius) {
+        r.x = nx;
+        r.y = ny;
+      }
+    }
   }
 
   // A strike or meal is cut short. Prey already on its way down does not survive it.
   endHunt(c) {
     const h = c.hunt;
+    if (h && h.phase === HUNT.tug) return this.letGo(c);
+    if (h && h.phase === HUNT.hold && h.o.rival && h.o.alive) return this.handOver(c, h.o);
     c.hunt = null;
     if (!h || h.phase !== HUNT.hold) return;
     const o = h.o;
@@ -3167,7 +3330,7 @@ export class World {
       this.stats.kills++;
       c.kills++;
       o.eatenShare = h.share;
-      this.die(o, 'mobbed');
+      this.die(o, 'mobbed', c);
     }
   }
 
@@ -3177,7 +3340,7 @@ export class World {
       const prey = o.hunt.o;
       this.endHunt(o);
       this.stats.dropped = (this.stats.dropped || 0) + 1;
-      this.noteStrike('free', o, prey);
+      if (!prey.heldBy) this.noteStrike('free', o, prey); // (or a rival has it now)
     }
   }
 
@@ -3472,7 +3635,7 @@ export class World {
         this.mark('milestone', sp.hue, 'first swarm kill');
         this.log(`🐟 <b>A milestone:</b> a swarm of <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> brings down a <i style="color:hsl(${big.hue},60%,65%)">${big.name}</i> ${(o.size / c.size).toFixed(1)} times their size.`, 'milestone', { hue: sp.hue, sp: sp.id });
       }
-      this.die(o, 'mobbed'); // the carcass becomes meat for the swarm
+      this.die(o, 'mobbed', c); // the carcass becomes meat for the swarm
     }
   }
 
@@ -4167,7 +4330,7 @@ export class World {
         id: c.id, size: r4(c.size), x: r1(c.x), y: r1(c.y), angle: r4(c.angle), energy: r4(c.energy), age: c.age, lifespan: r1(c.lifespan), baseLife: r1(c.baseLife ?? c.lifespan), sick: c.sick, immune: c.immune,
         gen: c.gen, species: c.species, parentId: c.parentId, children: c.children, kills: c.kills, eaten: c.eaten,
         seeking: c.seeking, moodFor: c.moodFor, burden: r4(c.burden), gut: r4(c.gut), learned: c.w !== c.genome.w ? f32ToB64(Float32Array.from(PLASTIC, (i) => c.w[i])) : null, trace: c.trace ? f32ToB64(c.trace) : null, parasites: r4(c.parasites), pStrain: c.pStrain, sexSign: c.sexSign, mateId: c.mateId,
-        marks: c.marks > 0 ? r4(c.marks) : undefined, hunt: c.hunt && c.hunt.o.alive ? { ...c.hunt, o: c.hunt.o.id, near: Math.min(1e6, c.hunt.near) } : undefined,
+        marks: c.marks > 0 ? r4(c.marks) : undefined, hunt: c.hunt && c.hunt.o.alive ? { ...c.hunt, o: c.hunt.o.id, near: Math.min(1e6, c.hunt.near), stamina: r4(c.stamina), preyStamina: c.hunt.phase === HUNT.hold ? r4(c.hunt.o.stamina) : undefined } : undefined,
       })),
     };
   }
@@ -4235,8 +4398,15 @@ export class World {
       const prey = c.hunt && byId.get(c.hunt.o);
       if (!prey) return;
       const cr = w.creatures[i];
+      if (c.hunt.phase !== HUNT.coil) cr.stamina = c.hunt.stamina ?? 1;
+      if (c.hunt.preyStamina !== undefined) prey.stamina = c.hunt.preyStamina;
       cr.hunt = { ...c.hunt, o: prey };
-      if (cr.hunt.phase === HUNT.hold) prey.heldBy = cr;
+      if (cr.hunt.phase === HUNT.tug) prey.rival = cr;
+      if (cr.hunt.phase === HUNT.hold) {
+        prey.heldBy = cr;
+        // (a meal from before prey was held in the teeth: it goes straight down)
+        if (cr.hunt.stage === undefined) Object.assign(cr.hunt, { stage: HOLD.swallow, lock: 0, at: 1, rel: Math.PI, grip: 1, thrash: 0, bout: 0, side: 1, room: 0.5 });
+      }
     });
     w.nextId = o.nextId;
     w.updateSpecies();

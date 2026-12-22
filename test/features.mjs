@@ -1,6 +1,7 @@
 // Feature tests: persistence, determinism after load, DNA codes, interventions.
 // The parts are independent and run in parallel, each in its own process.
 // Usage: node test/features.mjs [part of a name]
+import { SimHost } from '../src/host.js';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -526,13 +527,13 @@ part('strikes and meals', () => {
     p.energy = p.cap * 0.6;
     return { P, h, p };
   };
-  const run = (s, ticks = 120) => {
+  const run = (s, ticks = 320) => {
     const seen = { coil: 0, lunge: 0, hold: 0, kinds: [] };
     const note = s.P.noteStrike.bind(s.P);
     s.P.noteStrike = (k, c, o) => (seen.kinds.push(k), note(k, c, o));
     for (let i = 0; i < ticks && s.p.alive && !seen.kinds.some((k) => k === 'miss' || k === 'graze' || k === 'free'); i++) {
       s.P.step();
-      if (s.h.hunt) seen[['', 'coil', 'lunge', 'hold'][s.h.hunt.phase]]++;
+      if (s.h.hunt) seen[['', 'coil', 'lunge', 'hold', 'hold'][s.h.hunt.phase]]++;
     }
     return seen;
   };
@@ -541,17 +542,25 @@ part('strikes and meals', () => {
   check('a hunter coils, then lunges, then has its prey', !s.p.alive && a.coil >= 6 && a.lunge >= 1 && a.kinds[0] === 'gulp', JSON.stringify(a));
   const big = scene(302, { ...sure, prey: 4.6, hunter: 6, x: 22, opts: { escape: false } }), b = run(big);
   check('a big prey takes longer to go down than a small one', !big.p.alive && b.hold > a.hold * 3, `${a.hold} and ${b.hold} ticks in the jaws`);
-  let free = 0, eaten = 0, fled = 0;
+  check('prey is locked in the teeth for one and a half to three seconds', b.hold >= 125 && b.hold <= 245 && b.kinds.filter((k) => k === 'thrash').length >= 2, `${b.hold} ticks in all, ${b.kinds.filter((k) => k === 'thrash').length} bouts of thrashing`);
+  let free = 0, eaten = 0, fled = 0, tired = 0;
+  const when = [];
   for (let i = 0; i < 40; i++) {
     const q = scene(310 + i, { ...sure, prey: 4.6, x: 22 }), r = run(q);
-    if (r.kinds.includes('free')) free++;
+    if (r.kinds.includes('free')) free++, when.push(r.hold);
     else if (!q.p.alive) eaten++;
+    const weak = scene(310 + i, { ...sure, prey: 4.6, x: 22 });
+    weak.p.stamina = 0.1;
+    if (run(weak).kinds.includes('free')) tired++;
     const away = scene(360 + i, { prey: 3, x: 24, thrust: 5 });
     away.p.vx = 2;
     run(away);
     if (away.p.alive) fled++;
   }
   check('a big prey sometimes breaks free, more often not', free >= 4 && eaten > free, `${free} of 40 broke free, ${eaten} eaten`);
+  when.sort((x, y) => x - y);
+  check('it may tear loose at any time, not only at once', when[when.length - 1] - when[0] > 40, `after ${when[0]} to ${when[when.length - 1]} ticks`);
+  check('a tired prey breaks free less often', tired < free, `${tired} against ${free}`);
   check('a prey already sprinting away mostly escapes the lunge', fled >= 24, `${fled} of 40`);
 
   // a meal is worth as much swallowed bit by bit as whole
@@ -561,6 +570,43 @@ part('strikes and meals', () => {
   w.P.swallow = (c, e) => ((got += e), sw(c, e));
   run(w);
   check('a meal swallowed bit by bit is worth the whole prey', !w.p.alive && Math.abs(got - worth) < worth * 0.03, `${got.toFixed(1)} of ${worth.toFixed(1)}`);
+
+  // a rival grabs the other end: one of them wins it, it is torn, or it slips away
+  {
+    const ends = {}, tugs = [];
+    let balanced = true, saved = null;
+    for (let i = 0; i < 40; i++) {
+      const q = scene(410 + i, { ...sure, prey: 4.4, x: 22 }), P = q.P;
+      for (let t = 0; t < 60 && !q.p.heldBy; t++) P.step();
+      if (!q.p.heldBy) continue;
+      const r = P.spawnCreature(q.h.genome, { x: q.p.x + 26, y: q.p.y, angle: Math.PI, energy: 40 });
+      r.species = q.h.species + 1000; // a stranger
+      P.species.set(r.species, { ...P.species.get(q.h.species), id: r.species, count: 1 });
+      r.hunt = null;
+      let n = 0, was = false;
+      for (let t = 0; t < 400 && q.p.alive && (t < 60 || q.p.heldBy); t++) {
+        P.step();
+        if (q.p.rival) {
+          if (!saved && n > 5) saved = JSON.stringify(P.serialize());
+          was = true;
+          n++;
+          if (q.p.rival.hunt.o !== q.p || q.p.heldBy === q.p.rival) balanced = false;
+        }
+      }
+      if (!was) continue;
+      tugs.push(n);
+      const end = q.p.alive ? 'escaped' : q.p.cause === 'mobbed' ? 'torn' : q.p.killer === q.h ? 'kept' : 'stolen';
+      ends[end] = (ends[end] || 0) + 1;
+      if (end === 'torn' && !P.food.some((f) => f.t === 4)) balanced = false;
+      if (q.h.hunt && q.h.hunt.o === q.p || r.hunt && r.hunt.o === q.p) balanced = false;
+    }
+    check('a rival can win, lose or tear the prey, or let it slip', balanced && ends.kept > 0 && ends.stolen > 0 && ends.torn > 0, JSON.stringify(ends));
+    const one = World.deserialize(JSON.parse(saved)), two = World.deserialize(JSON.parse(saved));
+    const both = one.creatures.some((c) => c.rival && c.heldBy && c.rival !== c.heldBy);
+    for (let i = 0; i < 150; i++) one.step(), two.step();
+    const sig = (x) => x.creatures.map((c) => `${c.id}:${c.x}:${c.energy}:${c.gut}`).join();
+    check('a tug of war goes on after saving and loading', both && sig(one) === sig(two), `${tugs.length} tugs, ${Math.min(...tugs)} to ${Math.max(...tugs)} ticks`);
+  }
 
   // a hunter that dies with prey in its jaws lets go
   const d = scene(304, { ...sure, prey: 4.6, x: 22, opts: { escape: false } });
@@ -578,6 +624,52 @@ part('strikes and meals', () => {
   for (let i = 0; i < 60; i++) one.step(), two.step();
   const sig = (x) => x.creatures.map((c) => `${c.id}:${c.x}:${c.energy}:${c.gut}`).join();
   check('a meal goes on after saving and loading', held && one.creatures.length === 1 && one.creatures[0].gut > 0 && sig(one) === sig(two));
+  // a sea saved before prey was held in the teeth
+  const old = JSON.parse(json);
+  for (const c of old.creatures) if (c.hunt) for (const k of ['stage', 'lock', 'at', 'rel', 'grip', 'thrash', 'bout', 'side', 'room', 'tug']) delete c.hunt[k];
+  const past = World.deserialize(old);
+  for (let i = 0; i < 80; i++) past.step();
+  check('a meal from an older save is finished', past.creatures.length === 1 && past.creatures.every((c) => Number.isFinite(c.x + c.energy)));
+}
+});
+
+part('food chain', () => {
+// 25c. when the followed creature is eaten, the host goes on with its eater, and with that one's eater
+{
+  const P = basin(330, { environment: false, minPop: 0, vents: 0, whaleFalls: false }, { empty: true });
+  const mk = (size) => P.spawnCreature(Object.assign(randomGenome(P.rng), { size, diet: 1 }), { x: 400 + size * 30, y: 400 });
+  const follow = (setup, on = true) => {
+    const H = new SimHost(() => {});
+    H.world = P;
+    H.foodChain = on;
+    const [first] = setup;
+    H.select(first.id);
+    H.selectedDetail();
+    return H;
+  };
+  const a = mk(2), b = mk(4), c = mk(7), kin = P.spawnCreature(a.genome, { x: 700, y: 700 });
+  kin.species = a.species;
+  const H = follow([a]);
+  P.die(a, 'eaten', b);
+  const one = H.selectedDetail();
+  P.die(b, 'eaten', c);
+  const two = H.selectedDetail();
+  check('the camera goes from the eaten to its eater, and on up the chain', one.id === b.id && one.heir === 'killer' && one.eaten[0] === a.species && two.id === c.id && two.eaten[0] === b.species);
+  const d = mk(2), e = mk(4), f = mk(7), H2 = follow([d]);
+  P.die(d, 'mobbed', e);
+  P.die(e, 'attacked', f);
+  const skip = H2.selectedDetail();
+  check('an eater that was itself eaten meanwhile is passed over, but counted', skip.id === f.id && skip.eaten.length === 2);
+  const g = mk(2), h = mk(5), H3 = follow([g]);
+  P.die(g, 'eaten', h);
+  P.die(h, 'old age');
+  const heirs = H3.selectedDetail();
+  check('if the eater is gone too, it is a child or kin', !heirs || heirs.gone || heirs.heir !== 'killer');
+  const H4 = follow([kin], false), kin2 = P.spawnCreature(a.genome, { x: 500, y: 700 });
+  kin2.species = kin.species;
+  P.die(kin, 'eaten', c);
+  const off = H4.selectedDetail();
+  check('switched off, it stays with the family', off.heir === 'kin' && off.id !== c.id && !off.eaten);
 }
 });
 

@@ -268,7 +268,10 @@ export class Renderer {
   }
 
   draw(selected, hoverSpecies) {
-    this.update(selected && selected.alive ? selected : null);
+    let goal = selected && selected.alive ? selected : null;
+    const other = goal && (goal.strike === 3 || goal.strike === 4) && this.world.byId && this.world.byId.get(goal.strikeWith);
+    if (other) goal = { x: (goal.x + other.x) / 2, y: (goal.y + other.y) / 2 }; // a catch: both in view
+    this.update(goal);
     this.clampCam();
     const { ctx, world: w, cam, vw, vh, dpr } = this;
     const now = performance.now();
@@ -292,8 +295,8 @@ export class Renderer {
     if (drawn) {
       // the GPU drew the sea; only the viewer's marks go on this canvas
       if (this.bare) return; // watching: nothing but the sea
-      if (selected && selected.alive && selected.genome.sense) this.drawSenses(selected);
-      if (selected && selected.alive) this.drawRing(selected);
+      if (this.showSenses && selected && selected.alive && selected.genome.sense) this.drawSenses(selected);
+      if (this.showFrame && selected && selected.alive) this.drawRing(selected);
       this.drawFrame();
       return;
     }
@@ -363,6 +366,10 @@ export class Renderer {
     this._terImgKey = t;
     return cv;
   }
+
+  // (both optional: the Layers menu)
+  showFrame = true;
+  showSenses = true;
 
   // The selected creature: four corner ticks that breathe, like a viewfinder.
   drawRing(selected) {
@@ -531,7 +538,7 @@ export class Renderer {
     ctx.globalCompositeOperation = 'source-over';
 
     // the selected creature's senses
-    if (selected && selected.alive && selected.genome.sense) this.drawSenses(selected);
+    if (this.showSenses && selected && selected.alive && selected.genome.sense) this.drawSenses(selected);
 
     // creatures: dots when too small for detail (one path per colour), else bodies
     const dots = new Map();
@@ -592,7 +599,7 @@ export class Renderer {
     if (ocean) this.drawGeyserBursts(visible, time);
     this.drawSnow(time, ocean);
 
-    if (selected && selected.alive) this.drawRing(selected);
+    if (this.showFrame && selected && selected.alive) this.drawRing(selected);
   }
 
   // ---- the ocean's own things

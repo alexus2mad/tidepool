@@ -177,6 +177,10 @@ export class WorldView {
       c.rWith = cr[o + 16];
       c.rShare = cr[o + 17];
       c.marks = cr[o + 18];
+      c.rHold = cr[o + 21];
+      c.rAt = cr[o + 22];
+      c.gripping = cr[o + 23] % 2;
+      c.contested = cr[o + 23] >= 2;
       const snap = cr[o + 19], food = cr[o + 20];
       c.snapKind = Math.floor(snap / 1000);
       c.snapTick = s.tick - (snap % 1000);
@@ -217,7 +221,7 @@ export class WorldView {
     const eaters = new Map();
     for (const e of this.strikes) if (e.kind === 'gulp' || e.kind === 'seize') eaters.set(e.of, e.by);
     const lost = dead.filter((c) => !lying.has(c.id));
-    for (const c of lost) c.eater = c.isBody ? null : seen.get(eaters.get(c.id)) || null;
+    for (const c of lost) c.eater = c.isBody ? null : seen.get(c.rStrike === 4 ? c.rWith : eaters.get(c.id)) || null;
     this.motion.receive(s.tick, list, lost, performance.now());
     this.bodyById = lying;
     this.bodies = [...lying.values()];
@@ -288,7 +292,7 @@ export class WorldView {
     c.seeThreat = at(d.senses.threat);
     c.seePrey = at(d.senses.prey);
     c.seeMate = at(d.senses.mate);
-    return { creature: c, heir: d.heir, cause: d.cause };
+    return { creature: c, heir: d.heir, cause: d.cause, eaten: d.eaten };
   }
 
   applySummary(m) {

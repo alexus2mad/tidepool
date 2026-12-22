@@ -338,6 +338,13 @@ void main() {
       float gape = 0.86 * fHunt.x * (1.0 - u / 0.15), in_ = clamp((gape - aq) * w + 0.5, 0.0, 1.0) * step(u, 0.15);
       a *= 1.0 - in_ * clamp((0.035 - u) * L + 0.5, 0.0, 1.0);
       col = mix(col, vec3(0.16, 0.05, 0.06) * (0.4 + 0.6 * light), in_ * 0.92);
+      // teeth along the lips of a meat-eater, seen from close by
+      float seen = smoothstep(7.0, 13.0, r) * smoothstep(0.35, 0.6, fForm.y);
+      float bite = (gape - aq) * w, tooth = r * 0.13 * (1.0 - abs(2.0 * fract(u * L / (r * 0.13)) - 1.0)) * smoothstep(0.15, 0.09, u);
+      float ivory = in_ * seen * clamp(tooth - bite + 0.5, 0.0, 1.0);
+      // prey locked in the jaws shows between them
+      a *= 1.0 - in_ * (1.0 - ivory) * 0.8 * max(0.0, -fHunt.z);
+      col = mix(col, vec3(0.88, 0.87, 0.8) * light, ivory * 0.9);
     }
     // eyes
     if (r > 2.2) {

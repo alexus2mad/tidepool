@@ -11,7 +11,7 @@
 //
 // Hunting is played on the same clock: a hunter's jaws, the bend of its body
 // and the prey between its teeth all follow the moment on screen.
-import { fishLength } from './bodies.js?v=202612222159';
+import { fishLength, speciesLook, JOINTS } from './bodies.js?v=202612222159';
 
 const TAU = Math.PI * 2;
 const RING = 6; // snapshots remembered per creature
@@ -34,6 +34,9 @@ export const wrapAngle = (a) => {
   a = (a + Math.PI) % TAU;
   return (a < 0 ? a + TAU : a) - Math.PI;
 };
+
+// how far down a body (0 nose, 1 tail) teeth that bit at -1 (tail) to 1 (head) are
+const biteAt = (at) => 0.03 + (1 - at) * 0.4;
 
 export class Motion {
   constructor() {
@@ -59,7 +62,7 @@ export class Motion {
       let m = c.m;
       if (!m) {
         m = c.m = {
-          tick: new Float64Array(RING), x: new Float32Array(RING), y: new Float32Array(RING), a: new Float32Array(RING), st: new Uint8Array(RING), w: new Float64Array(RING), sh: new Float32Array(RING), n: 0, head: 0,
+          tick: new Float64Array(RING), x: new Float32Array(RING), y: new Float32Array(RING), a: new Float32Array(RING), st: new Uint8Array(RING), w: new Float64Array(RING), sh: new Float32Array(RING), hg: new Float32Array(RING), at: new Float32Array(RING), n: 0, head: 0,
           sx: { x: c.rx, v: 0 }, sy: { x: c.ry, v: 0 }, sa: { x: c.ra, v: 0 },
           beat: c.phase || 0, effort: 0, born: this.first ? -1e9 : now, size: c.rr,
         };
@@ -78,6 +81,8 @@ export class Motion {
       m.st[m.head] = c.rStrike || 0;
       m.w[m.head] = c.rWith || 0;
       m.sh[m.head] = c.rShare || 0;
+      m.hg[m.head] = c.rHold || 0;
+      m.at[m.head] = c.rAt || 0;
     }
     if (!this.first) {
       for (const c of dead) {
@@ -114,6 +119,7 @@ export class Motion {
     this.now = now;
     for (const c of list) this.place(c, play, dt, now);
     for (const c of list) if (c.strike === 4 || c.grip) this.hold(c, byId && byId.get(c.strikeWith), dt);
+    for (const c of list) if (c.strike === 5 || c.pulling) this.pull(c, byId && byId.get(c.strikeWith), dt);
     // bodies drift, go pale, and dwindle as they are eaten
     for (const b of bodies) {
       const k = ease(dt, 0.35);
@@ -170,7 +176,20 @@ export class Motion {
     let jaw = 0, bend = 0, quick = 0.05;
     if (s === 1) (jaw = 0.1), (bend = 1);
     else if (s === 2) (jaw = 1), (quick = 0.035);
-    else if (s === 3) jaw = 0.35 + 0.65 * (m.mouthful || 0.5);
+    else if (s === 3 || s === 5) {
+      const full = m.mouthful || 0.5, worry = c.thrashing || 0;
+      if (s === 3 && c.stage === 2) jaw = 0.35 + 0.65 * full;
+      else if (c.stage === 1) jaw = 0.4 + 0.3 * full + 0.2 * Math.sin((play * TAU) / 7); // (turning it, a jerk at a time)
+      else {
+        // teeth sunk in; it shakes its head as the prey thrashes, and bites down again after
+        if (worry > 0.12) m.rebite = 0.2;
+        else if (m.rebite > 0) m.rebite = Math.max(0, m.rebite - dt);
+        const again = worry > 0.12 ? 0 : (m.rebite || 0) / 0.2;
+        jaw = 0.26 + 0.3 * full + 0.4 * Math.sin(Math.PI * again);
+        bend = 0.95 * worry * Math.sin(this.now * 0.0135 + c.id);
+        quick = 0.045;
+      }
+    }
     else {
       const since = (play - c.snapTick) / 60; // seconds of sea time
       if (c.snapKind && since >= 0 && since < 0.3) jaw = 0.75 * Math.sin(Math.PI * Math.min(1, since / 0.3));
@@ -191,7 +210,8 @@ export class Motion {
     c.feedsOn = m.eats || 0;
     c.jaw = (c.jaw || 0) + (jaw - (c.jaw || 0)) * ease(dt, quick);
     // the bend builds up slowly and is let go like a spring
-    c.bend = (c.bend || 0) + (bend - (c.bend || 0)) * ease(dt, bend > (c.bend || 0) ? 0.07 : 0.045);
+    c.bend = (c.bend || 0) + (bend - (c.bend || 0)) * ease(dt, bend > (c.bend || 0) || s === 3 || s === 5 ? 0.07 : 0.045);
+    c.clench = (c.clench || 0) + ((s === 5 || (s === 3 && c.stage < 2) ? 1 : 0) - (c.clench || 0)) * ease(dt, 0.08);
     if (s === 3) {
       c.bulgeAt = 0.1 + 0.22 * c.share;
       c.bulge = (c.bulge || 0) + ((m.mouthful || 0.5) * Math.min(1, c.share * 2.5) - (c.bulge || 0)) * ease(dt, 0.08);
@@ -201,15 +221,25 @@ export class Motion {
     } else c.bulge = 0;
   }
 
-  // Prey in the jaws is drawn where the jaws are: gripped across the body at
-  // first, then nose down the throat.
+  // Where the tip of a hunter's jaws is drawn: its head, swung by the bend of its body.
+  mouth(h) {
+    const hx = Math.cos(h.angle), hy = Math.sin(h.angle), look = speciesLook(h.species), L = fishLength(h, look);
+    const swing = (h.bend || 0) * 0.13 * Math.sin(-TAU * 0.06) * (look.nose > 0.5 ? 1 : -1) * L;
+    return [h.x + hx * L * 0.435 + hy * swing, h.y + hy * L * 0.435 - hx * swing];
+  }
+
+  // Prey in the jaws hangs from where the teeth are: it is posed from the bite
+  // outward, whipping to and fro while it thrashes. When it is swallowed, the bite
+  // slides from its nose to its tail.
   hold(c, by, dt, share) {
     const held = share !== undefined || (c.strike === 4 && by && by.m);
     if (!c.grip) {
       if (!held) return;
       c.grip = { by, k: 0, share: 0 };
     }
-    const g = c.grip;
+    const g = c.grip, L = fishLength(c);
+    if (g.x === undefined) Object.assign(g, { x: 0, y: 0, ox: 0, oy: 0, u: biteAt(c.biteAt || 0), swing: 0, pts: null });
+    const taken = held && g.by !== by && g.pts;
     if (held) g.by = by;
     g.k += ((held ? 1 : 0) - g.k) * ease(dt, held ? 0.05 : 0.12);
     if (!held && g.k < 0.02) {
@@ -219,22 +249,56 @@ export class Motion {
     const h = g.by;
     if (share === undefined) g.share = held ? c.share : g.share * (1 - ease(dt, 0.08));
     if (h.m) h.m.mouthful = Math.min(1, c.radius / h.radius);
-    const struggle = c.alive ? 1 - Math.min(1, g.share * 3) : 0;
-    let rel = wrapAngle(c.angle - h.angle - Math.PI) * (1 - Math.min(1, g.share * 4));
-    rel += Math.sin(this.now * 0.021 + c.id) * 0.3 * struggle;
-    const hx = Math.cos(h.angle), hy = Math.sin(h.angle), Lh = fishLength(h), L = fishLength(c);
-    const out = Math.abs(Math.cos(rel)) * L * 0.47 + Math.abs(Math.sin(rel)) * c.radius * 0.3 - g.share * L * 0.98;
-    // (a body's nose is 0.42 of its length ahead of its middle; its middle is 0.08 behind the point it is steered by)
-    const a = h.angle + Math.PI + rel, back = 0.08 * L;
-    const x = h.x + hx * (Lh * 0.41 + out) + Math.cos(a) * back, y = h.y + hy * (Lh * 0.41 + out) + Math.sin(a) * back;
-    c.x += (x - c.x) * g.k;
-    c.y += (y - c.y) * g.k;
-    c.angle += wrapAngle(a - c.angle) * g.k;
+    const thrash = c.alive && held ? c.thrashing || 0 : 0;
+    // limp once it has given up
+    c.limp = (c.limp || 0) + ((c.alive && held && c.stage === 0 ? 0 : 0.7) - (c.limp || 0)) * ease(dt, 0.25);
+    const u1 = share === undefined && held ? biteAt(c.biteAt) : biteAt(1);
+    if (taken) g.u = u1;
+    else g.u += (u1 - g.u) * ease(dt, 0.05);
+    const beat = this.now * 0.0215 + c.id;
+    const rel = wrapAngle(c.angle - h.angle - Math.PI) * (1 - Math.min(1, g.share * 4)) + Math.sin(beat) * 0.24 * thrash;
+    const a = h.angle + Math.PI + rel, flex = 2.1 * thrash * Math.sin(beat - 0.9) * (1 - Math.min(1, g.share * 4));
+    const u = Math.min(1, g.u + g.share * 0.97), [mx, my] = this.mouth(h);
+    const P = g.next || (g.next = new Float32Array(JOINTS * 2)), step = 1 / (JOINTS - 1);
+    // an even curve through the bite
+    for (let i = 0; i < JOINTS; i++) {
+      const s = u - i * step, t = a + flex * s * 0.5, d = s * L * (1 - (flex * s) ** 2 / 24);
+      P[2 * i] = mx + Math.cos(t) * d;
+      P[2 * i + 1] = my + Math.sin(t) * d;
+    }
+    if (taken) (g.ox = g.pts[6] - P[6]), (g.oy = g.pts[7] - P[7]); // (snatched: it slides over to the other's jaws)
+    const off = 1 - ease(dt, 0.09);
+    g.ox *= off;
+    g.oy *= off;
+    for (let i = 0; i < JOINTS; i++) (P[2 * i] += g.ox), (P[2 * i + 1] += g.oy);
+    g.next = g.pts || new Float32Array(JOINTS * 2);
+    g.pts = P;
+    const head = a + flex * u;
+    c.x += (P[0] - Math.cos(head) * L * 0.42 - c.x) * g.k;
+    c.y += (P[1] - Math.sin(head) * L * 0.42 - c.y) * g.k;
+    c.angle += wrapAngle(head - c.angle) * g.k;
     if (c.m) {
-      c.effort = Math.max(c.effort || 0, 0.9 * struggle);
-      c.m.beat += dt * TAU * 2.4 * struggle;
+      c.effort = held ? 0.12 + 0.75 * thrash : c.effort;
+      c.m.beat += dt * TAU * 2.2 * thrash;
       c.phase = c.m.beat;
     }
+  }
+
+  // A rival pulling at the same prey: its jaws stay on its end of it.
+  pull(c, o, dt) {
+    const on = c.strike === 5 && o && o.grip && o.grip.pts, t = c.pulling || (c.pulling = { x: 0, y: 0, k: 0 });
+    t.k += ((on ? 1 : 0) - t.k) * ease(dt, on ? 0.06 : 0.14);
+    if (on) {
+      if (c.m) c.m.mouthful = Math.min(1, o.radius / c.radius);
+      const f = biteAt(c.biteAt) * (JOINTS - 1), i = Math.min(JOINTS - 2, Math.floor(f)), q = f - i, P = o.grip.pts, [mx, my] = this.mouth(c);
+      t.x = P[2 * i] + (P[2 * i + 2] - P[2 * i]) * q - mx;
+      t.y = P[2 * i + 1] + (P[2 * i + 3] - P[2 * i + 1]) * q - my;
+    } else if (t.k < 0.02) {
+      c.pulling = null;
+      return;
+    }
+    c.x += t.x * t.k;
+    c.y += t.y * t.k;
   }
 
   place(c, play, dt, now) {
@@ -265,6 +329,11 @@ export class Motion {
     c.strike = strike;
     c.strikeWith = m.w[at];
     c.share = m.st[i0] === m.st[i1] ? m.sh[i0] + (m.sh[i1] - m.sh[i0]) * f : m.sh[at];
+    const hold = m.hg[at];
+    c.stage = Math.floor(hold);
+    c.thrashing = (c.thrashing || 0) + ((strike > 2 && c.stage === 0 ? hold : 0) - (c.thrashing || 0)) * ease(dt, 0.07);
+    c.biteAt = m.at[at];
+    if (c.limp && strike !== 4) c.limp = c.limp < 0.02 ? 0 : c.limp * (1 - ease(dt, 0.2));
     this.jaws(c, play, dt);
     m.size += (c.rr - m.size) * ease(dt, 0.3);
     const born = Math.min(1, (now - m.born) / BIRTH_MS);
