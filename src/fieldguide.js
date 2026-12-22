@@ -2,11 +2,11 @@
 // name, what it eats, where it lives, whether it is rising or falling, and a
 // line of its recent numbers. Plates are kept and updated in place (their
 // portraits are drawn once), and reordered as the species rise and fall.
-import { portrait } from './scene-gl.js?v=202612222304';
-import { tint } from './color.js?v=202612222304';
-import { HAB_NAMES } from './terrain.js?v=202612222304';
+import { portrait } from './scene-gl.js?v=202612222336';
+import { tint } from './color.js?v=202612222336';
+import { HAB_NAMES } from './terrain.js?v=202612222336';
 
-import { guildWord } from './sim.js?v=202612222304';
+import { guildWord } from './sim.js?v=202612222336';
 
 export class FieldGuide {
   constructor(list, { onHover, onClick, onCount }) {
@@ -23,7 +23,8 @@ export class FieldGuide {
       const li = e.target.closest('li[data-id]');
       this.onHover(li ? Number(li.dataset.id) : null);
     });
-    list.addEventListener('mouseenter', () => (this.frozen = true));
+    // (a finger that taps never 'leaves')
+    list.addEventListener('mouseenter', () => (this.frozen = window.matchMedia('(hover: hover)').matches));
     list.addEventListener('mouseleave', () => {
       this.frozen = false;
       this.onHover(null);
@@ -72,7 +73,7 @@ export class FieldGuide {
     return out;
   }
 
-  update(world) {
+  update(world, hidden = false) {
     const live = world.livingSpecies();
     // Ranked by a count that only follows clear changes: neighbours of nearly the
     // same number would otherwise trade places all the time.
@@ -83,8 +84,9 @@ export class FieldGuide {
     }
     if (rank.size > live.length * 2 + 50) for (const id of rank.keys()) if (!world.species.get(id) || world.species.get(id).extinct !== null) rank.delete(id);
     const established = live.filter((s) => s.count >= 3).sort((a, b) => rank.get(b.id) - rank.get(a.id) || a.id - b.id);
+    this.order = established.length ? established : live; // (a young sea has only a few of anything)
     this.onCount(established.length, live.length);
-    if (this.frozen) return;
+    if (this.frozen || hidden) return;
     const shown = established.filter((s) => this.filter === 'all' || guildWord(s.diet, s.mouth) === this.filter).slice(0, 30);
     const habitat = this.habitats(world);
     const keep = new Set();

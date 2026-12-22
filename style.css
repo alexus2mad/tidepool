@@ -1343,71 +1343,401 @@ body.lite {
     max-width: 110px;
   }
 }
-@media (max-width: 760px) {
+/* ---------------------------------------------------------------- phones (src/phone.js) */
+.m-top,
+.m-dock,
+.m-menu {
+  display: none;
+}
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
   :root {
-    --top: 50px;
-    --dock: 44px;
     --gap: 8px;
+    --low: 84px;
+    --safe: env(safe-area-inset-bottom, 0px);
+    --ease-sheet: transform 0.45s var(--spring), opacity 0.25s, visibility 0.45s;
   }
-  .topbar {
-    gap: 8px;
-    padding: 0 8px;
-  }
-  .brand h1 {
-    font-size: 19px;
-  }
-  .world-name,
-  .almanac-text,
-  .seg.tools,
-  #snapshot {
+  .topbar,
+  .guide-tab,
+  .events,
+  .mapdock .zoom,
+  .mapdock #minimap,
+  .river-hint {
     display: none;
   }
-  .almanac {
-    margin: 0 0 0 auto;
+  button {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
   }
-  .seg.speed button {
-    min-width: 28px;
-    padding: 5px 6px;
+  .m-top {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    display: flex;
+    gap: 8px;
+    padding: calc(8px + env(safe-area-inset-top, 0px)) calc(10px + env(safe-area-inset-right, 0px)) 4px calc(10px + env(safe-area-inset-left, 0px));
+    pointer-events: none;
+    z-index: 4;
+    transition: transform 0.6s var(--spring), opacity 0.4s;
+  }
+  .m-top button {
+    pointer-events: auto;
+    min-width: 44px;
+    height: 44px;
+    justify-content: center;
+    border-radius: 22px;
+    background: rgba(6, 23, 33, 0.55);
+    backdrop-filter: var(--glass);
+    font-size: 15px;
+  }
+  .m-top svg,
+  .m-dock svg {
+    width: 19px;
+    height: 19px;
+  }
+  .m-top .m-tool {
+    flex: none;
+    padding: 0 14px;
+    color: var(--lagoon);
+    white-space: nowrap;
+  }
+  .m-gap {
+    flex: 1;
+  }
+  .m-dock {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 24px env(safe-area-inset-right, 0px) calc(6px + var(--safe)) env(safe-area-inset-left, 0px);
+    background: linear-gradient(to top, rgba(3, 16, 26, 0.82), rgba(3, 16, 26, 0.5) 60%, transparent);
+    pointer-events: none;
+    z-index: 3;
+    transition: transform 0.6s var(--spring), opacity 0.4s;
+  }
+  .m-row {
+    display: flex;
+    align-items: stretch;
+    min-width: 0;
+    pointer-events: auto;
+  }
+  .m-row button {
+    flex: none;
+    flex-direction: column;
+    justify-content: center;
+    gap: 1px;
+    height: 58px;
+    padding: 2px 6px;
+    background: transparent;
+    border-color: transparent;
+    border-radius: 12px;
+    font-size: 12px;
+    line-height: 1.15;
+    color: var(--mist);
+  }
+  #mAll {
+    width: 58px;
+    margin-left: 4px;
+    color: var(--foam);
+  }
+  .m-strip {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    gap: 2px;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    padding-right: 10px;
+    -webkit-mask-image: linear-gradient(to right, transparent, #000 10px, #000 calc(100% - 22px), transparent);
+    mask-image: linear-gradient(to right, transparent, #000 10px, #000 calc(100% - 22px), transparent);
+  }
+  .m-strip::-webkit-scrollbar {
+    display: none;
+  }
+  .m-strip button {
+    width: 82px;
+    touch-action: pan-x;
+  }
+  .m-strip canvas {
+    width: 62px;
+    height: 27px;
+  }
+  .m-strip b {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font: italic 500 13px/1.15 var(--serif);
+    color: var(--hue);
+  }
+  .m-strip span {
+    display: none;
+  }
+  .m-strip button.on {
+    background: rgba(120, 200, 205, 0.16);
+    border-color: var(--rule-2);
+  }
+  .m-card {
+    display: none;
+    position: relative;
+    align-items: center;
+    gap: 2px;
+    margin: 0 10px;
+    padding: 4px 4px 6px 14px;
+    background: rgba(6, 23, 33, 0.62);
+    backdrop-filter: var(--glass);
+    border: 1px solid var(--rule);
+    border-radius: 14px;
+    overflow: hidden;
+    pointer-events: auto;
+    touch-action: none;
+    cursor: pointer;
+  }
+  body.inspecting .m-card {
+    display: flex;
+  }
+  .m-who {
+    flex: 1;
+    min-width: 0;
+    line-height: 1.25;
+  }
+  .m-who > * {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .m-who b {
+    font: italic 500 16px/1.25 var(--serif);
+  }
+  .m-who span {
+    font-size: 13px;
+    color: var(--mist);
+  }
+  .m-card button {
+    width: 44px;
+    height: 44px;
+    justify-content: center;
+    background: transparent;
+    border-color: transparent;
+  }
+  .m-energy {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 3px;
+    background: rgba(160, 214, 220, 0.1);
+  }
+  .m-energy i {
+    display: block;
+    height: 100%;
+    background: var(--lagoon);
+    transition: width 0.5s linear;
+  }
+
+  /* sheets: one at a time, each with a handle, each swiped away */
+  .guide,
+  .inspector,
+  .river,
+  .m-menu,
+  .popover {
+    left: 0;
+    right: 0;
+    top: auto;
+    bottom: 0;
+    width: auto;
+    margin: 0;
+    border-width: 1px 0 0;
+    border-radius: 18px 18px 0 0;
+    background: rgba(6, 23, 33, 0.97);
+    z-index: 6;
+    overscroll-behavior: contain;
+    transition: var(--ease-sheet);
   }
   .guide,
   .inspector {
-    left: var(--gap);
-    right: var(--gap);
-    width: auto;
-    top: auto;
-    max-height: 58vh;
+    height: min(46vh, 420px);
+    max-height: none;
+    padding: 18px 14px calc(12px + var(--safe));
   }
-  .events,
-  .mapdock #minimap {
-    display: none;
+  :is(.guide, .river, .m-menu, .popover)::before,
+  .insp-head::after {
+    content: '';
+    position: absolute;
+    top: 7px;
+    left: calc(50% - 18px);
+    width: 36px;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--rule-2);
   }
+  body.guide-folded .guide,
+  .inspector.empty,
+  body:not(.m-details) .inspector,
+  body.dock-folded .river,
+  .m-menu {
+    transform: translateY(105%);
+    opacity: 1;
+    visibility: hidden;
+    pointer-events: none;
+  }
+  body.m-menu-open .m-menu {
+    transform: none;
+    visibility: visible;
+    pointer-events: auto;
+  }
+  /* choosing comes first in the guide; the numbers follow the list */
+  .guide {
+    display: flex;
+    flex-direction: column;
+  }
+  .guide > * {
+    flex: none;
+  }
+  .census,
+  .dietbar {
+    order: 2;
+  }
+  .guide .fold {
+    order: 3;
+  }
+  .filters {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    margin: 6px -14px 4px;
+    padding: 0 14px;
+  }
+  .filters button {
+    flex: none;
+    min-height: 36px;
+    padding: 0 14px;
+  }
+  .plates li {
+    min-height: 50px;
+  }
+  .guide-head #guideToggle,
+  #dockToggle,
+  .insp-head .x {
+    width: 40px;
+    height: 40px;
+    justify-content: center;
+  }
+  .guide-head #guideToggle svg {
+    transform: rotate(-90deg);
+  }
+  .insp-head {
+    margin: -18px -14px 4px;
+  }
+  .insp-head .portrait {
+    height: 110px;
+  }
+  .river {
+    height: calc(230px + var(--safe));
+    padding: 14px 0 var(--safe);
+  }
+  .river-head .tabs {
+    flex: 1;
+  }
+  .tabs button {
+    min-height: 38px;
+  }
+  .popover {
+    max-height: 62vh;
+    overflow-y: auto;
+    padding: 20px 12px calc(12px + var(--safe));
+  }
+  .m-menu {
+    position: fixed;
+    display: block;
+    padding: 18px 10px calc(12px + var(--safe));
+    border: solid var(--rule);
+    border-width: 1px 0 0;
+    box-shadow: var(--shadow);
+  }
+  .m-menu p {
+    margin: 0 0 8px;
+    text-align: center;
+    font: italic 400 15px var(--serif);
+    color: var(--mist);
+  }
+  .m-grid {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 2px;
+  }
+  .m-grid button {
+    flex-direction: column;
+    justify-content: center;
+    min-height: 64px;
+    padding: 4px 0;
+    background: transparent;
+    border-color: transparent;
+    font-size: 12.5px;
+    line-height: 1.15;
+  }
+  .m-grid svg {
+    width: 22px;
+    height: 22px;
+    stroke-width: 1.1;
+  }
+
   .toast {
-    top: calc(var(--top) + 52px);
+    top: calc(60px + env(safe-area-inset-top, 0px));
     width: max-content;
+    max-width: calc(100vw - 24px);
+    padding: 7px 12px;
   }
-  /* a creature's panel comes up from below, so the tour moves out of its way */
-  body.inspecting .coach {
-    bottom: auto;
-    top: calc(var(--top) + var(--gap));
-  }
-  body.inspecting .toast {
-    display: none;
+  .coach {
+    bottom: calc(var(--low) + 4px);
+    padding: 10px 14px;
   }
   .mapdock,
   body.inspecting .mapdock {
-    right: var(--gap);
+    top: calc(60px + env(safe-area-inset-top, 0px));
+    right: 10px;
+    bottom: auto;
+  }
+  body.watching :is(.m-top, .m-dock) {
+    opacity: 0;
+    pointer-events: none;
+  }
+  body.watching :is(.m-top, .m-dock) * {
+    pointer-events: none;
   }
 }
-@media (max-width: 480px) {
-  .brand h1 {
-    display: none;
+/* a phone on its side: the card beside the strip, the sheets at the right edge */
+@media (max-height: 500px) and (pointer: coarse) {
+  .m-dock {
+    flex-direction: row-reverse;
+    align-items: center;
   }
-  #almanacDial {
-    width: 48px;
-    height: 26px;
+  .m-row {
+    flex: 1;
   }
-  .controls {
-    gap: 5px;
+  .m-card {
+    flex: 0 0 280px;
+  }
+  .guide,
+  .inspector,
+  .river,
+  .m-menu,
+  .popover {
+    left: auto;
+    width: min(380px, 50vw);
+    height: auto;
+    max-height: calc(100vh - 8px);
+    border-radius: 18px 0 0 0;
+  }
+  .guide,
+  .inspector,
+  .river {
+    height: calc(100vh - 8px);
   }
 }
 @media (prefers-reduced-motion: reduce) {

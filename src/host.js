@@ -2,10 +2,10 @@
 // the page with compact snapshots, applies the page's commands, and saves the
 // pool. It runs inside a Web Worker (worker.js) so simulating never blocks the
 // page, or on the page itself where workers are unavailable.
-import { World, SCENARIOS, HUNT, dnaToGenome } from './sim.js?v=202612222304';
-import { saveRecord, loadRecord, storageAvailable } from './store.js?v=202612222304';
-import { F_CELL } from './fields.js?v=202612222304';
-import { hashString } from './rng.js?v=202612222304';
+import { World, SCENARIOS, HUNT, dnaToGenome } from './sim.js?v=202612222336';
+import { saveRecord, loadRecord, storageAvailable } from './store.js?v=202612222336';
+import { F_CELL } from './fields.js?v=202612222336';
+import { hashString } from './rng.js?v=202612222336';
 
 // floats per creature in a snapshot:
 // id, x, y, angle, size, species, energy/cap, glow, thrust, phase, diet, flags (1 sick, 2 seeking), parasites, age, mouth,
@@ -91,7 +91,7 @@ export class SimHost {
           this.foodChain = m.on;
           break;
         case 'select':
-          return this.select(m.id);
+          return this.select(m.id, m.n, m.species);
         case 'frame':
           return this.sendFrame();
         case 'cmd':
@@ -153,7 +153,11 @@ export class SimHost {
     this.debt = 0;
   }
 
-  select(id) {
+  // n: which choice this is, so that the page can tell late news of an earlier one;
+  // species: whose kin to follow should it have died before the message got here
+  select(id, n = 0, species = null) {
+    this.selN = n;
+    this.selSpecies = species ?? null;
     this.selectedId = id ?? null;
     this.sel = this.selectedId === null ? null : this.world.creatures.find((c) => c.id === this.selectedId) || null;
     this.selGenome = null;
@@ -361,6 +365,7 @@ export class SimHost {
       this.sent.rockVersion = this.rockVersion;
     }
     snap.sel = this.selectedDetail();
+    if (snap.sel) snap.sel.n = this.selN || 0;
     const now = performance.now();
     if (now - this.lastSummary > SUMMARY_MS) {
       this.lastSummary = now;
@@ -381,7 +386,7 @@ export class SimHost {
     if (!c || !c.alive) {
       cause = c ? c.cause : 'vanished';
       const deadId = c ? c.id : this.selectedId;
-      const deadSp = c ? c.species : null;
+      const deadSp = c ? c.species : this.selSpecies ?? null;
       // up the food chain: whoever killed it, or killed that one since
       let next = null;
       if (this.foodChain && c) {

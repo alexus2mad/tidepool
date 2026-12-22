@@ -189,6 +189,7 @@ src/
   bodies.js   creature bodies as jointed chains
   almanac.js  the sun and moon dial
   fieldguide.js the species plates
+  phone.js      phones: the strip of species, the card of the one you follow, sheets and swipes
   minimap.js  the whole sea at a glance
   charts.js   river, tree, trait drift, instincts, brain visualiser
   sound.js    generative WebAudio soundscape

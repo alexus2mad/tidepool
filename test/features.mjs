@@ -670,6 +670,14 @@ part('food chain', () => {
   P.die(kin, 'eaten', c);
   const off = H4.selectedDetail();
   check('switched off, it stays with the family', off.heir === 'kin' && off.id !== c.id && !off.eaten);
+  const H5 = new SimHost(() => {}), late = P.spawnCreature(a.genome, { x: 520, y: 700 });
+  late.species = kin2.species;
+  H5.world = P;
+  P.die(late, 'cold');
+  P.creatures = P.creatures.filter((x) => x.alive);
+  H5.select(late.id, 7, late.species);
+  const near = H5.selectedDetail();
+  check('chosen just as it died: one of its kind is followed instead', !near.gone && near.heir === 'kin' && H5.selN === 7);
 }
 });
 

@@ -2,9 +2,9 @@
 // everything that lives and moves is drawn on a 2D canvas above it. The world
 // is drawn exactly once, shores and all. Beyond it is the dark margin of the
 // chart, with a grid reference along its edges.
-import { SceneGL } from './scene-gl.js?v=202612222304';
-import { Bodies, speciesLook } from './bodies.js?v=202612222304';
-import { spring, ease } from './motion.js?v=202612222304';
+import { SceneGL } from './scene-gl.js?v=202612222336';
+import { Bodies, speciesLook } from './bodies.js?v=202612222336';
+import { spring, ease } from './motion.js?v=202612222336';
 
 const TAU = Math.PI * 2;
 const MAX_ZOOM = 16;
@@ -280,8 +280,17 @@ export class Renderer {
       // a long way to go is taken slowly: a sea rushing past is unpleasant
       const screens = (Math.hypot(goal.x - sx.x, goal.y - sy.x) * this.cam.zoom) / Math.max(300, this.safeW);
       const om = 6 / (1 + Math.max(0, screens - 0.4) * 0.9);
-      spring(sx, goal.x, Math.max(1.1, om), dt);
-      spring(sy, goal.y, Math.max(1.1, om), dt);
+      // The spring trails a steady swimmer by 2v/om. A little of that is pleasant;
+      // on a small screen, close up, it would trail off the edge: aim ahead by the rest.
+      const L = this.lead || (this.lead = { x: goal.x, y: goal.y, vx: 0, vy: 0 });
+      const mx = (goal.x - L.x) / Math.max(dt, 0.001), my = (goal.y - L.y) / Math.max(dt, 0.001);
+      if (L.key !== key || Math.hypot(mx, my) > 900) (L.vx = L.vy = 0), (L.key = key); // (another one, not a leap)
+      else (L.vx += (mx - L.vx) * ease(dt, 0.25)), (L.vy += (my - L.vy) * ease(dt, 0.25));
+      (L.x = goal.x), (L.y = goal.y);
+      const lag = (Math.hypot(L.vx, L.vy) * this.cam.zoom * 2) / 6;
+      const ahead = lag > 0 ? (Math.max(0, lag - 0.1 * Math.min(this.safeW, this.safeH)) / lag) * (2 / 6) : 0;
+      spring(sx, goal.x + L.vx * ahead, Math.max(1.1, om), dt);
+      spring(sy, goal.y + L.vy * ahead, Math.max(1.1, om), dt);
       this.cam.x = sx.x;
       this.cam.y = sy.x;
       this.vx = sx.v;

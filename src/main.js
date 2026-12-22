@@ -1,15 +1,16 @@
-import { genomeToDNA, dnaToGenome, guildWord, SCENARIOS } from './sim.js?v=202612222304';
-import { Engine } from './view.js?v=202612222304';
-import { Renderer } from './render.js?v=202612222304';
-import { SpeciesRiver, TreeOfLife, TraitChart, InstinctChart, drawBrain, markAt } from './charts.js?v=202612222304';
-import { probe, INSTINCTS, INSTINCT_THRESHOLD } from './probe.js?v=202612222304';
-import { Soundscape } from './sound.js?v=202612222304';
-import { hashString } from './rng.js?v=202612222304';
-import { drawAlmanac, partOfDay } from './almanac.js?v=202612222304';
-import { FieldGuide } from './fieldguide.js?v=202612222304';
-import { Minimap } from './minimap.js?v=202612222304';
-import { portrait } from './scene-gl.js?v=202612222304';
-import { tint, retint } from './color.js?v=202612222304';
+import { genomeToDNA, dnaToGenome, guildWord, SCENARIOS } from './sim.js?v=202612222336';
+import { Engine } from './view.js?v=202612222336';
+import { Renderer } from './render.js?v=202612222336';
+import { SpeciesRiver, TreeOfLife, TraitChart, InstinctChart, drawBrain, markAt } from './charts.js?v=202612222336';
+import { probe, INSTINCTS, INSTINCT_THRESHOLD } from './probe.js?v=202612222336';
+import { Soundscape } from './sound.js?v=202612222336';
+import { hashString } from './rng.js?v=202612222336';
+import { drawAlmanac, partOfDay } from './almanac.js?v=202612222336';
+import { FieldGuide } from './fieldguide.js?v=202612222336';
+import { Minimap } from './minimap.js?v=202612222336';
+import { Phone, PHONE, swipeDown } from './phone.js?v=202612222336';
+import { portrait } from './scene-gl.js?v=202612222336';
+import { tint, retint } from './color.js?v=202612222336';
 
 const $ = (id) => document.getElementById(id);
 // The app never scrolls as a page; if focus or anything else nudges it sideways, snap back.
@@ -41,7 +42,7 @@ engine.send({ type: 'init', seedName, fallbackName: randomSeedName(), scenario: 
 
 // on small screens the sea gets the screen: the field guide and the history start folded
 if (window.matchMedia('(max-width: 1000px)').matches) document.body.classList.add('guide-folded');
-if (window.matchMedia('(max-width: 760px)').matches) document.body.classList.add('dock-folded');
+if (PHONE.matches) document.body.classList.add('guide-folded', 'dock-folded');
 try {
   if (localStorage.getItem('tidepool.guideFolded') === '1') document.body.classList.add('guide-folded');
   if (localStorage.getItem('tidepool.dockFolded') === '1') document.body.classList.add('dock-folded');
@@ -55,6 +56,14 @@ function updateInsets() {
   const vw = window.innerWidth;
   const vh = window.innerHeight;
   if (document.body.classList.contains('watching')) return renderer.setInsets({ left: 0, top: 0, right: 0, bottom: 0 });
+  if (PHONE.matches) {
+    // (heights, not places: a sheet may still be on its way)
+    const has = (k) => document.body.classList.contains(k);
+    const sheet = !has('guide-folded') ? $('guide') : !has('dock-folded') ? $('dock') : has('m-details') && selected ? $('inspector') : null;
+    const low = $('mDock').offsetHeight, side = sheet && vw > vh;
+    document.documentElement.style.setProperty('--low', `${low}px`);
+    return renderer.setInsets({ left: 0, top: $('mTop').offsetHeight, right: side ? sheet.offsetWidth : 0, bottom: sheet && !side ? sheet.offsetHeight : low + ($('coach').hidden || vw > vh ? 0 : $('coach').offsetHeight) });
+  }
   const narrow = vw <= 760;
   const top = $('topbar').getBoundingClientRect().bottom;
   const bottom = vh - $('dock').getBoundingClientRect().top;
@@ -62,7 +71,6 @@ function updateInsets() {
   const right = !narrow && !$('inspector').classList.contains('empty') ? vw - $('inspector').getBoundingClientRect().left : 0;
   renderer.setInsets({ left, top, right, bottom });
 }
-updateInsets();
 const charts = {
   river: new SpeciesRiver($('river')),
   tree: new TreeOfLife($('river')),
@@ -84,6 +92,7 @@ let speed = 1;
 let tool = 'inspect';
 let selected = null;
 let followNote = '';
+updateInsets();
 let hoverSpecies = null;
 let chartDirty = true;
 let lastHistoryLen = -1;
@@ -157,7 +166,7 @@ function onReady(m) {
   minimapDirty = true;
 }
 
-const CAUSES = { eruption: 'was buried by an eruption', attacked: 'was killed in a fight', 'toxic prey': 'was poisoned by its prey', mobbed: 'was torn apart by a swarm', eaten: 'was eaten', 'old age': 'died of old age', meteor: 'was killed by the meteor', plague: 'died of the plague', poisoned: 'was poisoned', heat: 'died of the heat', cold: 'died of the cold' };
+const CAUSES = { vanished: 'had just died', eruption: 'was buried by an eruption', attacked: 'was killed in a fight', 'toxic prey': 'was poisoned by its prey', mobbed: 'was torn apart by a swarm', eaten: 'was eaten', 'old age': 'died of old age', meteor: 'was killed by the meteor', plague: 'died of the plague', poisoned: 'was poisoned', heat: 'died of the heat', cold: 'died of the cold' };
 const causeText = (c) => CAUSES[c] || 'starved';
 let pendingFollow = null;
 function onSnap(m, sel) {
@@ -175,7 +184,7 @@ function onSnap(m, sel) {
     followSpecies(pendingFollow);
     pendingFollow = null;
   }
-  if (!sel) return;
+  if (!sel || sel.n !== choice) return; // (late news of the one followed before is not a death)
   if (sel.gone) {
     if (selected) {
       witness(sel.cause);
@@ -265,13 +274,16 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('pagehide', saveNow);
 
 // ---------------------------------------------------------------- selection
+let choice = 0; // counts the viewer's choices
 function select(c, note = '') {
   selected = c;
   heirNext = null;
   foodChain.length = 0;
   followNote = note;
-  engine.send({ type: 'select', id: c ? c.id : null });
+  engine.send({ type: 'select', id: c ? c.id : null, n: ++choice, species: c ? c.species : null });
   $('inspector').classList.toggle('empty', !c);
+  if (!c) document.body.classList.remove('m-details');
+  if (!c) phone.mark(null);
   document.body.classList.toggle('inspecting', !!c);
   guide.highlight(c ? c.species : null);
   if (c) updateInspector();
@@ -279,13 +291,18 @@ function select(c, note = '') {
   select.t = setTimeout(updateInsets, 320);
 }
 
-function followSpecies(id, note = 'eldest of its species') {
-  let best = null;
-  for (const c of world.creatures) if (c.species === id && (!best || c.age > best.age)) best = c;
+function followSpecies(id, note = '') {
+  // the nearest one that is well: an old or a starving one would soon be gone
+  let best = null, least = Infinity;
+  for (const c of world.creatures) {
+    if (c.species !== id) continue;
+    const d = Math.hypot(c.x - renderer.cam.x, c.y - renderer.cam.y) + (c.energy < 0.25 || c.strike === 4 || c.age > 2600 ? 1e6 : 0);
+    if (d < least) (least = d), (best = c);
+  }
   if (best) {
     select(best, note);
     if (watching) renderer.zoomTo(2.2 + Math.random() * 1.6);
-    else if (renderer.cam.zoom < 1) renderer.zoomTo(1.4);
+    else if (renderer.cam.zoom < (PHONE.matches ? 2.5 : 1)) renderer.zoomTo(PHONE.matches ? 3.5 : 1.4);
   } else if (!director) toast('That species is extinct.');
 }
 
@@ -360,6 +377,8 @@ $('director').addEventListener('change', (e) => setDirector(e.target.checked));
 const pointers = new Map();
 let reefErase = false;
 let dragMoved = 0;
+let slop = 6; // how far a click may wander, px
+let pinched = false; // two fingers since the first came down
 let pinchDist = 0;
 
 function applyTool(sx, sy, dragging) {
@@ -398,14 +417,19 @@ canvas.addEventListener('pointerdown', (e) => {
   try {
     canvas.setPointerCapture(e.pointerId);
   } catch {}
+  if (PHONE.matches && (document.body.classList.contains('m-menu-open') || !document.body.classList.contains('guide-folded') || !document.body.classList.contains('dock-folded'))) return closeSheets(); // a tap on the sea puts the sheet away
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pointers.size === 1) pinched = false;
   dragMoved = 0;
+  slop = e.pointerType === 'touch' ? 14 : 6; // (a finger is never quite still)
   if (pointers.size === 2) {
+    pinched = true;
     const [a, b] = [...pointers.values()];
     pinchDist = Math.hypot(a.x - b.x, a.y - b.y);
   }
   reefErase = e.shiftKey;
   applyTool.lastRock = null;
+  if (tool === 'meteor' && e.pointerType === 'touch') return; // (it falls when the finger lifts, unless it was a pinch)
   if (tool !== 'inspect' && pointers.size === 1) applyTool(e.clientX, e.clientY, false);
   else {
     canvas.classList.add('dragging');
@@ -431,8 +455,10 @@ canvas.addEventListener('pointermove', (e) => {
   dragMoved += Math.abs(dx) + Math.abs(dy);
   if (tool === 'feed' || tool === 'reef') applyTool(e.clientX, e.clientY, true);
   else if (tool === 'inspect') {
+    // (after a pinch, the finger still down does not let go of the one followed)
+    if (selected && (pinched || dragMoved <= slop)) return;
     renderer.pan(dx, dy);
-    if (dragMoved > 6 && selected) select(null);
+    if (selected) select(null);
   }
 });
 
@@ -440,10 +466,11 @@ canvas.addEventListener('pointerup', (e) => {
   const had = pointers.delete(e.pointerId);
   canvas.classList.remove('dragging');
   if (!pointers.size) renderer.release();
-  if (!had || tool !== 'inspect' || dragMoved > 6 || pointers.size > 0) return;
+  if (had && tool === 'meteor' && e.pointerType === 'touch' && !pinched && dragMoved <= slop) return applyTool(e.clientX, e.clientY, false);
+  if (!had || tool !== 'inspect' || dragMoved > slop || pinched || pointers.size > 0) return;
   if (!renderer.insidePool(e.clientX, e.clientY)) return select(null);
   const [wx, wy] = renderer.toWorld(e.clientX, e.clientY);
-  select(world.creatureAt(wx, wy, 10 / renderer.cam.zoom + 4));
+  select(world.creatureAt(wx, wy, (e.pointerType === 'touch' ? 24 : 10) / renderer.cam.zoom + 4));
 });
 canvas.addEventListener('pointercancel', (e) => {
   pointers.delete(e.pointerId);
@@ -484,10 +511,15 @@ window.addEventListener('resize', () => {
 });
 
 // ---------------------------------------------------------------- input: controls
+let lastSpeed = 1;
 function setSpeed(s) {
   speed = s;
   engine.send({ type: 'speed', speed: s });
   document.querySelectorAll('[data-speed]').forEach((b) => b.classList.toggle('on', Number(b.dataset.speed) === s));
+  if (s) lastSpeed = s;
+  $('mPause').innerHTML = s ? '<svg viewBox="0 0 16 16"><path d="M5.5 3.500v9M10.500 3.500v9" /></svg>' : '<svg viewBox="0 0 16 16"><path class="fill" d="M5 3l8 5-8 5z" /></svg>';
+  $('mPause').setAttribute('aria-label', s ? 'Pause' : 'Go on');
+  $('mSpeed').textContent = lastSpeed >= 64 ? 'max' : `${lastSpeed}×`;
   slideMarks();
 }
 function setTool(t) {
@@ -496,6 +528,8 @@ function setTool(t) {
   canvas.classList.toggle('feed', t === 'feed');
   canvas.classList.toggle('meteor', t === 'meteor');
   canvas.classList.toggle('reef', t === 'reef');
+  $('mTool').hidden = t === 'inspect';
+  $('mTool').textContent = { feed: 'Feeding', meteor: 'Meteor', reef: 'Reef', inspect: '' }[t] + '  ✕';
   slideMarks();
 }
 function setView(v) {
@@ -659,8 +693,10 @@ $('about').addEventListener('click', () => $('aboutDialog').showModal());
 
 // the field guide, the history dock and the layers
 function setGuide(open) {
+  if (open) closeSheets('guide');
   document.body.classList.toggle('guide-folded', !open);
   $('guideTab').hidden = open;
+  if (open && world.terrain) guide.update(world);
   try {
     localStorage.setItem('tidepool.guideFolded', open ? '0' : '1');
   } catch {}
@@ -672,6 +708,7 @@ function setGuide(open) {
 $('guideToggle').addEventListener('click', () => setGuide(false));
 $('guideTab').addEventListener('click', () => setGuide(true));
 function setDock(open) {
+  if (open) closeSheets('dock');
   document.body.classList.toggle('dock-folded', !open);
   $('dockToggle').setAttribute('aria-expanded', String(open));
   try {
@@ -682,7 +719,80 @@ function setDock(open) {
     chartDirty = true;
   }, 320);
 }
+// ---- phones: one sheet at a time, each swiped away downward
+const phone = new Phone({
+  followSpecies: (id) => {
+    closeSheets();
+    followSpecies(id);
+  },
+  next: nextOfKind,
+  close: () => select(null),
+  details: setDetails,
+});
+function closeSheets(but) {
+  if (!PHONE.matches) return;
+  if (but !== 'menu') setMenu(false);
+  if (but !== 'guide' && !document.body.classList.contains('guide-folded')) setGuide(false);
+  if (but !== 'dock' && !document.body.classList.contains('dock-folded')) setDock(false);
+  if (but !== 'details') setDetails(false);
+}
+function setMenu(open) {
+  if (open) closeSheets('menu');
+  document.body.classList.toggle('m-menu-open', open);
+  $('mMenu').setAttribute('aria-hidden', String(!open));
+  $('mMenuBtn').setAttribute('aria-expanded', String(open));
+  if (open) $('mWhen').textContent = `${$('almanacWhen').textContent} · ${$('almanacSeason').textContent} · ${world.creatures.length.toLocaleString()} creatures`;
+}
+function setDetails(open) {
+  if (open && !selected) return;
+  if (open) closeSheets('details');
+  document.body.classList.toggle('m-details', open);
+  if (open) $('inspector').scrollTop = 0;
+  updateInsets();
+}
+// On to another of the same species, in the order they were born.
+function nextOfKind(dir) {
+  if (!selected) return;
+  const kin = world.creatures.filter((c) => c.species === selected.species && c !== selected && c.energy > 0.2).sort((a, b) => dir * (a.id - b.id));
+  const c = kin.find((k) => dir * (k.id - selected.id) > 0) || kin[0];
+  if (c) select(c);
+  else toast('It is the only one of its kind.');
+}
+$('mMenuBtn').addEventListener('click', () => setMenu(!document.body.classList.contains('m-menu-open')));
+$('mFit').addEventListener('click', () => $('zoomFit').click());
+$('mAll').addEventListener('click', () => setGuide(true));
+$('mPause').addEventListener('click', () => setSpeed(speed ? 0 : lastSpeed));
+$('mSpeed').addEventListener('click', () => setSpeed({ 1: 4, 4: 16, 16: 64 }[lastSpeed] || 1));
+$('mTool').addEventListener('click', () => setTool('inspect'));
+$('mMenu').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  e.stopPropagation(); // (or the view menu would close as it opens)
+  setMenu(false);
+  if (b.dataset.pick) {
+    select(null);
+    toast({ feed: 'Draw on the water to sprinkle plankton.', meteor: 'Tap where the meteor should fall.', reef: 'Draw on the water to build rock.' }[b.dataset.pick]);
+    return setTool(b.dataset.pick);
+  }
+  ({ history: () => setDock(true), layers: () => setLayers(true), watch: () => setWatch(true), world: () => $('worldName').click() }[b.dataset.go] || (() => $(b.dataset.go).click()))();
+});
+swipeDown($('guide'), $('guide'), () => setGuide(false));
+swipeDown($('inspector'), $('inspector'), () => setDetails(false));
+swipeDown($('dock'), $('dock').querySelector('.river-head'), () => setDock(false));
+swipeDown($('mMenu'), $('mMenu'), () => setMenu(false));
+swipeDown($('layersPop'), $('layersPop'), () => setLayers(false));
+const measured = new ResizeObserver(updateInsets);
+measured.observe($('mDock')); // (it grows by the card)
+measured.observe($('coach'));
+PHONE.addEventListener('change', () => {
+  document.body.classList.remove('m-details', 'm-menu-open');
+  if (PHONE.matches) document.body.classList.add('guide-folded', 'dock-folded');
+  $('guideTab').hidden = !document.body.classList.contains('guide-folded');
+  setTimeout(updateInsets, 350);
+});
+
 // Watch: everything but the sea slips away, and the camera goes by itself.
+setSpeed(1); // (the buttons show it)
 let watching = false;
 let directorBefore = false;
 let watchHint = 0;
@@ -721,8 +831,9 @@ $('dockToggle').addEventListener('click', () => setDock(document.body.classList.
 const layersPop = $('layersPop');
 function setLayers(open) {
   layersPop.hidden = !open;
+  layersPop.style.top = layersPop.style.left = '';
   $('layersBtn').setAttribute('aria-expanded', String(open));
-  if (open) {
+  if (open && !PHONE.matches) {
     const r = $('layersBtn').getBoundingClientRect();
     layersPop.style.top = `${r.bottom + 8}px`;
     layersPop.style.left = `${Math.max(8, Math.min(window.innerWidth - 290, r.right - 280))}px`;
@@ -821,7 +932,10 @@ $('dnaGo').addEventListener('click', (e) => {
 // the field guide
 const guide = new FieldGuide($('speciesList'), {
   onHover: (id) => (hoverSpecies = id),
-  onClick: (id) => followSpecies(id),
+  onClick: (id) => {
+    closeSheets(); // (on a phone: out of the way of what was chosen)
+    followSpecies(id);
+  },
   onCount: (est, all) => {
     $('guideCount').textContent = `${est} species`;
     $('sSpecies').textContent = est;
@@ -905,7 +1019,8 @@ function updateStats() {
   $('dOmni').style.width = `${(o / n) * 100}%`;
   $('dCarn').style.width = `${(c / n) * 100}%`;
 
-  guide.update(world);
+  guide.update(world, PHONE.matches && document.body.classList.contains('guide-folded'));
+  phone.updateStrip(guide.order, selected ? selected.species : null);
   updateRecords();
 }
 function updateAlmanac() {
@@ -980,6 +1095,7 @@ function updateInspector() {
   const mood = jaws ? jaws : c.sick > 0 ? 'sick' : c.puffed ? 'puffed up' : c.carrying ? 'carrying a pebble' : c.nausea ? 'sickened by poisonous prey' : c.sprinting ? (c.seeThreat ? 'sprinting away' : c.seePrey ? 'sprinting after prey' : 'sprinting') : c.seeThreat ? (c.bush ? (c.exposed ? 'exposed in a crowded bush' : 'hiding in a bush from a threat') : c.covered ? 'hiding from a threat' : 'threatened') : c.energy < c.cap * 0.25 ? 'starving, slowed down' : c.toxStress > 0.25 ? 'poisoned by the water' : c.heatStress > 0.12 ? (c.temp > c.genome.tOpt ? 'overheating' : 'chilled') : c.seeking > 0 ? 'looking for a mate' : c.glow > 0.3 ? 'signalling' : c.bush ? (c.exposed ? 'in a crowded bush, exposed' : 'hiding in a bush') : c.covered ? 'in the kelp' : place ? (c.seeThreat ? `hiding, ${place}` : place) : c.seeFood ? 'foraging' : 'wandering';
   const sexual = c.genome.sexual;
   $('iMood').textContent = mood;
+  phone.updateCard(c, sp, mood);
   // the essentials stay in view; the rest folds away, so the live brain fits on screen
   const vitals = [
     ['size', c.size < c.genome.size * 0.98 ? `${c.size.toFixed(1)}, growing to ${c.genome.size.toFixed(1)}` : c.size > c.genome.size * 1.02 ? `${c.size.toFixed(1)}, grown big on what it ate (adult at ${c.genome.size.toFixed(1)})` : c.size.toFixed(1)],
@@ -1191,14 +1307,15 @@ function frameInner2(now) {
   renderer.draw(selected, hoverSpecies);
   if (!watching) minimap.draw(minimapDirty);
   minimapDirty = false;
-  if (selected && selected.input && now - (frameInner2.brainAt || 0) > 30) {
+  const unseen = PHONE.matches && !document.body.classList.contains('m-details'); // (nothing is drawn for a closed sheet)
+  if (!unseen && selected && selected.input && now - (frameInner2.brainAt || 0) > 30) {
     frameInner2.brainAt = now;
     const sp = world.species.get(selected.species);
     drawBrain($('brain'), selected, sp ? sp.hue : 0);
   }
   pumpSounds();
 
-  if (selected && selected.alive && now - (frameInner2.portraitAt || 0) > 50) {
+  if (!unseen && selected && selected.alive && now - (frameInner2.portraitAt || 0) > 50) {
     frameInner2.portraitAt = now;
     const sp = world.species.get(selected.species);
     if (sp && selected.input) portrait($('iPortrait'), sp, { diet: selected.genome.diet, size: Math.max(2.2, Math.min(4.6, selected.size)), poison: selected.genome.poison || 0, armour: selected.genome.armour || 0, glow: selected.glow, phase: selected.phase, effort: selected.effort, time: now / 1000 });
@@ -1260,22 +1377,27 @@ requestAnimationFrame(frame);
 // visitor does the thing it suggests, or when they press Next.
 const COACH = [
   {
+    phone: 'Every creature here is steered by a tiny neural network, and all of them evolved from one cell. You are swimming with the first. <b>Tap any creature</b>, or a species in the strip below, to follow that one.',
     text: 'Every creature in this sea is steered by a tiny neural network. Life began as a single cell by a vent; everything since has evolved. You are swimming along with the first of them. <b>Click any creature</b> to follow that one instead.',
     minMs: 4000,
   },
   {
+    phone: '<b>Swipe its card sideways</b> for another of its kind, or <b>tap it</b> to look inside its brain.',
     text: 'That is its brain thinking, live. The chips under its stats are <b>instincts</b> found by testing its brain. Nobody programmed them.',
     minMs: 9000,
   },
   {
+    phone: 'Evolution takes time. Tap <b>1×</b> at the top right to go faster and watch new species rise and die out.',
     text: 'Evolution takes time. Try <b>16×</b> or <b>max</b> speed and watch new species rise, spread and die out.',
     done: () => speed >= 16,
   },
   {
+    phone: 'The menu at the top left holds the <b>history of life</b>, the map layers, and ways to meddle: feed, build a reef, drop a meteor.',
     text: 'The strip below is the history of life. Open the <b>Tree of life</b> to see who descended from whom.',
     done: () => view === 'tree',
   },
   {
+    phone: 'Pinch to zoom, or tap the corners at the top left to see the whole sea. Your sea saves itself.',
     text: 'Zoom out to see the whole sea: islands, reefs, kelp, geysers, a deep trench. The <b>field guide</b> on the left lists who lives where. Press <b>?</b> for the full story; your sea saves itself.',
     minMs: 12000,
   },
@@ -1293,7 +1415,7 @@ function coachShow(i) {
   }
   coachShownAt = performance.now();
   $('coachStep').textContent = `${i + 1} / ${COACH.length}`;
-  $('coachText').innerHTML = COACH[i].text;
+  $('coachText').innerHTML = (PHONE.matches && COACH[i].phone) || COACH[i].text;
   $('coachNext').textContent = i === COACH.length - 1 ? 'Done' : 'Next';
   $('coach').hidden = false;
 }

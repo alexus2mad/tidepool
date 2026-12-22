@@ -2,14 +2,14 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>tidepool: an ocean that evolves</title>
   <meta name="description" content="A living ocean in your browser. Creatures with tiny neural-network brains graze, hunt, hide, signal and evolve into new species among islands, reefs, kelp forests, geysers and a deep trench." />
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='15' fill='%23071822'/><path d='M7 16c4-6 11-6 15 0-4 6-11 6-15 0z' fill='%2362d6c6'/><path d='M22 16l6-4v8z' fill='%2362d6c6'/><circle cx='11' cy='15' r='1.3' fill='%23071822'/></svg>" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Alegreya:ital,wght@0,500;0,700;1,400;1,500&family=Alegreya+Sans:ital,wght@0,400;0,500;0,700;1,400&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=202612222304" />
+  <link rel="stylesheet" href="style.css?v=202612222336" />
 </head>
 <body>
   <canvas id="world" aria-label="The ocean"></canvas>
@@ -192,6 +192,43 @@
     </form>
   </dialog>
 
+  <!-- phones only: see src/phone.js -->
+  <div class="m-top" id="mTop">
+    <button id="mMenuBtn" aria-label="Menu" aria-expanded="false"><svg viewBox="0 0 16 16"><path d="M2.500 4.500h11M2.500 8h11M2.500 11.500h11" /></svg></button>
+    <button id="mFit" aria-label="See the whole sea"><svg viewBox="0 0 16 16"><path d="M2.500 6V2.500H6M10 2.500h3.500V6M13.500 10v3.500H10M6 13.500H2.500V10" /></svg></button>
+    <button id="mTool" class="m-tool" hidden></button>
+    <span class="m-gap"></span>
+    <button id="mPause" aria-label="Pause"></button>
+    <button id="mSpeed" aria-label="Speed">1×</button>
+  </div>
+  <div class="m-dock" id="mDock">
+    <div class="m-card" id="mCard" role="group" aria-label="The creature you follow">
+      <div class="m-who"><b id="mName"></b><span id="mMood"></span></div>
+      <button id="mNext" aria-label="The next one of its kind"><svg viewBox="0 0 16 16"><path d="M3.500 3.500L8 8l-4.500 4.500M8.500 3.500L13 8l-4.500 4.500" /></svg></button>
+      <button id="mClose" aria-label="Stop following"><svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8" /></svg></button>
+      <div class="m-energy"><i id="mEnergy"></i></div>
+    </div>
+    <div class="m-row">
+      <button id="mAll" aria-label="All species: the field guide"><svg viewBox="0 0 16 16"><path d="M3 4h.01M3 8h.01M3 12h.01M6 4h7.500M6 8h7.500M6 12h7.500" /></svg><span id="mCount">All</span></button>
+      <div class="m-strip" id="mStrip"></div>
+    </div>
+  </div>
+  <div class="m-menu" id="mMenu" role="menu" aria-hidden="true">
+    <p id="mWhen"></p>
+    <div class="m-grid">
+      <button data-pick="feed"><svg viewBox="0 0 16 16"><circle cx="4" cy="6" r="1.3" /><circle cx="8" cy="4" r="1.3" /><circle cx="11.5" cy="7.5" r="1.3" /><circle cx="6.5" cy="10" r="1.3" /><circle cx="10" cy="12" r="1.3" /></svg><span>Feed</span></button>
+      <button data-pick="meteor"><svg viewBox="0 0 16 16"><circle cx="10" cy="10" r="3.4" /><path d="M7.5 7.5L2 2M9 6L5 1.5M6 9L1.5 5" /></svg><span>Meteor</span></button>
+      <button data-pick="reef"><svg viewBox="0 0 16 16"><path d="M1.5 13.5c1-4 3-6 5-6.500 1-2.500 3.500-3.500 5.500-2.500 1.600.8 2.400 3 2.500 9z" /></svg><span>Reef</span></button>
+      <button data-go="history"><svg viewBox="0 0 16 16"><path d="M2 13V3M2 13h12M4.500 10c2-5 4 0 6-3s2-3 3-3" /></svg><span>History</span></button>
+      <button data-go="layers"><svg viewBox="0 0 16 16"><path d="M8 2l6 3.200-6 3.200-6-3.200z" /><path d="M2 8.400l6 3.200 6-3.200" /><path d="M2 11.400l6 3.200 6-3.200" /></svg><span>View</span></button>
+      <button data-go="watch"><svg viewBox="0 0 16 16"><path d="M1.500 8c1.800-3 4-4.500 6.500-4.500S12.700 5 14.500 8c-1.800 3-4 4.500-6.500 4.500S3.300 11 1.500 8z" /><circle cx="8" cy="8" r="2" /></svg><span>Just watch</span></button>
+      <button data-go="sound"><svg viewBox="0 0 16 16"><path d="M2.500 6h2.500l3.500-3v10l-3.500-3H2.500z" /><path d="M11 5.500c1.200 1.400 1.200 3.600 0 5" /></svg><span>Sound</span></button>
+      <button data-go="snapshot"><svg viewBox="0 0 16 16"><rect x="1.500" y="4" width="13" height="9.500" rx="1.600" /><circle cx="8" cy="8.800" r="2.600" /><path d="M5.500 4l1-1.800h3l1 1.800" /></svg><span>Picture</span></button>
+      <button data-go="world"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" /><path d="M2 8h12M8 2c-4 4-4 8 0 12M8 2c4 4 4 8 0 12" /></svg><span>This sea</span></button>
+      <button data-go="about"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.300" /><path d="M6.200 6.300c0-1.200.9-1.900 1.900-1.900s1.900.7 1.900 1.800c0 1.500-1.900 1.600-1.900 3" /></svg><span>How it works</span></button>
+    </div>
+  </div>
+
   <button class="watch-hint" id="watchHint">Back to the controls <kbd>Esc</kbd></button>
 
   <div class="toast" id="toast" role="status"></div>
@@ -242,6 +279,6 @@
       <div class="dlg-actions"><button class="on" value="close">Dive in</button></div>
     </form>
   </dialog>
-  <script type="module" src="src/main.js?v=202612222304"></script>
+  <script type="module" src="src/main.js?v=202612222336"></script>
 </body>
 </html>

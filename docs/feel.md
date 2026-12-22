@@ -81,6 +81,19 @@ stands still for a frame while moving, how much its speed jitters between
 frames, frame pacing, and the cost of drawing. These are recorded before and
 after on the same sea.
 
+## On a phone
+
+- **The sea is the screen.** Two rows at the bottom (species, and the one you
+  follow) and four round buttons at the top. Everything else is a sheet that
+  covers at most about half, one at a time, swiped away or closed by touching the sea.
+- **One tap follows a species.** The strip lists the commonest first, and holds
+  still for 4 seconds after it is touched, so nothing moves from under a finger.
+- **Nothing to press is smaller than 44 px** on the main screen, and a tap finds a
+  creature within 24 px of the finger.
+- **A pinch never lets go** of the creature you follow.
+- **The camera keeps up.** A spring trails a swimmer; on a small screen it may trail
+  by a tenth of the screen's shorter side, then it aims ahead.
+
 ## What was measured
 
 The same mature sea (seed 4, about 700 moving creatures), 6 seconds per view, on
