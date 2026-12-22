@@ -107,6 +107,7 @@ const SPECIES_THRESHOLD = 1.35;
 const TREE_WORTHY = 6; // species reaching this population are kept forever for the tree of life
 const PELLET_ENERGY = 9;
 const CELL = 64;
+const COVER_CELL = 80; // lookup grid for kelp and bushes
 const TAU = Math.PI * 2;
 const SAVE_VERSION = 5; // v3 added the prey sense, v4 social senses and choices, v5 the environment; older saves are migrated
 const PLAGUE_DURATION = 700;
@@ -688,6 +689,7 @@ export class World {
     this.fedCount = 0; // pellets sprinkled by the Feed tool (they don't count against the sea's own plankton)
     this.foodAcc = 0;
     this.species = new Map();
+    this.living = []; // the species alive now, in the order they arose
     this.events = [];
     this.eventSeq = 0;
     this.history = [];
@@ -1054,6 +1056,7 @@ export class World {
       invader: false,
     };
     this.species.set(id, sp);
+    this.living.push(sp);
     return sp;
   }
 
@@ -1411,6 +1414,7 @@ export class World {
       c.vis = vis;
       c.vis2 = vis * vis;
     }
+    if (this.scents.length) this.gridScents();
     for (let i = 0; i < cs.length; i++) if (cs[i].alive) this.senseAndThink(cs[i], i);
     for (let i = 0; i < cs.length; i++) if (cs[i].alive) this.act(cs[i], i);
 
@@ -1629,9 +1633,12 @@ export class World {
 
   // What cover is at (x, y): 0 none, 1 kelp, 2 a bush. Also leaves coverDx/coverDy
   // (toward the nearest cover's centre) and coverD (the distance to its edge).
+  // (Each map cell keeps a short list of the patches that could matter inside it.)
   coverAt(x, y) {
+    if (this.coverFor !== this.coverVersion || this.coverKelp !== this.kelp || this.coverBushes !== this.bushes) this.gridCover();
+    const near = this.coverCells[Math.min(this.coverRows - 1, Math.floor(y / COVER_CELL)) * this.coverCols + Math.min(this.coverCols - 1, Math.floor(x / COVER_CELL))];
     let kind = 0, best = Infinity;
-    for (const k of this.kelp) {
+    for (const k of near.kelp) {
       const dx = this.wrapDx(k.x - x), dy = this.wrapDy(k.y - y);
       const d = Math.sqrt(dx * dx + dy * dy);
       if (d < k.r && kind === 0) kind = 1;
@@ -1642,7 +1649,7 @@ export class World {
       }
     }
     this.coverBush = -1;
-    for (let i = 0; i < this.bushes.length; i++) {
+    for (const i of near.bushes) {
       const b = this.bushes[i];
       const dx = this.wrapDx(b.x - x), dy = this.wrapDy(b.y - y);
       const d = Math.sqrt(dx * dx + dy * dy);
@@ -1658,6 +1665,27 @@ export class World {
     }
     this.coverD = best;
     return kind;
+  }
+
+  gridCover() {
+    this.coverFor = this.coverVersion;
+    this.coverKelp = this.kelp;
+    this.coverBushes = this.bushes;
+    const C = (this.coverCols = Math.ceil(this.W / COVER_CELL)), R = (this.coverRows = Math.ceil(this.H / COVER_CELL));
+    const half = COVER_CELL * Math.SQRT1_2 + 1; // from a cell's centre to its corner
+    this.coverCells = [];
+    for (let j = 0; j < R; j++) {
+      for (let i = 0; i < C; i++) {
+        const x = (i + 0.5) * COVER_CELL, y = (j + 0.5) * COVER_CELL;
+        const edge = (o) => Math.hypot(o.x - x, o.y - y) - o.r;
+        const ke = this.kelp.map(edge), be = this.bushes.map(edge);
+        // the nearest edge anywhere in the cell is one of these; so is any patch that reaches into it
+        const lim = Math.max(half, Math.min(...ke, ...be) + 2 * half);
+        const bushes = [];
+        be.forEach((e, k) => e <= lim && bushes.push(k));
+        this.coverCells.push({ kelp: this.kelp.filter((_, k) => ke[k] <= lim), bushes });
+      }
+    }
   }
 
   // A bush's leaves: solid discs on a slightly jittered honeycomb, with gaps of
@@ -2242,12 +2270,22 @@ export class World {
     const fg = this.foodGrid;
     const gCols = fg.cols, gRows = fg.rows;
     const gcx = Math.floor(x / CELL), gcy = Math.floor(y / CELL);
-    const span = Math.min(Math.ceil(sense / CELL), (Math.min(gCols, gRows) / 2) | 0);
+    // only the cells the sense circle touches (in the classic pool, a square that wraps)
+    let ox0, ox1, oy0, oy1;
+    if (this.bounded) {
+      ox0 = Math.max(0, Math.floor((x - sense) / CELL)) - gcx;
+      ox1 = Math.min(gCols - 1, Math.floor((x + sense) / CELL)) - gcx;
+      oy0 = Math.max(0, Math.floor((y - sense) / CELL)) - gcy;
+      oy1 = Math.min(gRows - 1, Math.floor((y + sense) / CELL)) - gcy;
+    } else {
+      ox1 = oy1 = Math.min(Math.ceil(sense / CELL), (Math.min(gCols, gRows) / 2) | 0);
+      ox0 = oy0 = -ox1;
+    }
     {
       const start = fg.start, items = fg.items;
-      for (let oy = -span; oy <= span; oy++) {
+      for (let oy = oy0; oy <= oy1; oy++) {
         const row = (((gcy + oy) % gRows) + gRows) % gRows;
-        for (let ox = -span; ox <= span; ox++) {
+        for (let ox = ox0; ox <= ox1; ox++) {
           const cell = row * gCols + ((((gcx + ox) % gCols) + gCols) % gCols);
           for (let k = start[cell], e = start[cell + 1]; k < e; k++) {
             const j = items[k];
@@ -2313,9 +2351,9 @@ export class World {
     const cg = this.creatureGrid;
     {
       const start = cg.start, items = cg.items;
-      for (let oy = -span; oy <= span; oy++) {
+      for (let oy = oy0; oy <= oy1; oy++) {
         const row = (((gcy + oy) % gRows) + gRows) % gRows;
-        for (let ox = -span; ox <= span; ox++) {
+        for (let ox = ox0; ox <= ox1; ox++) {
           const cell = row * gCols + ((((gcx + ox) % gCols) + gCols) % gCols);
           for (let k = start[cell], e = start[cell + 1]; k < e; k++) {
             const j = items[k];
@@ -2503,7 +2541,10 @@ export class World {
     if (this.scents.length) {
       const R2 = SCENT_RANGE * SCENT_RANGE;
       const blood = this.opts.blood !== false;
-      for (const sc of this.scents) {
+      const C = this.scentCols, R = this.scentRows, head = this.scentHead, next = this.scentNext;
+      const sx = Math.floor(x / SCENT_RANGE), sy = Math.floor(y / SCENT_RANGE);
+      for (let gy = Math.max(0, sy - 1); gy <= sy + 1 && gy < R; gy++) for (let gx = Math.max(0, sx - 1); gx <= sx + 1 && gx < C; gx++) for (let q = head[gy * C + gx]; q >= 0; q = next[q]) {
+        const sc = this.scents[q];
         const own = sc.sp === mySp;
         if (!own && !blood) continue;
         let dx = sc.x - x;
@@ -3353,6 +3394,20 @@ export class World {
     if (this.scents.length > 200) this.scents.shift();
   }
 
+  // the scents by cell (linked lists in typed arrays), so a creature only smells the ones around it
+  gridScents() {
+    const C = (this.scentCols = Math.ceil(this.W / SCENT_RANGE)), R = (this.scentRows = Math.ceil(this.H / SCENT_RANGE));
+    const head = this.scentHead || (this.scentHead = new Int32Array(C * R));
+    const next = this.scentNext || (this.scentNext = new Int32Array(256));
+    head.fill(-1);
+    for (let i = 0; i < this.scents.length; i++) {
+      const sc = this.scents[i];
+      const k = Math.min(R - 1, Math.floor(sc.y / SCENT_RANGE)) * C + Math.min(C - 1, Math.floor(sc.x / SCENT_RANGE));
+      next[i] = head[k];
+      head[k] = i;
+    }
+  }
+
   // Packmates (same species, meat-eaters) close to the prey join an attack
   // when together they outweigh it.
   packAround(c, o) {
@@ -3384,7 +3439,7 @@ export class World {
     // give a young pool time to find its feet, and never kick a small one
     if (this.tick < 6000 || total < 100) return;
     let top = null;
-    for (const sp of this.species.values()) if (sp.extinct === null && (!top || sp.count > top.count)) top = sp;
+    for (const sp of this.living) if (!top || sp.count > top.count) top = sp;
     if (!top || top.plagueActive || (this.opts.plagueCooldown && this.tick < (top.plagueCooldown || 0))) return;
     const share = top.count / total;
     if (share < this.opts.plagueShare || top.count < 40 || this.rng() > (share - this.opts.plagueShare + 0.1) * 1.5) return;
@@ -3422,8 +3477,8 @@ export class World {
   }
 
   updateSpecies() {
-    for (const sp of this.species.values()) {
-      if (sp.extinct !== null) continue;
+    let gone = false;
+    for (const sp of this.living) {
       sp._n = 0;
       sp._diet = 0;
       sp._size = 0;
@@ -3444,8 +3499,7 @@ export class World {
       if (c.toxHere > 0.35) sp._toxic++;
       if (c.sick > 0) sp._sick++;
     }
-    for (const sp of this.species.values()) {
-      if (sp.extinct !== null) continue;
+    for (const sp of this.living) {
       sp.count = sp._n;
       if (sp._n > 0) {
         // species stats follow the living population, not the founder
@@ -3503,6 +3557,7 @@ export class World {
       }
       if (sp.count === 0) {
         sp.extinct = this.tick;
+        gone = true;
         sp.rep = null; // only living species need a reference genome
         const span = this.tick - sp.born;
         if (sp.announced) {
@@ -3518,6 +3573,7 @@ export class World {
         }
       }
     }
+    if (gone) this.living = this.living.filter((sp) => sp.extinct === null);
     if (this.tick % 500 === 0) this.pruneSpecies();
   }
 
@@ -3742,7 +3798,7 @@ export class World {
     ins.court = sexuals >= 5 ? ins.court / sexuals : null;
     // species with at least two members, as (id, count, hue) triplets
     const s3 = [];
-    for (const s of this.species.values()) if (s.extinct === null && s.count > 1) s3.push(s.id, s.count, Math.round(s.hue));
+    for (const s of this.living) if (s.count > 1) s3.push(s.id, s.count, Math.round(s.hue));
     // share of births since the last record that had two parents
     const births = this.stats.births;
     const sexB = this.stats.sexBirths || 0;
@@ -3768,7 +3824,7 @@ export class World {
 
   // ------------------------------------------------------------ interventions
   livingSpecies() {
-    return [...this.species.values()].filter((s) => s.extinct === null && s.count > 0).sort((a, b) => b.count - a.count);
+    return this.living.filter((s) => s.count > 0).sort((a, b) => b.count - a.count);
   }
 
   creatureAt(x, y, slop = 8) {
@@ -4098,6 +4154,7 @@ export class World {
     else for (let i = 0; i < (w.opts.pebbles | 0); i++) w.pebbles.push(w.newPebble(er));
     w.nextEruption = o.nextEruption ?? w.tick + (w.opts.eruptEvery ?? 12000) * (0.5 + er());
     for (const s of o.species) w.species.set(s.id, { ...s, rep: s.rep ? decodeGenome(s.rep) : null });
+    w.living = [...w.species.values()].filter((s) => s.extinct === null);
     w.archive = o.archive.map((a) => ({ genome: decodeGenome(a.g), species: a.species, score: a.score }));
     for (const c of o.creatures) {
       const sp = w.species.get(c.species);
