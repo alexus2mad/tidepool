@@ -4,13 +4,12 @@ import { think, transposeInputs, migrateWeights, N_IN, N_HID, N_OUT, N_WEIGHTS, 
 import { makeSpeciesName } from './names.js?v=202612202317';
 import { probe, INSTINCT_THRESHOLD } from './probe.js?v=202612202317';
 import { Terrain, Flow, HAB } from './terrain.js?v=202612202317';
+import { Fields, F_CELL, CAP_P } from './fields.js?v=202612202317';
 
 export const DEFAULTS = {
-  // a bigger ocean holds more creatures, and so more species (tested against 2400 x 1500)
-  width: 3000,
-  height: 1900,
-  foodRate: 4.7, // pellets per tick (before seasons), scaled to the ocean's area
-  maxFood: 3500,
+  width: 4800,
+  height: 2700,
+  fertility: 1, // how fast plants grow and nutrients flow in (1 = the usual sea)
   mutation: 1.0,
   origin: 'cell', // 'cell': life starts from one cell; 'soup': 240 random organisms at once
   originCells: 1,
@@ -36,11 +35,10 @@ export const DEFAULTS = {
   parasiteDrain: 0.025, // energy per tick at full load (basal metabolism is ~0.05)
   parasiteSpawn: 0.00002, // new infections from the water, per creature per tick
   environment: true, // temperature and toxic plumes
-  plumes: 5, // toxic seeps drifting through the pool
+  plumes: 6, // toxic seeps drifting through the pool
   climate: 0, // shifts the whole pool warmer (+) or colder (-), in 0..1 temperature units
   learning: true, // creatures whose 'learn' gene allows it adapt their brains during life (false = control)
-  blooms: 4, // drifting plankton blooms in the open ocean, away from the vents (one is a krill swarm)
-  bloomShare: 0.3, // share of new plankton that grows in blooms (vents get 0.5, the rest anywhere)
+  blooms: 5, // rich patches drifting in open water, away from the vents (one is a krill swarm)
   redTides: false, // blooms sometimes spoil into toxic red tides (the Red tides scenario; tested: learning did not evolve faster with them, and they made some worlds die out)
   meatExp: 1.6, // meat pays as diet^1.6: specialists gain far more from a kill than part-time hunters
   grazeExp: 1.6, // grazing efficiency = 1 - diet^1.6
@@ -59,41 +57,31 @@ export const DEFAULTS = {
   krill: true, // one bloom is a krill swarm: big, rich food that only large mouths eat well
   collisions: true, // bodies push each other apart; bigger ones push harder
   swarms: true, // bites on bigger creatures add up, so a swarm can bring down a giant
-  kelp: 6, // kelp forests: cover where strangers can hardly see you, and swimming is slower
-  kelpFood: 0.35, // share of the scattered plankton that grows in the kelp
+  kelp: 9, // kelp forests: cover where strangers can hardly see you, and swimming is slower
   stealth: true, // a creature that barely moves is hard to see
   sprint: true, // a burst of speed from a stamina reserve that refills slowly
   agility: true, // small bodies turn faster than big ones
   defences: true, // poison and armour genes work (they always cost upkeep)
-  // where plankton comes from (besides vents and blooms)
-  scatter: 0.06, // a little grows anywhere (it used to be a fifth of all plankton)
-  kelpShare: 0.05, // some grows in the kelp
   ventCycles: true, // vents wax and wane over long cycles, so the richest places move
   upwellings: 3, // regions where rich water wells up at their own time of year
-  eruptions: true, // now and then a volcano erupts: deadly at its centre, then a pulse of food around it
-  eruptEvery: 12000, // mean ticks between eruptions
   smell: true, // creatures can smell where food is richer, far beyond sight
-  bushes: 15, // dense thickets to hide in, mostly near food, each as rich as before (tested: with everything else
+  bushes: 24, // dense thickets to hide in, on the reefs (tested: with everything else
   // switched off, bushes alone cut hunters from 0.4% to 0.1% and shrank bodies 2.76 -> 2.30, the strongest single effect)
-  // social choices are the brain's own; true brings back the old rules
-  // (kin eaten only when starving, food given only to hungry kin)
-  oldSocial: false,
   kinHunger: true, // only hunger forces a creature to eat its own kind (a well-fed one cannot bring itself to)
   kinReflex: true, // the first cell is born sparing its own kind unless starving (an instinct evolution can drop)
   keepGrowing: true, // a grown creature keeps putting a share of what it eats into its body (up to twice its adult size)
   longLife: true, // a creature that eats steadily ages more slowly
   shrink: true, // a starving body feeds on itself: it shrinks and burns the lost mass
   puffing: true, // a creature may puff itself up: too big to swallow for a while, but slow and costly
-  pebbles: 250, // loose stones on the seabed: solid, and a creature may carry them
+  pebbles: 380, // loose stones on the seabed: solid, and a creature may carry them
   blood: true, // the smell of blood: wounded or killed strangers nearby
   eyesGene: true, // a costly gene for keen eyes, which see partly into cover and spot the still
   bumpDrag: false, // (bumping into pebbles and leaves also cost speed, which big bodies paid most often)
   attacks: true, // any creature may choose to fight whoever it touches
   cleaning: true, // a creature may choose to pick parasites off whoever it touches, and eat them
   speciesThreshold: 1.35, // how far a clone line drifts before it counts as a new species (tested: 1.6 did not make species live longer, only fewer)
-  // The ocean: an enclosed sea with coasts, islands, depths and habitats (the scenarios turn it on;
-  // false is the classic pool, a small torus with no shores)
-  ocean: false,
+  // The sea has coasts, islands, depths and habitats, all worked out from the seed
+  // (basin: true gives plain open water instead, for tests)
   dayLength: 1800, // ticks from one dawn to the next (ocean): light, sight and plankton follow the sun
   nightSight: 0.45, // in the dark, eyes see strangers at this share of their daylight range (glowing ones stay visible;
   // tested: 0.65 doubled hunters, median 0.8% -> 1.5%, but darkness is a refuge for prey: without it one world in
@@ -105,14 +93,12 @@ export const DEFAULTS = {
 
 const SPECIES_THRESHOLD = 1.35;
 const TREE_WORTHY = 6; // species reaching this population are kept forever for the tree of life
-const PELLET_ENERGY = 9;
 const CELL = 64;
 const COVER_CELL = 80; // lookup grid for kelp and bushes
 const TAU = Math.PI * 2;
-const SAVE_VERSION = 5; // v3 added the prey sense, v4 social senses and choices, v5 the environment; older saves are migrated
+const SAVE_VERSION = 6; // v6: living water (older worlds ran on other rules and are not loaded)
 const PLAGUE_DURATION = 700;
 const IMMUNITY = 3000;
-const FED_LIFE = 4000; // ticks plankton sprinkled by the Feed tool lasts if nothing eats it (it sinks and decays)
 // infection risk by number of immune loci that differ from the strain's target
 const IMM_RISK = [1, 0.4, 0.12, 0.04, 0.02];
 // Sex is broadcast spawning, as in most marine life: a ready creature that
@@ -201,14 +187,25 @@ const SPREADS = [
   ['carry', 'creatures', 'pick up pebbles'],
   ['blood', 'hunters', 'follow the smell of blood'],
 ];
-// Where plankton grows: each source's weight (they are shares of all plankton)
-const VENT_W = 0.5; // all vents together, at full activity
-// (tested: giving the vents half of all plankton again, as before the events, changed nothing at 100k ticks)
+// Nutrients flowing into the water, per tick in all
+const VENT_FEED = 3; // each vent, at full activity
+const VENT_MAT = 38; // the bacterial mat around it (algae a cell can hold), living on its chemistry, not on light
+const UPWELL_FEED = 8; // each upwelling, at its peak
+const BLOOM_FEED = 3; // each drifting bloom, at its peak
+const GEYSER_FEED = 5; // a geyser that has just erupted
+const KRILL_RATE = 0.12; // krill hatching per tick in the krill swarm, at its peak
+const KRILL_MAX = 160;
+const MEAT_ENERGY = 12; // a scrap of whale
+// Feeding on the living layers. A mouth is good at one thing: filtering plankton
+// (0.1), scraping algae (0.5) or sifting detritus (0.9); halfway between two it is
+// worse at both than a specialist at either, so guilds can pull apart.
+const MOUTHS = [0.1, 0.5, 0.9];
+const MOUTH_WIDTH = 0.16;
+const FILTER = 4, SCRAPE = 0.18, SIFT = 0.13; // how much each way of feeding takes in
+const FULL_P = 20, HALF_A = 8, HALF_D = 5; // where it levels off
+const ASSIMILATE = 0.75; // the rest falls as detritus
 const VENT_FLOOR = 0.15; // a vent at the low point of its cycle still gives this share
-const UPWELL_W = 0.18; // each upwelling, at its peak (tested: 0.25 piled a fifth of all plankton into one patch)
 // The ocean
-const LIGHT_DEPTH = 2.2; // sunlight fades with depth as exp(-LIGHT_DEPTH * depth)
-const MEADOW_W = 0.12; // plankton growing in the seagrass meadows, all together
 const SEAGRASS_HIDE = 0.55; // a small body in seagrass is seen at this share of the range
 const SEAGRASS_MAX = 3; // bodies this big stick out of the grass
 const CREVICE_HIDE = 0.15; // deep in a crevice between rocks
@@ -217,7 +214,6 @@ const GEYSER_RUMBLE = 420; // ticks of rumbling before a geyser erupts
 const GEYSER_BURST = 140; // ticks an eruption lasts
 const GEYSER_CORE = 46; // the scalding core of an erupting geyser
 const GEYSER_REACH = 150; // how far its blast pushes
-const GEYSER_W = 0.35; // the nutrients it leaves, at their peak
 const WHALE_EVERY = 15000; // mean ticks between whale falls
 const WHALE_LIFE = 18000; // ticks a carcass keeps feeding scavengers
 const WHALE_MEAT = 0.7; // meat pellets per tick a fresh carcass gives off
@@ -225,7 +221,6 @@ const SMELL_BLUR = 3; // box-blur radius of the smell of food, in map cells (thr
 // Bushes: dense cover
 const BUSH_HIDE = 0.12; // inside a bush, strangers see you at this share of their range (less if you keep still)
 const BUSH_STRIKE = 0.5; // strikes and bites into a bush land this much as often / as hard
-const BUSH_FOOD_W = 0.15; // plankton growing inside bushes, in their gaps (all together, in proportion to their size)
 const BUSH_ROOM = 0.04; // a bush holds bodies filling this share of it; half full it hides them fully, at one and a half times full not at all
 const LEAF_GAP = 7; // the gaps between a bush's leaves: bodies narrower than this slip through, bigger ones cannot get in
 const LEAF_R = 5.5; // a leaf's radius (each varies a little)
@@ -345,6 +340,7 @@ function unpackHistory(o) {
 //  imm    — an immune type: 4 loci with 4 alleles each, packed into 8 bits
 //  tOpt   — preferred temperature (0..1); tWidth — half-width of the comfort band
 //  tox    — toxin resistance (0..1, starts at 0)
+//  mouth  — what plant food it is built for: 0.1 filters plankton, 0.5 scrapes algae, 0.9 sifts detritus
 //  learn  — how much the brain adapts during life (0..1, starts at 0)
 export function randomGenome(rng) {
   const w = new Float32Array(N_WEIGHTS);
@@ -372,6 +368,7 @@ export function randomGenome(rng) {
     armour: 0,
     grow: 0.04,
     eyes: 0,
+    mouth: rng(),
     leak: new Float32Array(N_HID),
   };
 }
@@ -396,11 +393,11 @@ export function firstCellGenome(rng) {
   w[2 * N_IN + IN.toxinDir] = 2.0;
   w[outputBiasIndex(OUT.turn) + 1 + 2] = -1.0;
   // born by a hot vent, it is comfortable in warm water
-  return { w, size: 3.4, sense: 95, diet: 0.08, osc: 0.03 + rng() * 0.03, sexual: 0, imm: (rng() * 256) | 0, tOpt: 0.65, tWidth: 0.2, tox: 0, learn: 0, poison: 0, armour: 0, grow: 0.04, eyes: 0, leak: new Float32Array(N_HID) };
+  return { w, size: 3.4, sense: 95, diet: 0.08, osc: 0.03 + rng() * 0.03, sexual: 0, imm: (rng() * 256) | 0, tOpt: 0.65, tWidth: 0.2, tox: 0, learn: 0, poison: 0, armour: 0, grow: 0.04, eyes: 0, mouth: 0.5, leak: new Float32Array(N_HID) };
 }
 
 export function cloneGenome(g) {
-  return { w: new Float32Array(g.w), size: g.size, sense: g.sense, diet: g.diet, osc: g.osc, sexual: g.sexual, imm: g.imm, tOpt: g.tOpt, tWidth: g.tWidth, tox: g.tox, learn: g.learn, poison: g.poison ?? 0, armour: g.armour ?? 0, grow: g.grow ?? 0.04, eyes: g.eyes ?? 0, leak: g.leak ? Float32Array.from(g.leak) : new Float32Array(N_HID) };
+  return { w: new Float32Array(g.w), size: g.size, sense: g.sense, diet: g.diet, osc: g.osc, sexual: g.sexual, imm: g.imm, tOpt: g.tOpt, tWidth: g.tWidth, tox: g.tox, learn: g.learn, poison: g.poison ?? 0, armour: g.armour ?? 0, grow: g.grow ?? 0.04, eyes: g.eyes ?? 0, mouth: g.mouth ?? 0.5, leak: g.leak ? Float32Array.from(g.leak) : new Float32Array(N_HID) };
 }
 
 export function mutate(g, rng, rate) {
@@ -414,6 +411,7 @@ export function mutate(g, rng, rate) {
   c.size = clamp(c.size + gauss(rng) * 0.22 * rate, 2, 12);
   c.sense = clamp(c.sense + gauss(rng) * 6 * rate, 30, 200);
   c.diet = clamp(c.diet + gauss(rng) * 0.035 * rate, 0, 1);
+  c.mouth = clamp(c.mouth + gauss(rng) * 0.03 * rate, 0, 1);
   c.osc = clamp(c.osc + gauss(rng) * 0.004 * rate, 0.004, 0.2);
   if (rng() < 0.08 * rate) c.sexual = clamp(c.sexual + gauss(rng) * 0.08, 0, 1);
   c.tOpt = clamp(c.tOpt + gauss(rng) * 0.02 * rate, 0, 1);
@@ -474,6 +472,7 @@ export function crossover(a, b, rng, mode = 'blocks') {
     armour: either(a.armour ?? 0, b.armour ?? 0),
     grow: either(a.grow ?? 0.04, b.grow ?? 0.04),
     eyes: either(a.eyes ?? 0, b.eyes ?? 0),
+    mouth: either(a.mouth ?? 0.5, b.mouth ?? 0.5),
     leak: Float32Array.from({ length: N_HID }, (_, h) => {
       const la = a.leak ? a.leak[h] : 0, lb = b.leak ? b.leak[h] : 0;
       return pick ? (pick[h] ? lb : la) : (la + lb) / 2;
@@ -500,23 +499,23 @@ function quickDistance(a, b) {
   let s = 0;
   let n = 0;
   for (let i = 0; i < N_WEIGHTS; i += 3, n++) s += Math.abs(aw[i] - bw[i]);
-  return (s / (WREF / 3)) * 2.2 + leakDistance(a, b) + Math.abs(a.size - b.size) / 2.5 + Math.abs(a.sense - b.sense) / 70 + Math.abs(a.diet - b.diet) * 3 + Math.abs(a.tOpt - b.tOpt) * 2 + Math.abs(a.tox - b.tox) * 1.5 + Math.abs((a.poison ?? 0) - (b.poison ?? 0)) * 1.5 + Math.abs((a.armour ?? 0) - (b.armour ?? 0)) * 1.5 + Math.abs((a.eyes ?? 0) - (b.eyes ?? 0)) * 1.5;
+  return (s / (WREF / 3)) * 2.2 + leakDistance(a, b) + Math.abs(a.size - b.size) / 2.5 + Math.abs(a.sense - b.sense) / 70 + Math.abs(a.diet - b.diet) * 3 + Math.abs(a.tOpt - b.tOpt) * 2 + Math.abs(a.tox - b.tox) * 1.5 + Math.abs((a.poison ?? 0) - (b.poison ?? 0)) * 1.5 + Math.abs((a.armour ?? 0) - (b.armour ?? 0)) * 1.5 + Math.abs((a.eyes ?? 0) - (b.eyes ?? 0)) * 1.5 + Math.abs((a.mouth ?? 0.5) - (b.mouth ?? 0.5)) * 2;
 }
 
 export function geneticDistance(a, b) {
   let s = 0;
   for (let i = 0; i < N_WEIGHTS; i++) s += Math.abs(a.w[i] - b.w[i]);
-  return (s / WREF) * 2.2 + leakDistance(a, b) + Math.abs(a.size - b.size) / 2.5 + Math.abs(a.sense - b.sense) / 70 + Math.abs(a.diet - b.diet) * 3 + Math.abs(a.tOpt - b.tOpt) * 2 + Math.abs(a.tox - b.tox) * 1.5 + Math.abs((a.poison ?? 0) - (b.poison ?? 0)) * 1.5 + Math.abs((a.armour ?? 0) - (b.armour ?? 0)) * 1.5 + Math.abs((a.eyes ?? 0) - (b.eyes ?? 0)) * 1.5;
+  return (s / WREF) * 2.2 + leakDistance(a, b) + Math.abs(a.size - b.size) / 2.5 + Math.abs(a.sense - b.sense) / 70 + Math.abs(a.diet - b.diet) * 3 + Math.abs(a.tOpt - b.tOpt) * 2 + Math.abs(a.tox - b.tox) * 1.5 + Math.abs((a.poison ?? 0) - (b.poison ?? 0)) * 1.5 + Math.abs((a.armour ?? 0) - (b.armour ?? 0)) * 1.5 + Math.abs((a.eyes ?? 0) - (b.eyes ?? 0)) * 1.5 + Math.abs((a.mouth ?? 0.5) - (b.mouth ?? 0.5)) * 2;
 }
 
 export function encodeGenome(g) {
   // weights as 16-bit steps of 1/2048 (half the size of float32; older saves use w)
   const r4 = (v) => Math.round(v * 10000) / 10000;
-  return { q: quantToB64(g.w), size: r4(g.size), sense: r4(g.sense), diet: r4(g.diet), osc: r4(g.osc), s: r4(g.sexual), m: g.imm, tO: r4(g.tOpt), tW: r4(g.tWidth), tx: r4(g.tox), l: r4(g.learn), po: r4(g.poison ?? 0), ar: r4(g.armour ?? 0), gr: r4(g.grow ?? 0.04), ey: r4(g.eyes ?? 0), ...(g.leak && g.leak.some((v) => v > 0) ? { lk: Array.from(g.leak, (v) => Math.round(v * 1000) / 1000) } : {}) };
+  return { q: quantToB64(g.w), size: r4(g.size), sense: r4(g.sense), diet: r4(g.diet), osc: r4(g.osc), s: r4(g.sexual), m: g.imm, tO: r4(g.tOpt), tW: r4(g.tWidth), tx: r4(g.tox), l: r4(g.learn), po: r4(g.poison ?? 0), ar: r4(g.armour ?? 0), gr: r4(g.grow ?? 0.04), ey: r4(g.eyes ?? 0), mo: r4(g.mouth ?? 0.5), ...(g.leak && g.leak.some((v) => v > 0) ? { lk: Array.from(g.leak, (v) => Math.round(v * 1000) / 1000) } : {}) };
 }
 export function decodeGenome(o) {
   const w = migrateWeights(o.q ? b64ToQuant(o.q) : b64ToF32(o.w));
-  return { w, size: +o.size, sense: +o.sense, diet: +o.diet, osc: +o.osc, sexual: clamp(+(o.s ?? 0), 0, 1), imm: (o.m ?? 0) & 255, tOpt: clamp(+(o.tO ?? 0.5), 0, 1), tWidth: clamp(+(o.tW ?? 0.18), 0.05, 0.5), tox: clamp(+(o.tx ?? 0), 0, 1), learn: clamp(+(o.l ?? 0), 0, 1), poison: clamp(+(o.po ?? 0), 0, 1), armour: clamp(+(o.ar ?? 0), 0, 1), grow: clamp(+(o.gr ?? 0.04), 0, 0.3), eyes: clamp(+(o.ey ?? 0), 0, 1), leak: Float32Array.from({ length: N_HID }, (_, h) => clamp(+((o.lk && o.lk[h]) ?? 0), 0, 0.95)) };
+  return { w, size: +o.size, sense: +o.sense, diet: +o.diet, osc: +o.osc, sexual: clamp(+(o.s ?? 0), 0, 1), imm: (o.m ?? 0) & 255, tOpt: clamp(+(o.tO ?? 0.5), 0, 1), tWidth: clamp(+(o.tW ?? 0.18), 0.05, 0.5), tox: clamp(+(o.tx ?? 0), 0, 1), learn: clamp(+(o.l ?? 0), 0, 1), poison: clamp(+(o.po ?? 0), 0, 1), armour: clamp(+(o.ar ?? 0), 0, 1), grow: clamp(+(o.gr ?? 0.04), 0, 0.3), eyes: clamp(+(o.ey ?? 0), 0, 1), mouth: clamp(+(o.mo ?? 0.5), 0, 1), leak: Float32Array.from({ length: N_HID }, (_, h) => clamp(+((o.lk && o.lk[h]) ?? 0), 0, 0.95)) };
 }
 
 // Shareable DNA codes: a creature's genome plus its species' name and colour.
@@ -557,66 +556,59 @@ export function physiology(g, size = g.size, kleiber = true) {
 
 // Curated starting conditions. `opts` override DEFAULTS; `setup` runs once
 // on a brand-new world (before the first tick).
-// Every scenario is a sea (an enclosed ocean with coasts, islands, depths and
-// habitats) except the classic pool, the original small torus with no shores.
-export const OCEAN = { ocean: true, width: 4800, height: 2700, kelp: 9, bushes: 24, pebbles: 380, blooms: 5, plumes: 6 };
-const sea = (o = {}) => ({ ...OCEAN, ...o });
+export const OCEAN = {}; // (the defaults are the ocean; kept for tools that compare builds)
 export const SCENARIOS = {
-  open: { name: 'Open ocean', blurb: 'An enclosed sea of islands, reefs, meadows and a deep trench. Life begins as a single cell by a vent, then spreads, diversifies and fights over it.', opts: sea() },
+  open: { name: 'Open ocean', blurb: 'An enclosed sea of islands, reefs, meadows and a deep trench. Life begins as a single cell by a vent, then spreads, diversifies and fights over it.', opts: {} },
   soup: {
     name: 'Primordial soup',
     blurb: 'The old start: hundreds of random organisms at once, each the seed of its own lineage.',
-    opts: sea({ origin: 'soup', initialPop: 380 }),
+    opts: { origin: 'soup', initialPop: 380 },
   },
   divided: {
     name: 'Divided ocean',
     blurb: 'Two reef walls split the sea. Watch isolated parts become different worlds.',
-    opts: sea(),
+    opts: {},
     setup: (w) => w.splitOcean(),
   },
   archipelago: {
     name: 'Archipelago',
     blurb: 'Seven islands ringed by reefs, with narrow straits between them: semi-isolated populations, like island chains.',
-    opts: sea({ islands: 7 }),
+    opts: { islands: 7 },
   },
   volcanic: {
     name: 'Volcanic vents',
     blurb: 'Hot vents, restless geysers and many toxic seeps. Harsh water breeds mutants, specialists and refuges.',
-    opts: sea({ vents: 7, plumes: 10, geysers: 7, climate: 0.05 }),
+    opts: { vents: 7, plumes: 10, geysers: 7, climate: 0.05 },
   },
   ice: {
     name: 'Ice age',
     blurb: 'Cold water everywhere but around the vents. Life crowds the warmth, or learns to bear the cold.',
-    opts: sea({ climate: -0.2 }),
+    opts: { climate: -0.2 },
   },
   redtides: {
     name: 'Red tides',
     blurb: 'Plankton blooms sometimes spoil into toxic red tides. Bloom food looks the same either way: can learners tell good from bad?',
-    opts: sea({ redTides: true }),
+    opts: { redTides: true },
   },
   lean: {
     name: 'Lean times',
     blurb: 'Scarce plankton and harsh winters. Only the efficient survive.',
-    opts: sea({ foodRate: 1.8, seasons: 0.9 }),
+    opts: { fertility: 0.45, seasons: 0.9 },
   },
   hothouse: {
     name: 'Hothouse',
     blurb: 'Rich water and fast mutation: an explosive radiation of new species.',
-    opts: sea({ foodRate: 5.5, mutation: 2 }),
+    opts: { fertility: 1.4, mutation: 2 },
   },
   still: {
     name: 'Still waters',
     blurb: 'No seasons, no plagues. See who takes over when nothing checks a winner.',
-    opts: sea({ seasons: 0, plagues: false }),
-  },
-  classic: {
-    name: 'Classic tidepool',
-    blurb: 'The original drop of water: a small pool with no shores, where whatever swims off one edge comes back on the other.',
-    opts: {},
+    opts: { seasons: 0, plagues: false },
   },
 };
 
-export const dietWord = (d) => (d > 0.6 ? 'predator' : d > 0.3 ? 'omnivore' : 'grazer');
+// what a creature lives on
+export const guildWord = (d, mouth = 0.5) => (d > 0.6 ? 'predator' : d > 0.3 ? 'omnivore' : mouth < 1 / 3 ? 'filter feeder' : mouth < 2 / 3 ? 'grazer' : 'sifter');
 
 // ---------------------------------------------------------------- spatial hash
 
@@ -680,9 +672,7 @@ export class World {
     this.nextId = 1;
     this.nextSpeciesId = 1;
     this.creatures = [];
-    this.food = []; // {x, y, e, alive}
-    this.fedCount = 0; // pellets sprinkled by the Feed tool (they don't count against the sea's own plankton)
-    this.foodAcc = 0;
+    this.food = []; // meat and krill adrift: {x, y, e, alive, t: 2 meat, 3 krill}
     this.species = new Map();
     this.living = []; // the species alive now, in the order they arose
     this.events = [];
@@ -729,8 +719,7 @@ export class World {
     this.pebbles = []; // loose stones {x, y, r, held}
     this.pebbleCells = new Map();
     this.pebblesDirty = true;
-    this.sources = null; // where plankton grows now, with cumulative weights
-    this.smellMap = null;
+    this.smell = null; // smells far beyond sight: plankton, algae, detritus, meat
     this.envPhase = [0, 0, 0];
     // the ocean: a seascape worked out from the seed, never saved
     this.geysers = [];
@@ -739,7 +728,7 @@ export class World {
     this.terrain = new Terrain(this.seed, this.W, this.H, this.opts);
     this.flow = new Flow(this.terrain, this.opts);
     this.flow.update(0);
-    this.areaScale = this.waterArea() / (3000 * 1900); // plankton scales with the water there is
+    this.fields = new Fields(this.terrain, this.flow, { empty });
     this.light = this.daylight();
     if (empty) return;
     for (let i = 0; i < this.opts.vents; i++) {
@@ -773,8 +762,8 @@ export class World {
     this.rng();
     this.blooms = [];
     for (let i = 0; i < (this.opts.blooms | 0); i++) this.blooms.push(this.newBloom(this.rng, true, i === 0 && this.opts.krill !== false));
-    const area = (this.areaScale * 3000 * 1900) / (2400 * 1500);
-    for (let i = 0; i < Math.round(900 * area); i++) this.spawnPellet();
+    this.rebuildSources();
+    this.fields.settle();
     this.rebuildSmell();
     if (this.opts.origin === 'cell') {
       // Life begins once: a single cell by a vent. Everything descends from it.
@@ -823,13 +812,6 @@ export class World {
   }
 
   // ---- the ocean
-  // how much water there is (px^2)
-  waterArea() {
-    const T = this.terrain;
-    let n = 0;
-    for (let i = 0; i < T.sdf.length; i++) if (T.sdf[i] > 0) n++;
-    return n * T.cell * T.cell;
-  }
   // daylight now, 0 (night) .. 1 (day): dawn at the start of each day, dusk halfway
   daylight() {
     const p = (this.tick % this.opts.dayLength) / this.opts.dayLength;
@@ -868,9 +850,17 @@ export class World {
   year() {
     return Math.floor(this.tick / this.opts.seasonLength) + 1;
   }
-  effectiveFoodRate() {
-    const day = 0.85 + 0.3 * (this.light - 0.5); // a little more by day
-    return Math.max(0, this.opts.foodRate * this.areaScale * day * (1 + this.opts.seasons * 0.8 * this.seasonValue()));
+  // the light plants grow by: more in summer, a little more by day (about 1)
+  sun() {
+    const day = 0.85 + 0.3 * (this.light - 0.5);
+    return Math.max(0, day * (1 + this.opts.seasons * 0.8 * this.seasonValue()));
+  }
+  // plankton and algae in the whole sea
+  foodStock() {
+    const { P, A, n } = this.fields;
+    let t = 0;
+    for (let k = 0; k < n; k++) t += P[k] + A[k];
+    return Math.round(t);
   }
 
   // Life begins at the vents: founders and newly arisen organisms start in
@@ -883,96 +873,15 @@ export class World {
     return { x: this.clampX(v.x + Math.cos(aa) * rr), y: this.clampY(v.y + Math.sin(aa) * rr) };
   }
 
-  spawnPellet(x, y, e = PELLET_ENERGY, kind = 0) {
-    let t = kind, bad = 0, sheltered = 0;
-    if (x === undefined) {
-      // plankton grows where something feeds it: vents (each waxing and waning
-      // over its own cycle), drifting blooms, upwellings in their season, the
-      // aftermath of eruptions, the kelp; only a little anywhere
-      if (!this.sources) this.rebuildSources();
-      const src = this.sources;
-      const total = src.length ? src[src.length - 1].w : 0;
-      const r = this.rng() * (total + (this.opts.scatter ?? 0.06));
-      let s = null;
-      if (r < total) {
-        for (const q of src) {
-          if (r < q.w) {
-            s = q;
-            break;
-          }
-        }
-      }
-      if (s && s.kind === 0) {
-        const v = s.ref;
-        const rr = v.r * Math.abs(gauss(this.rng)) * 0.8;
-        const aa = this.rng() * TAU;
-        x = v.x + Math.cos(aa) * rr;
-        y = v.y + Math.sin(aa) * rr;
-      } else if (s && s.kind === 1) {
-        const bl = s.ref;
-        const rr = bl.r * Math.abs(gauss(this.rng)) * 0.7;
-        const aa = this.rng() * TAU;
-        x = bl.x + Math.cos(aa) * rr;
-        y = bl.y + Math.sin(aa) * rr;
-        if (bl.krill && this.rng() < 0.4) {
-          t = 3; // a krill pellet: big and rich
-          e = KRILL_ENERGY;
-        } else {
-          t = 1;
-          bad = bl.spoiled && !bl.krill ? 1 : 0;
-        }
-      } else if (s && s.kind === 2) {
-        const u = s.ref;
-        const rr = u.r * 0.6 * Math.abs(gauss(this.rng)); // thinning out toward its edge, not a hard-edged disk
-        const aa = this.rng() * TAU;
-        x = u.x + Math.cos(aa) * rr;
-        y = u.y + Math.sin(aa) * rr;
-      } else if (s && s.kind === 3) {
-        // nutrients spread outward from the eruption over its first few thousand ticks
-        const e = s.ref;
-        const rr = e.r * 0.8 + e.r * 2 * Math.min(1, e.age / 2500) * Math.abs(gauss(this.rng));
-        const aa = this.rng() * TAU;
-        x = e.x + Math.cos(aa) * rr;
-        y = e.y + Math.sin(aa) * rr;
-      } else if (s && s.kind === 5) {
-        const b = s.ref;
-        for (let k = 0; k < 6; k++) {
-          const rr = b.r * 0.9 * Math.sqrt(this.rng());
-          const aa = this.rng() * TAU;
-          x = b.x + Math.cos(aa) * rr;
-          y = b.y + Math.sin(aa) * rr;
-          if (!this.leaves.length || !this.insideLeaf(this.clampX(x), this.clampY(y), 1)) break;
-        }
-        sheltered = 1; // the foliage shelters it from the current
-      } else if (s && s.kind === 4) {
-        const k = s.ref;
-        const rr = k.r * Math.sqrt(this.rng());
-        const aa = this.rng() * TAU;
-        x = k.x + Math.cos(aa) * rr;
-        y = k.y + Math.sin(aa) * rr;
-      } else if (s && s.kind === 6) {
-        const p = this.terrain.spotIn(HAB.SEAGRASS, this.rng);
-        if (!p) return;
-        x = p.x;
-        y = p.y;
-      } else {
-        // a little grows anywhere in the water, most of it where the light is
-        const T = this.terrain;
-        let ok = false;
-        for (let k = 0; k < 6 && !ok; k++) {
-          x = this.rng() * this.W;
-          y = this.rng() * this.H;
-          ok = T.sdfAt(x, y) > 2 && this.rng() < 0.2 + 0.8 * Math.exp(-LIGHT_DEPTH * T.depthAt(x, y));
-        }
-        if (!ok) return;
-      }
-    }
+  // a scrap of meat or a krill, adrift
+  spawnPellet(x, y, e, t) {
     x = this.clampX(x);
     y = this.clampY(y);
-    if (this.terrain.sdfAt(x, y) < 2) return; // nothing grows in rock
-    if (this.rocks.length && this.insideRock(x, y, 1)) return; // nothing grows inside rock
-    if (this.leaves.length && this.insideLeaf(x, y, 1)) return; // or inside a leaf
-    this.food.push(sheltered ? { x, y, e, alive: true, t, bad, born: this.tick, sh: 1 } : { x, y, e, alive: true, t, bad, born: this.tick });
+    if (this.terrain.sdfAt(x, y) < 2 || (this.rocks.length && this.insideRock(x, y, 1)) || (this.leaves.length && this.insideLeaf(x, y, 1))) {
+      this.fields.add('D', x, y, e);
+      return;
+    }
+    this.food.push({ x, y, e, alive: true, t, born: this.tick });
   }
 
   newSpecies(genome, parentId, hue, name) {
@@ -989,6 +898,7 @@ export class World {
       peak: 0,
       diet: genome.diet,
       size: genome.size,
+      mouth: genome.mouth ?? 0.5,
       announced: false,
       invader: false,
     };
@@ -1015,6 +925,17 @@ export class World {
       genome,
       size,
       ...ph,
+      physSize: size,
+      gDiet: 0, // its diet at its present age (the young graze)
+      kP: 0, kA: 0, kD: 0, krill: 0, // how much it takes in of plankton, algae and detritus
+      wantsMeat: false,
+      wantsKrill: false,
+      cover: 0, covered: false, bushIdx: -1, crowd: 0, cdx: 0, cdy: 0, cd: Infinity, vis: 1, vis2: 1,
+      pushX: 0, pushY: 0, pebIdx: -1, pebD: Infinity, mateD2: 0, seeMate: null,
+      carryOn: false, attack: false, attackCool: 0, nausea: 0, baseLife: 0,
+      envG: new Float32Array(4),
+      smellG: new Float32Array(3),
+      fresh: true, // (its slow senses have not been read yet)
       lifespan: opts.lifespan ?? ph.lifespan * (0.85 + this.rng() * 0.3),
       energy: opts.energy ?? ph.cap * 0.5,
       age: opts.age ?? 0,
@@ -1081,7 +1002,7 @@ export class World {
     c.hx = Math.cos(c.angle);
     c.hy = Math.sin(c.angle);
     c.baseLife = opts.baseLife ?? c.lifespan; // its natural lifespan (eating steadily stretches it)
-    c.physSize = c.size;
+    this.measure(c);
     this.creatures.push(c);
     return c;
   }
@@ -1117,6 +1038,7 @@ export class World {
       invest = p.energy * 0.5;
       p.energy -= invest;
     }
+    this.fields.add('D', p.x, p.y, invest * 0.2);
     const back = p.angle + Math.PI;
     p.children++;
     this.stats.births++;
@@ -1204,12 +1126,12 @@ export class World {
     }
     if ((cause === 'eaten' || cause === 'mobbed') && this.opts.alarm !== false) this.addScent(c); // a kill leaves alarm scent too
     if (cause !== 'eaten') {
-      // the body becomes meat (worth most to meat-eaters, rotting after a while), or plankton
-      const n = Math.round(c.size * 1.2);
-      const kind = this.opts.scavenging !== false ? 2 : 0;
-      for (let i = 0; i < n; i++) {
-        this.spawnPellet(c.x + gauss(this.rng) * c.radius * 2, c.y + gauss(this.rng) * c.radius * 2, 6, kind);
+      // the body becomes meat (worth most to meat-eaters, rotting after a while), and what it still held, detritus
+      if (this.opts.scavenging !== false) {
+        const n = Math.round(c.size * 1.2);
+        for (let i = 0; i < n; i++) this.spawnPellet(c.x + gauss(this.rng) * c.radius * 2, c.y + gauss(this.rng) * c.radius * 2, 6, 2);
       }
+      this.fields.add('D', c.x, c.y, Math.max(0, c.energy) * 0.7);
     }
   }
 
@@ -1246,7 +1168,7 @@ export class World {
     for (const wh of this.whales) {
       if (wh.age < wh.life && rng() < WHALE_MEAT * (1 - wh.age / wh.life)) {
         const a = rng() * TAU, rr = Math.abs(gauss(rng)) * wh.len * 0.35;
-        this.spawnPellet(wh.x + Math.cos(a) * rr, wh.y + Math.sin(a) * rr, PELLET_ENERGY * 1.4, 2);
+        this.spawnPellet(wh.x + Math.cos(a) * rr, wh.y + Math.sin(a) * rr, MEAT_ENERGY, 2);
       }
     }
     if (this.geysers.length) this.advanceGeysers();
@@ -1263,26 +1185,18 @@ export class World {
     if (this.pebblesDirty && this.pebbles.length) this.rebuildPebbles();
     if (this.scents.length && this.tick % 10 === 0) this.scents = this.scents.filter((sc) => this.tick - sc.t < SCENT_TTL);
 
-    // food growth follows the seasons
-    this.foodAcc += this.effectiveFoodRate();
-    while (this.foodAcc >= 1) {
-      this.foodAcc -= 1;
-      if (this.food.length - this.fedCount < this.opts.maxFood * this.areaScale) this.spawnPellet();
-    }
+    // the living water: a few rows of plankton, algae, detritus and nutrients each tick
+    this.fields.step(this.tick, this.sun(), this.opts.fertility);
 
-    // food drifts in the current (update a rotating slice to keep it cheap)
+    // meat and krill drift in the current (update a rotating slice to keep it cheap)
     const food = this.food;
     for (let i = this.tick & 3; i < food.length; i += 4) {
       const f = food[i];
-      if (f.t === 2 && this.tick - f.born > MEAT_ROT) {
-        f.alive = false; // meat rots away
+      if (this.tick - f.born > MEAT_ROT) {
+        f.alive = false; // it rots away
+        this.fields.add('D', f.x, f.y, f.e);
         continue;
       }
-      if (f.fed && this.tick - f.born > f.life) {
-        f.alive = false; // sprinkled plankton nobody ate sinks and decays
-        continue;
-      }
-      if (f.sh) continue; // plankton in a bush stays put
       this.currentAt(f.x, f.y);
       f.x += this.cx * 1.2;
       f.y += this.cy * 1.2;
@@ -1447,32 +1361,19 @@ export class World {
     return { x: p.x, y: p.y, r: 110 + rng() * 90, life, age: initial ? rng() * life * 0.5 : 0, spoiled: false, krill };
   }
 
-  // Where plankton grows now, and how much: each source with a cumulative
-  // weight (pure: it follows the vents' cycles, the blooms, the seasons and the
-  // eruptions). Rebuilt every ENV_EVERY ticks.
+  // Where nutrients flow into the water now (pure: it follows the vents'
+  // cycles, the blooms, the seasons and the geysers).
   rebuildSources() {
     const src = [];
-    let total = 0;
-    const add = (kind, ref, w) => {
-      if (!(w > 0)) return;
-      total += w;
-      src.push({ kind, ref, w: total });
-    };
-    const nv = Math.max(1, this.vents.length);
-    for (const v of this.vents) add(0, v, ((this.opts.ventShare ?? VENT_W) / nv) * this.ventActivity(v));
-    // blooms in proportion to their strength (tested: discarding a weak bloom's
-    // share starved worlds: ~11% of all food was lost)
-    const nb = Math.max(1, this.blooms.length);
-    for (const b of this.blooms) add(1, b, ((this.opts.bloomShare ?? 0.3) / nb) * 1.5 * this.bloomStrength(b));
-    for (const u of this.upwellings) add(2, u, (this.opts.upwellShare ?? UPWELL_W) * this.upwellingStrength(u));
-    const nk = Math.max(1, this.kelp.length);
-    for (const k of this.kelp) add(4, k, (this.opts.kelpShare ?? 0.05) / nk);
-    let area = 0;
-    for (const b of this.bushes) area += b.r * b.r;
-    if (area > 0) for (const b of this.bushes) add(5, b, ((this.opts.bushFood ?? BUSH_FOOD_W) * b.r * b.r) / area);
-    if (this.terrain.lists[HAB.SEAGRASS].length) add(6, null, this.opts.meadowShare ?? MEADOW_W);
-    for (const g of this.geysers) if (g.fed) add(3, g.fed, GEYSER_W * this.eruptionStrength(g.fed));
-    this.sources = src;
+    for (const v of this.vents) {
+      const a = this.ventActivity(v);
+      src.push({ x: v.x, y: v.y, r: v.r, w: VENT_FEED * a, mat: VENT_MAT * a });
+    }
+    for (const b of this.blooms) src.push({ x: b.x, y: b.y, r: b.r, w: BLOOM_FEED * this.bloomStrength(b) });
+    for (const u of this.upwellings) src.push({ x: u.x, y: u.y, r: u.r, w: UPWELL_FEED * this.upwellingStrength(u) });
+    // (a geyser's nutrients spread outward over its first few thousand ticks)
+    for (const g of this.geysers) if (g.fed) src.push({ x: g.x, y: g.y, r: 50 + 90 * Math.min(1, g.fed.age / 2500), w: GEYSER_FEED * this.eruptionStrength(g.fed) });
+    this.fields.setSources(src);
   }
 
   // how active a vent is now (0.15..1), over its own long cycle
@@ -1651,8 +1552,8 @@ export class World {
   }
 
   // The world's slow changes, every ENV_EVERY ticks: eruptions start and fade,
-  // bushes wither and new ones sprout near food, and the plankton sources and
-  // the smell of food are brought up to date.
+  // bushes wither and new ones sprout, and the nutrient sources and
+  // the smells are brought up to date.
   advanceWorld() {
     this.maybeWhaleFall();
     for (let i = this.whales.length - 1; i >= 0; i--) {
@@ -1669,8 +1570,8 @@ export class World {
       }
     }
     if (this.leavesFor !== this.coverVersion) this.rebuildLeaves();
-    this.rebuildSources();
-    this.rebuildSmell();
+    if (this.tick % 120 === 0) this.rebuildSources();
+    this.rebuildSmell((this.tick / ENV_EVERY) & 3);
   }
 
   // Geysers: each sleeps through its own period, rumbles, then erupts. The blast
@@ -1772,71 +1673,81 @@ export class World {
     return v && h ? `${v}-${h}` : v || h || 'middle';
   }
 
-  // The smell of food: plankton per map cell (by energy), blurred over a few
-  // hundred pixels (three box blurs, wrapping around), with its gradient.
-  rebuildSmell() {
+  // Smells, far beyond sight: plankton, algae, detritus and meat per map cell,
+  // blurred over a few hundred pixels (three box blurs), with their gradients.
+  // One of the four is brought up to date at a time (or all of them).
+  rebuildSmell(which) {
     const C = this.envCols, R = this.envRows, n = C * R;
-    let S = this.smellMap;
-    if (!S || S.length !== n) {
-      S = this.smellMap = new Float32Array(n);
+    if (!this.smell) {
+      this.smell = Array.from({ length: 4 }, () => ({ S: new Float32Array(n), gx: new Float32Array(n), gy: new Float32Array(n), mean: 1 }));
       this.smellTmp = new Float32Array(n);
-      this.smellGx = new Float32Array(n);
-      this.smellGy = new Float32Array(n);
     }
+    if (which === undefined) {
+      for (let k = 0; k < 4; k++) this.rebuildSmell(k);
+      return;
+    }
+    const L = this.smell[which], S = L.S;
     S.fill(0);
-    for (const f of this.food) {
-      if (!f.alive) continue;
-      const i = Math.min(C - 1, Math.floor(f.x / ENV_CELL)), j = Math.min(R - 1, Math.floor(f.y / ENV_CELL));
-      S[j * C + i] += f.e;
-    }
+    if (which < 3) {
+      const F = this.fields, src = which === 0 ? F.P : which === 1 ? F.A : F.D, half = ENV_CELL / F_CELL;
+      for (let j = 0, k = 0; j < F.R; j++) {
+        const row = Math.min(R - 1, (j / half) | 0) * C;
+        for (let i = 0; i < F.C; i++, k++) S[row + Math.min(C - 1, (i / half) | 0)] += src[k];
+      }
+    } else for (const f of this.food) if (f.alive) S[Math.min(R - 1, (f.y / ENV_CELL) | 0) * C + Math.min(C - 1, (f.x / ENV_CELL) | 0)] += f.e;
     const T = this.smellTmp, rad = SMELL_BLUR, norm = 1 / (2 * rad + 1);
     for (let pass = 0; pass < 3; pass++) {
       for (let j = 0; j < R; j++) {
         const row = j * C;
         let acc = 0;
-        for (let k = -rad; k <= rad; k++) acc += S[row + (((k % C) + C) % C)];
+        for (let k = 0; k <= rad; k++) acc += S[row + k];
         for (let i = 0; i < C; i++) {
           T[row + i] = acc * norm;
-          acc += S[row + ((i + rad + 1) % C)] - S[row + ((((i - rad) % C) + C) % C)];
+          if (i + rad + 1 < C) acc += S[row + i + rad + 1];
+          if (i - rad >= 0) acc -= S[row + i - rad];
         }
       }
       for (let i = 0; i < C; i++) {
         let acc = 0;
-        for (let k = -rad; k <= rad; k++) acc += T[(((k % R) + R) % R) * C + i];
+        for (let k = 0; k <= rad; k++) acc += T[k * C + i];
         for (let j = 0; j < R; j++) {
           S[j * C + i] = acc * norm;
-          acc += T[((j + rad + 1) % R) * C + i] - T[((((j - rad) % R) + R) % R) * C + i];
+          if (j + rad + 1 < R) acc += T[(j + rad + 1) * C + i];
+          if (j - rad >= 0) acc -= T[(j - rad) * C + i];
         }
       }
     }
     let sum = 0;
-    for (let k = 0; k < n; k++) sum += S[k];
-    this.smellMean = sum / n;
+    for (let k = 0; k < n; k++) sum += S[k] = S[k] < 1e-6 ? 0 : S[k];
+    L.mean = sum / n || 1e-6;
     for (let j = 0; j < R; j++) {
-      const up = ((j - 1 + R) % R) * C, down = ((j + 1) % R) * C, row = j * C;
+      const up = Math.max(0, j - 1) * C, down = Math.min(R - 1, j + 1) * C, row = j * C;
       for (let i = 0; i < C; i++) {
-        const l = (i - 1 + C) % C, r = (i + 1) % C;
-        this.smellGx[row + i] = (S[row + r] - S[row + l]) * 0.5;
-        this.smellGy[row + i] = (S[down + i] - S[up + i]) * 0.5;
+        L.gx[row + i] = (S[row + Math.min(C - 1, i + 1)] - S[row + Math.max(0, i - 1)]) * 0.5;
+        L.gy[row + i] = (S[down + i] - S[up + i]) * 0.5;
       }
     }
   }
 
-  // Bilinear sample of the smell of food at (x, y): sets sS, sGx, sGy.
-  smellSample(x, y) {
+  // What the water smells of to this creature, by what it can eat (1 = the
+  // sea's average): sets sS and its gradient sGx, sGy.
+  smellSample(c) {
     const C = this.envCols, R = this.envRows;
-    const fx = x / ENV_CELL - 0.5, fy = y / ENV_CELL - 0.5;
-    let i0 = Math.floor(fx), j0 = Math.floor(fy);
-    const tx = fx - i0, ty = fy - j0;
-    i0 = ((i0 % C) + C) % C;
-    j0 = ((j0 % R) + R) % R;
-    const i1 = (i0 + 1) % C, j1 = (j0 + 1) % R;
-    const a = j0 * C + i0, b = j0 * C + i1, c = j1 * C + i0, d = j1 * C + i1;
+    const fx = clamp(c.x / ENV_CELL - 0.5, 0, C - 1.001), fy = clamp(c.y / ENV_CELL - 0.5, 0, R - 1.001);
+    const i = fx | 0, j = fy | 0, tx = fx - i, ty = fy - j, a = j * C + i;
     const wa = (1 - tx) * (1 - ty), wb = tx * (1 - ty), wc = (1 - tx) * ty, wd = tx * ty;
-    const S = this.smellMap, X = this.smellGx, Y = this.smellGy;
-    this.sS = S[a] * wa + S[b] * wb + S[c] * wc + S[d] * wd;
-    this.sGx = X[a] * wa + X[b] * wb + X[c] * wc + X[d] * wd;
-    this.sGy = Y[a] * wa + Y[b] * wb + Y[c] * wc + Y[d] * wd;
+    const w0 = c.kP * 6, w1 = c.kA, w2 = c.kD, w3 = c.wantsMeat ? 0.12 * c.size * c.genome.diet : 0, tot = w0 + w1 + w2 + w3 || 1;
+    let s = 0, gx = 0, gy = 0;
+    for (let l = 0; l < 4; l++) {
+      const L = this.smell[l], w = (l === 0 ? w0 : l === 1 ? w1 : l === 2 ? w2 : w3) / tot / L.mean;
+      if (w === 0) continue;
+      s += w * (L.S[a] * wa + L.S[a + 1] * wb + L.S[a + C] * wc + L.S[a + C + 1] * wd);
+      gx += w * (L.gx[a] * wa + L.gx[a + 1] * wb + L.gx[a + C] * wc + L.gx[a + C + 1] * wd);
+      gy += w * (L.gy[a] * wa + L.gy[a + 1] * wb + L.gy[a + C] * wc + L.gy[a + C + 1] * wd);
+    }
+    this.sS = s;
+    this.sGx = gx;
+    this.sGy = gy;
   }
 
   // A fight: the attacker pays for it, the one attacked is hurt (armour, a bush
@@ -1901,6 +1812,16 @@ export class World {
           this.flags.firstRedTide = true;
           this.mark('milestone', 0, 'first red tide');
           this.log('🟥 A plankton bloom spoils into a red tide: its plankton turns toxic. Creatures that learn can tell good blooms from bad.', 'milestone');
+        }
+      }
+      if (b.krill) {
+        // krill hatch in the swarm
+        let there = 0;
+        for (const f of this.food) if (f.t === 3) there++;
+        let hatch = KRILL_RATE * ENV_EVERY * this.bloomStrength(b) * this.opts.fertility + this.rng();
+        for (; hatch >= 1 && there < KRILL_MAX; hatch--, there++) {
+          const rr = b.r * Math.abs(gauss(this.rng)) * 0.7, aa = this.rng() * TAU;
+          this.spawnPellet(b.x + Math.cos(aa) * rr, b.y + Math.sin(aa) * rr, KRILL_ENERGY, 3);
         }
       }
       if (b.age > b.life) this.blooms[i] = this.newBloom(this.rng, false, b.krill);
@@ -2027,14 +1948,10 @@ export class World {
   }
 
   compact() {
-    const food = this.food;
-    if (this.tick % 2 === 0 || food.length > this.opts.maxFood) {
+    if (this.tick % 2 === 0) {
+      const food = this.food;
       let j = 0;
-      for (let i = 0; i < food.length; i++) {
-        const f = food[i];
-        if (f.alive) food[j++] = f;
-        else if (f.fed) this.fedCount--;
-      }
+      for (let i = 0; i < food.length; i++) if (food[i].alive) food[j++] = food[i];
       food.length = j;
     }
     const cs = this.creatures;
@@ -2056,7 +1973,8 @@ export class World {
     const ch = c.hx;
     const sh = c.hy;
 
-    // nearest food + local density
+    // Food. Plants: which way the water gets richer in what this creature's mouth can
+    // take in, and how rich it is here. Meat (and krill) come first for those who want them.
     let best = s2;
     let bi = -1;
     let bdx = 0;
@@ -2064,30 +1982,26 @@ export class World {
     let dense = 0;
     // (the grid loops are written out inline: calling a function per neighbour
     // was about a quarter of all simulation time)
-    const fg = this.foodGrid;
-    const gCols = fg.cols, gRows = fg.rows;
+    const gCols = this.creatureGrid.cols, gRows = this.creatureGrid.rows;
     // only the cells the sense circle touches
     const gx0 = Math.max(0, Math.floor((x - sense) / CELL)), gx1 = Math.min(gCols - 1, Math.floor((x + sense) / CELL));
     const gy0 = Math.max(0, Math.floor((y - sense) / CELL)), gy1 = Math.min(gRows - 1, Math.floor((y + sense) / CELL));
-    {
-      const start = fg.start, items = fg.items;
+    if (c.wantsMeat || c.wantsKrill) {
+      const start = this.foodGrid.start, items = this.foodGrid.items;
       for (let gy = gy0; gy <= gy1; gy++) {
-        for (let cell = gy * gCols + gx0, last = gy * gCols + gx1; cell <= last; cell++) {
-          for (let k = start[cell], e = start[cell + 1]; k < e; k++) {
-            const j = items[k];
-            const f = food[j];
-            if (!f.alive) continue;
-            const dx = f.x - x;
-            const dy = f.y - y;
-            const d2 = dx * dx + dy * dy;
-            if (d2 < s2) {
-              dense++;
-              if (d2 < best) {
-                best = d2;
-                bi = j;
-                bdx = dx;
-                bdy = dy;
-              }
+        for (let k = start[gy * gCols + gx0], e = start[gy * gCols + gx1 + 1]; k < e; k++) {
+          const j = items[k];
+          const f = food[j];
+          if (!f.alive || !(f.t === 2 ? c.wantsMeat : c.wantsKrill)) continue;
+          const dx = f.x - x, dy = f.y - y;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < s2) {
+            dense++;
+            if (d2 < best) {
+              best = d2;
+              bi = j;
+              bdx = dx;
+              bdy = dy;
             }
           }
         }
@@ -2099,9 +2013,30 @@ export class World {
       inp[0] = (bdy * ch - bdx * sh) / d;
       inp[1] = (bdx * ch + bdy * sh) / d;
       inp[2] = 1 - d / sense;
-    } else inp[0] = inp[1] = inp[2] = 0;
-    inp[3] = Math.min(1, dense / 15);
-    inp[41] = bi < 0 ? 0 : food[bi].t === 1 ? 1 : food[bi].t === 2 ? -1 : food[bi].t === 3 ? 0.5 : 0;
+      inp[3] = dense > 15 ? 1 : dense / 15;
+      inp[41] = food[bi].t === 2 ? -1 : 0.5;
+    } else {
+      const { P, A, D, C, R } = this.fields;
+      let fx = x / F_CELL - 0.5, fy = y / F_CELL - 0.5;
+      fx = fx < 0 ? 0 : fx > C - 1.001 ? C - 1.001 : fx;
+      fy = fy < 0 ? 0 : fy > R - 1.001 ? R - 1.001 : fy;
+      const i = fx | 0, j = fy | 0, tx = fx - i, ty = fy - j, a = j * C + i;
+      const kP = c.kP * 1.3, kA = c.kA, kD = c.kD;
+      const va = kP * P[a] + (kA * A[a]) / (A[a] + HALF_A) + (kD * D[a]) / (D[a] + HALF_D);
+      const vb = kP * P[a + 1] + (kA * A[a + 1]) / (A[a + 1] + HALF_A) + (kD * D[a + 1]) / (D[a + 1] + HALF_D);
+      const vc = kP * P[a + C] + (kA * A[a + C]) / (A[a + C] + HALF_A) + (kD * D[a + C]) / (D[a + C] + HALF_D);
+      const vd = kP * P[a + C + 1] + (kA * A[a + C + 1]) / (A[a + C + 1] + HALF_A) + (kD * D[a + C + 1]) / (D[a + C + 1] + HALF_D);
+      const here = (va * (1 - tx) + vb * tx) * (1 - ty) + (vc * (1 - tx) + vd * tx) * ty;
+      const gx = (vb - va) * (1 - ty) + (vd - vc) * ty, gy = (vc - va) * (1 - tx) + (vd - vb) * tx;
+      const g = Math.sqrt(gx * gx + gy * gy);
+      const steep = g / (here + 0.02 * c.size); // how much richer one cell further on, relative to here
+      const pull = g > 1e-9 ? (steep > 0.15 ? 1 : steep / 0.15) / g : 0; // (in even water there is nothing to steer by)
+      inp[0] = (gy * ch - gx * sh) * pull;
+      inp[1] = (gx * ch + gy * sh) * pull;
+      inp[2] = steep > 1 ? 1 : steep;
+      inp[3] = here / (here + 0.05 * c.size);
+      inp[41] = 0;
+    }
 
     // nearest peer, nearest threat (could eat me), nearest prey (I could eat)
     best = s2;
@@ -2292,11 +2227,11 @@ export class World {
     if (this.opts.environment) {
       // the maps change only every 30 ticks, so each creature re-reads them every
       // 4 ticks (staggered); its gradients still turn with it every tick
-      if (((this.tick + c.id) & 3) === 0 || !c.envG) {
+      if (((this.tick + c.id) & 3) === 0 || c.fresh) {
         this.envSample(x, y);
         c.temp = this.eT;
         c.toxHere = this.eX;
-        const g = c.envG || (c.envG = new Float32Array(4));
+        const g = c.envG;
         g[0] = this.eTgx;
         g[1] = this.eTgy;
         g[2] = this.eXgx;
@@ -2364,7 +2299,7 @@ export class World {
         inp[71] = (gx * ch + gy * sh) / gm;
       } else inp[70] = inp[71] = 0;
     }
-    if (c.cdx !== undefined && (this.kelp.length || this.bushes.length)) {
+    if (this.kelp.length || this.bushes.length) {
       inp[45] = c.covered ? 1 : 0;
       const kd = Math.sqrt(c.cdx * c.cdx + c.cdy * c.cdy) || 1e-6;
       const near = c.cd < sense ? 1 : 0;
@@ -2372,17 +2307,17 @@ export class World {
       inp[47] = near * ((c.cdx * ch + c.cdy * sh) / kd);
     } else inp[45] = inp[46] = inp[47] = 0;
     // the smell of food: where plankton is richer, far beyond sight
-    if (this.opts.smell !== false && this.smellMap) {
-      if (((this.tick + c.id) & 3) === 0 || !c.smellG) {
-        this.smellSample(x, y);
-        const g = c.smellG || (c.smellG = new Float32Array(3));
+    if (this.opts.smell !== false) {
+      if (((this.tick + c.id) & 3) === 0 || c.fresh) {
+        this.smellSample(c);
+        const g = c.smellG;
         g[0] = this.sS;
         g[1] = this.sGx;
         g[2] = this.sGy;
       }
-      const g = c.smellG, m = this.smellMean || 1e-6;
-      inp[52] = clamp(Math.log2((g[0] + m * 0.05) / m) / 3, -1, 1);
-      const k = 3 / (g[0] + m * 0.2);
+      const g = c.smellG;
+      inp[52] = clamp(Math.log2(g[0] + 0.05) / 3, -1, 1);
+      const k = 3 / (g[0] + 0.2);
       inp[53] = clamp((g[2] * ch - g[1] * sh) * k, -1, 1);
       inp[54] = clamp((g[1] * ch + g[2] * sh) * k, -1, 1);
     } else inp[52] = inp[53] = inp[54] = 0;
@@ -2405,7 +2340,7 @@ export class World {
     // the nearest loose pebble, and whether it is carrying one
     if (this.pebbles.length) {
       // look for the nearest loose pebble every fourth tick (staggered); follow it in between
-      if (((this.tick + c.id) & 3) === 0 || c.pebIdx === undefined) {
+      if (((this.tick + c.id) & 3) === 0 || c.fresh) {
         let pb = PEBBLE_SENSE * PEBBLE_SENSE;
         c.pebIdx = -1;
         for (const list of this.pebbleLists(x, y)) {
@@ -2459,6 +2394,7 @@ export class World {
     c.fed += (c.energy / c.cap - c.fed) * 0.005; // how well fed it has been, lately
     c.gain = 0;
     c.pain = 0;
+    c.fresh = false;
     think(c.w, inp, c.hid, c.out, c.genome.leak, c.wT);
     if (c.trace) {
       // remember which decision connections were just active
@@ -2554,6 +2490,7 @@ export class World {
 
   act(c, idx) {
     const { W, H, terrain: T } = this;
+    const had = c.energy - c.gain;
     c.angle += c.turn;
     if (c.angle > Math.PI) c.angle -= TAU;
     else if (c.angle < -Math.PI) c.angle += TAU;
@@ -2690,55 +2627,15 @@ export class World {
     } else if (c.immune > 0) c.immune--;
 
     const diet = c.genome.diet;
-    const reach = c.radius + 2;
-    // the young graze like grazers and take on their adult diet as they grow: born at
-    // 65% of their size they eat plankton as well as anyone, and grown they eat as
-    // their genes say (tested: most young predators starved before they could hunt)
-    const gDiet = this.opts.youngGraze !== false && c.size < c.genome.size * 0.98 ? diet * clamp((c.size / c.genome.size - 0.65) / 0.33, 0, 1) : diet;
+    this.eat(c);
 
-    // grazing (and scavenging: pure meat-eaters only take meat)
-    {
-      const food = this.food;
-      const fg = this.foodGrid, start = fg.start, items = fg.items, gCols = fg.cols, gRows = fg.rows;
-      const gcx = Math.floor(c.x / CELL), gcy = Math.floor(c.y / CELL);
-      const reach2 = reach * reach;
-      for (let oy = -1; oy <= 1; oy++) {
-        const row = (((gcy + oy) % gRows) + gRows) % gRows;
-        for (let ox = -1; ox <= 1; ox++) {
-          const cell = row * gCols + ((((gcx + ox) % gCols) + gCols) % gCols);
-          for (let k = start[cell], e = start[cell + 1]; k < e; k++) {
-        const f = food[items[k]];
-        if (!f.alive || (gDiet >= 0.92 && f.t !== 2)) continue;
-        const dx = f.x - c.x;
-        const dy = f.y - c.y;
-        if (dx * dx + dy * dy < reach2) {
-          f.alive = false;
-          c.eaten++;
-          if (f.bad) {
-            // red-tide plankton: toxic, not food
-            const hurt = f.e * 0.4;
-            c.energy -= hurt;
-            c.pain += hurt;
-            c.burden = Math.min(1, c.burden + 0.03);
-          } else if (f.t === 3) {
-            // krill: only a large mouth handles it well
-            const handling = clamp((c.size - 2.5) / 3, 0.15, 1);
-            const got = f.e * handling * (1 - Math.pow(gDiet, this.opts.grazeExp)) * 1.1;
-            c.energy = Math.min(c.cap, c.energy + got);
-            c.gain += got;
-          } else if (f.t === 2) {
-            // meat from a carcass: worth far more to a meat-eater than to a grazer
-            const got = f.e * (0.25 + 1.5 * Math.pow(diet, this.opts.meatExp ?? 1));
-            c.energy = Math.min(c.cap, c.energy + got);
-            c.gain += got;
-          } else {
-            const got = f.e * (1 - Math.pow(gDiet, this.opts.grazeExp)) * 1.1;
-            c.energy = Math.min(c.cap, c.energy + got);
-            c.gain += got;
-          }
-        }
-          }
-        }
+    // what its body burned goes back to the water as nutrients
+    const burned = had + c.gain - c.energy;
+    if (burned > 0) {
+      const k = this.fields.index(c.x, c.y);
+      if (this.fields.water[k]) {
+        this.fields.N[k] += burned * 0.9;
+        this.fields.gained += burned * 0.9;
       }
     }
 
@@ -2917,7 +2814,97 @@ export class World {
     }
   }
 
-  // Growing up: a well-fed young creature turns surplus energy into body.
+  // Feeding. Its mouth takes in what is in the water around it: plankton as it
+  // swims through it, algae and detritus off the floor (best when it is not
+  // rushing). Meat and krill are swallowed whole on touch.
+  eat(c) {
+    const F = this.fields;
+    const k = F.index(c.x, c.y);
+    const v = Math.sqrt(c.vx * c.vx + c.vy * c.vy);
+    if (c.energy < c.cap && F.water[k]) {
+      const slow = 1 - 0.5 * Math.min(1, v / c.maxSpeed);
+      const p = F.P[k], a = F.A[k], d = F.D[k];
+      let ip = c.kP * v * p / (1 + p / FULL_P), ia = (c.kA * slow * a) / (a + HALF_A), id = (c.kD * slow * d) / (d + HALF_D);
+      if (ip > p * 0.3) ip = p * 0.3;
+      if (ia > a * 0.3) ia = a * 0.3;
+      if (id > d * 0.3) id = d * 0.3;
+      const all = ip + ia + id;
+      if (all > 0) {
+        const got = all * ASSIMILATE;
+        F.P[k] = p - ip;
+        F.A[k] = a - ia;
+        F.D[k] = d - id + all - got;
+        F.lost += got;
+        c.gain += got;
+        c.energy = Math.min(c.cap, c.energy + got);
+        c.eaten += all;
+        if (this.opts.redTides && ip > 0 && c.kP > 0) this.redTide(c, ip);
+      }
+    }
+    if (!this.food.length) return;
+    const reach = c.radius + 2, fg = this.foodGrid, food = this.food;
+    const x0 = Math.max(0, Math.floor((c.x - reach - 2) / CELL)), x1 = Math.min(fg.cols - 1, Math.floor((c.x + reach + 2) / CELL));
+    const y0 = Math.max(0, Math.floor((c.y - reach - 2) / CELL)), y1 = Math.min(fg.rows - 1, Math.floor((c.y + reach + 2) / CELL));
+    for (let gy = y0; gy <= y1; gy++) {
+      for (let q = fg.start[gy * fg.cols + x0], e = fg.start[gy * fg.cols + x1 + 1]; q < e; q++) {
+        const f = food[fg.items[q]];
+        if (!f.alive) continue;
+        const dx = f.x - c.x, dy = f.y - c.y;
+        if (dx * dx + dy * dy >= reach * reach) continue;
+        f.alive = false;
+        c.eaten += f.e;
+        // meat is worth far more to a meat-eater than to a grazer; krill, small prey, to
+        // hunters and filter feeders with a mouth big enough to handle it
+        const diet = c.genome.diet;
+        const got = f.t === 3 ? f.e * clamp((c.size - 2.5) / 3, 0.15, 1) * Math.max(0.3, c.krill) : f.e * (0.25 + 1.5 * Math.pow(diet, this.opts.meatExp ?? 1));
+        c.energy = Math.min(c.cap, c.energy + got);
+        c.gain += got;
+        F.add('D', c.x, c.y, Math.max(0, f.e - got));
+      }
+    }
+  }
+
+  // plankton in a spoiled bloom is toxic, and looks like any other
+  redTide(c, taken) {
+    for (const b of this.blooms) {
+      if (!b.spoiled) continue;
+      const dx = c.x - b.x, dy = c.y - b.y;
+      if (dx * dx + dy * dy > b.r * b.r) continue;
+      const hurt = taken * 1.2;
+      c.energy -= hurt;
+      c.pain += hurt;
+      c.burden = Math.min(1, c.burden + 0.002);
+      return;
+    }
+  }
+
+  // Everything about a body that follows its size (measured again every 0.02 of growth).
+  measure(c) {
+    const g = c.genome, s = c.size;
+    c.physSize = s;
+    const ph = physiology(g, s, this.opts.kleiber !== false);
+    c.radius = ph.radius;
+    c.cap = ph.cap;
+    c.maxSpeed = ph.maxSpeed;
+    c.basal = ph.basal;
+    c.agility = ph.agility;
+    if (!c.puffed) c.look = s;
+    // the young graze like grazers and take on their adult diet as they grow: born at
+    // 65% of their size they eat plants as well as anyone, and grown they eat as
+    // their genes say (tested: most young predators starved before they could hunt)
+    c.gDiet = this.opts.youngGraze !== false && s < g.size * 0.98 ? g.diet * clamp((s / g.size - 0.65) / 0.33, 0, 1) : g.diet;
+    const plant = c.gDiet >= 0.92 ? 0 : 1 - Math.pow(c.gDiet, this.opts.grazeExp);
+    const at = (o) => Math.exp(-0.5 * ((g.mouth - o) / MOUTH_WIDTH) ** 2) * plant;
+    const filter = at(MOUTHS[0]);
+    // a filter feeder sweeps a strip as wide as its mouth; big ones gape wider
+    c.kP = ((FILTER * 2 * (s + 2)) / (F_CELL * F_CELL)) * Math.sqrt(s / 3.4) * filter;
+    c.kA = SCRAPE * s * at(MOUTHS[1]);
+    c.kD = SIFT * Math.pow(s, 1.25) * at(MOUTHS[2]);
+    c.krill = Math.max(filter, g.diet);
+    c.wantsMeat = g.diet > 0.3;
+    c.wantsKrill = s > 3 && c.krill > 0.35;
+  }
+
   // Growing up, and (for a well-fed adult) growing on: bigger bodies need more food.
   grow(c) {
     const adult = c.genome.size;
@@ -2942,14 +2929,7 @@ export class World {
       c.size = next;
     }
     if (Math.abs(c.size - (c.physSize || 0)) < 0.02) return; // (the body is re-measured every 0.02 of growth)
-    c.physSize = c.size;
-    const ph = physiology(c.genome, c.size, this.opts.kleiber !== false);
-    c.radius = ph.radius;
-    c.cap = ph.cap;
-    c.maxSpeed = ph.maxSpeed;
-    c.basal = ph.basal;
-    c.agility = ph.agility;
-    if (!c.puffed) c.look = c.size;
+    this.measure(c);
   }
 
   // A starving body feeds on itself: it shrinks, and the lost mass is burned.
@@ -2960,13 +2940,7 @@ export class World {
     const got = (c.size * c.size - (c.size - ds) * (c.size - ds)) * (this.opts.growCost ?? GROW_COST) * 0.5;
     c.size -= ds;
     c.energy += got;
-    const ph = physiology(c.genome, c.size, this.opts.kleiber !== false);
-    c.radius = ph.radius;
-    c.cap = ph.cap;
-    c.maxSpeed = ph.maxSpeed;
-    c.basal = ph.basal;
-    c.agility = ph.agility;
-    if (!c.puffed) c.look = c.size;
+    this.measure(c);
   }
 
   // What a creature is worth to whoever eats it: its body and the energy it holds.
@@ -3203,6 +3177,7 @@ export class World {
       sp._tox = 0;
       sp._toxic = 0;
       sp._learn = 0;
+      sp._mouth = 0;
     }
     for (const c of this.creatures) {
       const sp = this.species.get(c.species);
@@ -3212,6 +3187,7 @@ export class World {
       sp._tOpt += c.genome.tOpt;
       sp._tox += c.genome.tox;
       sp._learn += c.genome.learn;
+      sp._mouth += c.genome.mouth;
       if (c.toxHere > 0.35) sp._toxic++;
       if (c.sick > 0) sp._sick++;
     }
@@ -3224,6 +3200,7 @@ export class World {
         sp.tOpt = sp._tOpt / sp._n;
         sp.tox = sp._tox / sp._n;
         sp.learn = sp._learn / sp._n;
+        sp.mouth = sp._mouth / sp._n;
       }
       if (!sp.learnAnnounced && sp._n >= 15 && sp.learn > 0.35) {
         sp.learnAnnounced = true;
@@ -3258,8 +3235,8 @@ export class World {
       if (!sp.announced && sp.count >= 15) {
         sp.announced = true;
         const parent = sp.parent !== null ? this.species.get(sp.parent) : null;
-        const kind = (sp.tox > 0.45 ? 'toxin-proof ' : '') + (sp.tOpt > 0.75 ? 'heat-loving ' : sp.tOpt < 0.3 ? 'cold-water ' : '') + dietWord(sp.diet);
-        if (dietWord(sp.diet) === 'predator' && !this.flags.firstPredator) {
+        const kind = (sp.tox > 0.45 ? 'toxin-proof ' : '') + (sp.tOpt > 0.75 ? 'heat-loving ' : sp.tOpt < 0.3 ? 'cold-water ' : '') + guildWord(sp.diet, sp.mouth);
+        if (sp.diet > 0.6 && !this.flags.firstPredator) {
           this.flags.firstPredator = true;
           this.mark('milestone', sp.hue, 'first predators');
           this.log(`🦈 <b>A milestone:</b> the sea's first true predators have evolved.`, 'milestone', { hue: sp.hue, sp: sp.id });
@@ -3525,7 +3502,7 @@ export class World {
     this.history.push({
       tick: this.tick,
       pop: this.creatures.length,
-      food: this.food.length,
+      food: this.foodStock(),
       herb, omni, carn,
       tr: round3({ size: size / n, sense: sense / n, diet: diet / n, speed: speed / n, glow: glow / n, sex: dB > 0 ? dS / dB : 0, tox: toxR / n, tOpt: tOpt / n, learn: learnG / n, poison: poisonG / n, armour: armourG / n, grow: growG / n, bigness: bigness / n, eyes: eyesG / n, memory: memG / n }),
       ins: round3(ins),
@@ -3556,20 +3533,13 @@ export class World {
     return best;
   }
 
-  // Plankton sprinkled by the Feed tool. It does not count against the sea's
-  // own plankton, so feeding never stops the vents, blooms and meadows growing
-  // (it used to: a big enough pile switched off growth everywhere else), and
-  // if nothing eats it, it sinks and decays after a while.
+  // The Feed tool: plankton, and nutrients for more. What the water cannot hold
+  // dies back and rots, like any other bloom.
   feed(x, y, n = 12) {
     for (let i = 0; i < n; i++) {
-      const before = this.food.length;
-      this.spawnPellet(x + gauss(this.rng) * 18, y + gauss(this.rng) * 18);
-      if (this.food.length > before) {
-        const p = this.food[this.food.length - 1];
-        p.fed = 1;
-        p.life = Math.round(FED_LIFE * (0.6 + 0.8 * this.rng()));
-        this.fedCount++;
-      }
+      const fx = this.clampX(x + gauss(this.rng) * 24), fy = this.clampY(y + gauss(this.rng) * 24);
+      this.fields.add('P', fx, fy, 6);
+      this.fields.add('N', fx, fy, 3);
     }
   }
 
@@ -3666,7 +3636,7 @@ export class World {
     this.mark('milestone', 200, 'the ocean is divided');
     this.log('🪨 The ocean is divided in two. Isolated populations may drift apart into new species.', 'milestone');
   }
-  // anything caught inside new rock is pushed out; plankton is crushed
+  // anything caught inside new rock is pushed out; drifting meat is crushed
   settleIntoRocks() {
     for (const c of this.creatures) this.collideRocks(c, c.radius);
     for (const f of this.food) if (f.alive && this.insideRock(f.x, f.y, 1)) f.alive = false;
@@ -3685,6 +3655,7 @@ export class World {
     for (const f of this.food) {
       if (f.alive && Math.hypot(f.x - x, (f.y - y)) < r * 0.6) f.alive = false;
     }
+    this.fields.scour(x, y, r * 0.8);
     this.compact();
     this.updateSpecies();
     this.mark('meteor', 30, `meteor: ${n} killed`);
@@ -3715,7 +3686,7 @@ export class World {
     const r1 = (v) => Math.round(v * 10) / 10;
     const r4 = (v) => Math.round(v * 10000) / 10000;
     const food = [];
-    for (const f of this.food) if (f.alive) food.push(r1(f.x), r1(f.y), f.e, (f.t === 1 ? 1 : 0) | (f.bad ? 2 : 0) | (f.t === 2 ? 4 : 0) | (f.t === 3 ? 8 : 0) | (f.sh ? 16 : 0) | (f.fed ? 32 : 0));
+    for (const f of this.food) if (f.alive) food.push(r1(f.x), r1(f.y), r1(f.e), f.t, f.born);
     return {
       v: SAVE_VERSION,
       seed: this.seed,
@@ -3724,7 +3695,6 @@ export class World {
       tick: this.tick,
       nextId: this.nextId,
       nextSpeciesId: this.nextSpeciesId,
-      foodAcc: this.foodAcc,
       historyEvery: this.historyEvery,
       stats: this.stats,
       records: this.records,
@@ -3740,16 +3710,14 @@ export class World {
       kelp: this.kelp,
       bushes: this.bushes,
       upwellings: this.upwellings,
-      eruptions: this.eruptions,
-      nextEruption: Math.round(this.nextEruption),
       pebbles: this.pebbles.flatMap((p) => [Math.round(p.x * 10) / 10, Math.round(p.y * 10) / 10, p.r]),
-      foodStride: 4,
       envPhase: this.envPhase,
       rocks: this.rocks.flatMap((k) => [Math.round(k.x), Math.round(k.y), k.r]),
       geysers: this.geysers,
       whales: this.whales,
       nextWhale: this.nextWhale,
       food,
+      fields: this.fields.serialize(),
       // species records without their per-tick scratch fields (_n, _diet...), numbers rounded
       species: [...this.species.values()].map(({ rep, ...s }) => {
         const o = {};
@@ -3768,15 +3736,12 @@ export class World {
   }
 
   static deserialize(o) {
-    if (!o || ![2, 3, 4, SAVE_VERSION].includes(o.v)) throw new Error('incompatible save');
-    // worlds saved before social choices were free keep the rules they evolved under
-    const w = new World(o.seed, o.opts && o.opts.oldSocial === undefined ? { ...o.opts, oldSocial: true } : o.opts, { empty: true });
+    if (!o || o.v !== SAVE_VERSION) throw new Error('it comes from an older sea, with other rules');
+    const w = new World(o.seed, o.opts, { empty: true });
     w.rng.setState(o.rng);
-    if (w.opts.plagueDrain === 0.0013) w.opts.plagueDrain = DEFAULTS.plagueDrain; // (the old, deadly plague)
     Object.assign(w, {
       tick: o.tick,
       nextSpeciesId: o.nextSpeciesId,
-      foodAcc: o.foodAcc,
       historyEvery: o.historyEvery,
       stats: o.stats,
       records: o.records,
@@ -3789,51 +3754,25 @@ export class World {
       rocks: [],
     });
     if (o.firstCell) w.firstCell = decodeGenome(o.firstCell);
-    if (o.plumes) {
-      w.plumes = o.plumes.map((p) => ({ ...p }));
-      w.envPhase = o.envPhase;
-      w.rebuildEnvMaps();
-    } else {
-      // older saves get the same water every time, without touching the main random stream
-      w.seedEnvironment(mulberry32((o.seed ^ 0x5eed5) >>> 0));
-    }
-    const rk = o.rocks || [];
-    for (let i = 0; i < rk.length; i += 3) w.rocks.push({ x: rk[i], y: rk[i + 1], r: rk[i + 2] });
+    w.plumes = o.plumes.map((p) => ({ ...p }));
+    w.envPhase = o.envPhase;
+    for (let i = 0; i < o.rocks.length; i += 3) w.rocks.push({ x: o.rocks[i], y: o.rocks[i + 1], r: o.rocks[i + 2] });
     w.rebuildRocks();
-    const fs = o.foodStride || 3;
-    for (let i = 0; i < o.food.length; i += fs) {
-      const fl = fs === 4 ? o.food[i + 3] : 0;
-      w.food.push({ x: o.food[i], y: o.food[i + 1], e: o.food[i + 2], alive: true, t: fl & 8 ? 3 : fl & 4 ? 2 : fl & 1, bad: (fl >> 1) & 1, born: o.tick, ...(fl & 16 ? { sh: 1 } : {}), ...(fl & 32 ? { fed: 1, life: FED_LIFE } : {}) });
-      if (fl & 32) w.fedCount++;
-    }
-    w.blooms = (o.blooms || []).map((bl) => ({ ...bl }));
-    // worlds saved before krill swarms and kelp get them now
-    if (w.opts.krill !== false && w.blooms.length && w.blooms.every((bl) => bl.krill === undefined)) {
-      const bl = w.blooms.find((b) => !b.spoiled);
-      if (bl) bl.krill = true;
-    }
-    if (o.kelp) w.kelp = o.kelp.map((k) => ({ ...k }));
-    else {
-      const kr = mulberry32((o.seed ^ 0x6e1b) >>> 0);
-      for (let i = 0; i < (w.opts.kelp | 0); i++) w.kelp.push(w.newKelp(kr));
-    }
-    // worlds saved before vent cycles, upwellings, eruptions and bushes get them now
-    const er = mulberry32((o.seed ^ 0x7ea5) >>> 0);
-    for (const v of w.vents) {
-      if (v.per === undefined) {
-        v.per = 40000 + er() * 50000;
-        v.ph = er() * TAU;
-      }
-    }
-    if (o.upwellings) w.upwellings = o.upwellings.map((u) => ({ ...u }));
-    else for (let i = 0; i < (w.opts.upwellings | 0); i++) w.upwellings.push(w.newUpwelling(er, i));
-    if (o.bushes) w.bushes = o.bushes.map((b) => ({ ...b }));
-    else for (let i = 0; i < (w.opts.bushes | 0); i++) w.bushes.push(w.newBush(er, true));
-    w.eruptions = (o.eruptions || []).map((e) => ({ ...e }));
+    for (let i = 0; i < o.food.length; i += 5) w.food.push({ x: o.food[i], y: o.food[i + 1], e: o.food[i + 2], alive: true, t: o.food[i + 3], born: o.food[i + 4] });
+    w.fields.restore(o.fields);
+    w.blooms = o.blooms.map((b) => ({ ...b }));
+    w.kelp = o.kelp.map((k) => ({ ...k }));
+    w.upwellings = o.upwellings.map((u) => ({ ...u }));
+    w.bushes = o.bushes.map((b) => ({ ...b }));
+    w.geysers = o.geysers.map((g) => ({ ...g, fed: g.fed ? { ...g.fed } : null }));
+    w.whales = o.whales.map((wh) => ({ ...wh }));
+    w.nextWhale = o.nextWhale;
     w.rebuildLeaves();
-    if (o.pebbles) for (let i = 0; i < o.pebbles.length; i += 3) w.pebbles.push({ x: o.pebbles[i], y: o.pebbles[i + 1], r: o.pebbles[i + 2], held: 0 });
-    else for (let i = 0; i < (w.opts.pebbles | 0); i++) w.pebbles.push(w.newPebble(er));
-    w.nextEruption = o.nextEruption ?? w.tick + (w.opts.eruptEvery ?? 12000) * (0.5 + er());
+    for (let i = 0; i < o.pebbles.length; i += 3) w.pebbles.push({ x: o.pebbles[i], y: o.pebbles[i + 1], r: o.pebbles[i + 2], held: 0 });
+    w.light = w.daylight();
+    w.flow.update(w.tick);
+    w.rebuildEnvMaps();
+    w.rebuildSources();
     for (const s of o.species) w.species.set(s.id, { ...s, rep: s.rep ? decodeGenome(s.rep) : null });
     w.living = [...w.species.values()].filter((s) => s.extinct === null);
     w.archive = o.archive.map((a) => ({ genome: decodeGenome(a.g), species: a.species, score: a.score }));
@@ -3850,13 +3789,6 @@ export class World {
           cr.trace = tr && tr.length === PLASTIC.length ? tr : new Float32Array(PLASTIC.length);
         }
       }
-    }
-    if (o.geysers) w.geysers = o.geysers.map((g) => ({ ...g, fed: g.fed ? { ...g.fed } : null }));
-    if (o.whales) w.whales = o.whales.map((wh) => ({ ...wh }));
-    if (o.nextWhale !== undefined) w.nextWhale = o.nextWhale;
-    if (w.terrain) {
-      w.light = w.daylight();
-      w.flow.update(w.tick);
     }
     w.nextId = o.nextId;
     w.updateSpecies();
