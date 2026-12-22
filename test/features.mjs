@@ -604,6 +604,11 @@ part('bodies', () => {
   const bites = left.filter((e, i) => i && e < left[i - 1]).length;
   check('a body is eaten bite by bite, by several at once', only && bites >= 3 && one.snapKind === 3 && two.snapKind === 3 && one.gut > 0 && two.gut > 0 && body.e > 0, `${bites} bites, ${body.e.toFixed(0)} of ${body.e0} left`);
   const Q = World.deserialize(JSON.parse(JSON.stringify(P.serialize())));
+  const L = basin(321, { environment: false, minPop: 0, vents: 0, whaleFalls: false }, { empty: true });
+  L.die(L.spawnCreature(g, { x: 400, y: 400 }), 'old age');
+  for (let i = 0; i < 1000; i++) L.step();
+  const meat = L.food.reduce((a, f) => a + f.e, 0);
+  check('a body nobody eats falls apart into scraps, with all its meat', L.food.length > 3 && L.food.every((f) => f.t === 2) && Math.abs(meat - 42) < 0.01, `${L.food.length} scraps, ${meat.toFixed(1)}`);
   check('bodies are saved', Q.food.length === 1 && Q.food[0].t === 4 && Q.food[0].species === body.species && Math.abs(Q.food[0].e - body.e) < 0.1);
 }
 });

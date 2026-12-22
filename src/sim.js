@@ -161,6 +161,7 @@ const STRUGGLE = 0.38; // chance that the biggest, fittest prey it can swallow b
 const DROP_BITE = 0.05; // a blow worth this share of its capacity makes a hunter drop its prey
 const BITE_REST = 5; // ticks between bites, on top of coil and lunge
 const MOUTHFUL = 4, CHEW = 14; // meat per bite off a body (at size 3.4), and ticks between bites
+const BODY_WHOLE = 420, BODY_WHOLE_SIZE = 60; // ticks (plus so many per unit of size) before a body falls apart into scraps
 const HEAL = 1 / 2400; // how fast the marks of bites close
 const WOUND = 0.12; // share of capacity a wounded prey loses
 // Alarm scent (Schreckstoff): left where a creature was wounded or killed.
@@ -908,6 +909,16 @@ export class World {
     }
     this.food.push({ x, y, e, alive: true, t: 4, born: this.tick, id: c.id, e0: e, size: c.size, species: c.species, angle: c.angle, diet: c.genome.diet });
   }
+  // What nobody has eaten in time comes loose in scraps, which drift off and rot.
+  fallApart(f) {
+    f.alive = false;
+    const n = Math.max(1, Math.round(f.e / 6));
+    for (let i = 0; i < n; i++) {
+      const k = this.food.length;
+      this.spawnPellet(f.x + gauss(this.rng) * f.size * 1.2, f.y + gauss(this.rng) * f.size * 1.2, f.e / n, 2);
+      if (this.food.length > k) this.food[k].born = f.born;
+    }
+  }
   // a scrap of meat or a krill, adrift
   spawnPellet(x, y, e, t) {
     x = this.clampX(x);
@@ -1252,9 +1263,11 @@ export class World {
         continue;
       }
       this.currentAt(f.x, f.y);
+      if (f.t === 4 && this.tick - f.born > BODY_WHOLE + BODY_WHOLE_SIZE * f.size) this.fallApart(f);
       const adrift = f.t === 4 ? 0.5 : 1.2; // (a whole body is heavier)
       f.x += this.cx * adrift;
       f.y += this.cy * adrift;
+      if (!f.alive) continue;
       if (T.sdfAt(f.x, f.y) < 1) f.alive = false; // washed up on the rocks
       else if (this.rocks.length) this.collideRocks(f, 1); // (it drifts through foliage)
     }
