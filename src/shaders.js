@@ -352,9 +352,13 @@ void main() {
       vec2 e = vec2((u - 0.115) * L, (aq - 0.66) * w);
       float d = length(e);
       float on = smoothstep(2.2, 3.4, r);
-      col = mix(col, mix(vec3(0.95, 0.9, 0.72), base, 0.25) * light, on * clamp(er * 1.35 - d + 0.5, 0.0, 1.0) * smoothstep(4.0, 6.0, r));
-      col = mix(col, mix(vec3(0.02, 0.035, 0.05), vec3(0.55, 0.6, 0.6) * light, limp * 0.75), on * clamp(er - d + 0.5, 0.0, 1.0));
-      col += vec3(0.9) * clamp(er * 0.34 - length(e - vec2(-er * 0.3, er * 0.3)) + 0.4, 0.0, 1.0) * smoothstep(6.0, 9.0, r);
+      // the eyes of the dead cloud over: milky to the rim, the pupil a faint
+      // shade behind it, and no glint
+      float fog = dead ? smoothstep(0.1, 0.8, limp) : 0.0;
+      vec3 milk = vec3(0.80, 0.86, 0.87) * (0.35 + 0.65 * light);
+      col = mix(col, mix(mix(vec3(0.95, 0.9, 0.72), base, 0.25) * light, milk * 0.9, fog), on * clamp(er * 1.35 - d + 0.5, 0.0, 1.0) * smoothstep(4.0, 6.0, r));
+      col = mix(col, mix(vec3(0.02, 0.035, 0.05), milk * (1.0 - (0.2 * (1.0 - smoothstep(0.0, 1.0, d / er)) + 0.14 * vnoise(e / er * 1.6 + 7.0)) * smoothstep(5.0, 9.0, r)), fog), on * clamp(er - d + 0.5, 0.0, 1.0));
+      col += vec3(0.9) * (1.0 - fog) * clamp(er * 0.34 - length(e - vec2(-er * 0.3, er * 0.3)) + 0.4, 0.0, 1.0) * smoothstep(6.0, 9.0, r);
     }
   }
   // photophores: beads of light along the flanks (they bloom)

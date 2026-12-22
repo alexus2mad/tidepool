@@ -382,6 +382,7 @@ export class Bodies {
         const er = Math.max(0.6, r * (0.095 + 0.06 * (sp && sp.eyes ? sp.eyes : 0)));
         const ex = P[0] - fx * r * 0.05, ey = P[1] - fy * r * 0.05;
         const ew = WD[0] * 0.6;
+        const pupil = c.isBody ? '158,172,176' : '8,14,20'; // (clouded over in the dead)
         for (const side of [1, -1]) {
           const x = ex + NX[0] * ew * side, y = ey + NY[0] * ew * side;
           if (r > 4) {
@@ -389,12 +390,12 @@ export class Bodies {
             ctx.beginPath();
             ctx.arc(x, y, er, 0, TAU);
             ctx.fill();
-            ctx.fillStyle = `rgba(8,14,20,${alpha})`;
+            ctx.fillStyle = `rgba(${pupil},${alpha})`;
             ctx.beginPath();
             ctx.arc(x + fx * er * 0.25, y + fy * er * 0.25, er * 0.6, 0, TAU);
             ctx.fill();
           } else {
-            ctx.fillStyle = `rgba(8,14,20,${alpha * 0.9})`;
+            ctx.fillStyle = `rgba(${pupil},${alpha * 0.9})`;
             ctx.beginPath();
             ctx.arc(x, y, er * 0.8, 0, TAU);
             ctx.fill();

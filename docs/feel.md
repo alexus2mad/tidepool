@@ -67,7 +67,7 @@ What a strike looks like follows what it is; nothing is staged.
 - Between the bite and the swallow, prey hangs from the teeth where they hit it and whips about in bouts, with rests between. The hunter's head shakes with it, and its jaws snap down again after. How hard and how long is what the simulation works out, not a loop. Limp prey stops beating its tail.
 - When two hunters hold one prey, both mouths are drawn on it, and when it changes owner it slides across instead of jumping.
 - Tearing is our own design: ragged bites missing, a few loose scales, and a thin reddish haze that is gone in about a second. No pools, no clouds.
-- The dead stay the same fish, now limp and pale, and are picked down to the ribs.
+- The dead stay the same fish, now limp and pale, and are picked down to the ribs. Their eyes cloud over within about two seconds; prey that is only spent keeps clear eyes, so a milky eye always means dead.
 - Grazers peck and loosen crumbs of algae, filter feeders swim with open mouths, sifters raise small puffs of silt, each as fast as it is really eating.
 
 ## From one creature to another

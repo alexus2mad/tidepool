@@ -2,9 +2,9 @@
 // everything that lives and moves is drawn on a 2D canvas above it. The world
 // is drawn exactly once, shores and all. Beyond it is the dark margin of the
 // chart, with a grid reference along its edges.
-import { SceneGL } from './scene-gl.js?v=202612222336';
-import { Bodies, speciesLook } from './bodies.js?v=202612222336';
-import { spring, ease } from './motion.js?v=202612222336';
+import { SceneGL } from './scene-gl.js?v=202612222342';
+import { Bodies, speciesLook } from './bodies.js?v=202612222342';
+import { spring, ease } from './motion.js?v=202612222342';
 
 const TAU = Math.PI * 2;
 const MAX_ZOOM = 16;

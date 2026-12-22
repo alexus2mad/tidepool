@@ -11,7 +11,7 @@
 //
 // Hunting is played on the same clock: a hunter's jaws, the bend of its body
 // and the prey between its teeth all follow the moment on screen.
-import { fishLength, speciesLook, JOINTS } from './bodies.js?v=202612222336';
+import { fishLength, speciesLook, JOINTS } from './bodies.js?v=202612222342';
 
 const TAU = Math.PI * 2;
 const RING = 6; // snapshots remembered per creature
