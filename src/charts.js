@@ -24,6 +24,37 @@ const MARK_STYLE = {
   milestone: { glyph: '★', color: '#ffe17a' },
 };
 
+// Legends in as many columns as their lines need to stay readable.
+function legendGrid(w, h, n, colW) {
+  const rows = Math.max(1, Math.floor((h - 6) / 13.5));
+  const cols = Math.max(1, Math.min(Math.ceil(n / rows), Math.floor((w * 0.5) / colW)));
+  const x0 = w - cols * colW;
+  return { x0, plotW: x0 - 14, at: (k) => (k < rows * cols ? { x: x0 + Math.floor(k / rows) * colW, y: 9 + (k % rows) * Math.min(18, (h - 6) / rows) } : null) };
+}
+function legendLine(ctx, at, colW, color, label, value, off) {
+  ctx.globalAlpha = off ? 0.42 : 1;
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(at.x + 4, at.y, off ? 2 : 3.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.font = '12px "Alegreya Sans", system-ui, sans-serif';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = 'rgba(214,234,240,0.85)';
+  ctx.fillText(label, at.x + 13, at.y);
+  ctx.fillStyle = '#e8f6f8';
+  ctx.textAlign = 'right';
+  ctx.fillText(value, at.x + colW - 16, at.y);
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  ctx.globalAlpha = 1;
+}
+// the legend entry under the pointer, if any
+function legendHit(L, x, y) {
+  if (!L || !L.legend) return null;
+  for (const e of L.legend) if (Math.abs(e.y - y) < 7.5 && x >= e.x && x < e.x + L.colW) return e.key;
+  return null;
+}
+
 // Notable moments drawn along the top edge of a time axis.
 export function drawMarks(ctx, world, t0, t1, xOf, h) {
   if (!world.marks || t1 <= t0) return [];
@@ -36,14 +67,15 @@ export function drawMarks(ctx, world, t0, t1, xOf, h) {
     const st = MARK_STYLE[m.kind] || MARK_STYLE.milestone;
     const x = xOf(m.tick);
     ctx.strokeStyle = st.color;
-    ctx.globalAlpha = 0.35;
+    ctx.globalAlpha = 0.16;
     ctx.beginPath();
     ctx.moveTo(x, 11);
     ctx.lineTo(x, h);
     ctx.stroke();
-    ctx.globalAlpha = 1;
+    ctx.globalAlpha = 0.8;
     ctx.fillStyle = st.color;
     ctx.fillText(st.glyph, x, 0);
+    ctx.globalAlpha = 1;
     placed.push({ x, m });
   }
   ctx.textAlign = 'left';
@@ -460,7 +492,7 @@ export const TRAITS = [
   { key: 'size', label: 'adult body size', color: '#ffb86b', fmt: (v) => v.toFixed(2) },
   { key: 'sense', label: 'sense range', color: '#78e6ff', fmt: (v) => v.toFixed(0) },
   { key: 'diet', label: 'meat in diet', color: '#ff7a6b', fmt: (v) => `${Math.round(v * 100)}%` },
-  { key: 'mouth', label: 'mouth (filter, scrape, sift)', color: '#7fe0b0', fmt: (v) => v.toFixed(2) },
+  { key: 'mouth', label: 'mouth (0 filter, 1 sift)', color: '#7fe0b0', fmt: (v) => v.toFixed(2) },
   { key: 'speed', label: 'top speed', color: '#c3a6ff', fmt: (v) => v.toFixed(2) },
   { key: 'glow', label: 'signalling', color: '#fff17a', fmt: (v) => `${Math.round(v * 100)}%` },
   { key: 'sex', label: 'births by mating', color: '#ff8fd0', fmt: (v) => `${Math.round(v * 100)}%` },
@@ -470,7 +502,7 @@ export const TRAITS = [
   { key: 'armour', label: 'armour', color: '#9fb3c8', fmt: (v) => `${Math.round(v * 100)}%` },
   { key: 'eyes', label: 'keen eyes', color: '#9fe3ff', fmt: (v) => `${Math.round(v * 100)}%` },
   { key: 'memory', label: 'memory (slow neurons)', color: '#c8b6ff', fmt: (v) => v.toFixed(1) },
-  { key: 'grow', label: 'growing on (share of food)', color: '#ffcf8f', fmt: (v) => `${Math.round(v * 100)}%` },
+  { key: 'grow', label: 'food spent on growing', color: '#ffcf8f', fmt: (v) => `${Math.round(v * 100)}%` },
   { key: 'bigness', label: 'size, times adult', color: '#ffa36b', fmt: (v) => `${v.toFixed(2)}×` },
   { key: 'tOpt', label: 'liked temperature', color: '#ff9d5c', fmt: (v) => `${Math.round(2 + v * 38)}°C` },
 ];
@@ -482,17 +514,7 @@ export class TraitChart {
   }
   // clicking a legend entry toggles that line
   click(x, y) {
-    const L = this.layout;
-    if (!L || !L.legend || x < L.legendX) return false;
-    let best = null;
-    let bd = 9;
-    for (const e of L.legend) {
-      const d = Math.abs(e.y - y);
-      if (d < bd) {
-        bd = d;
-        best = e.key;
-      }
-    }
+    const best = legendHit(this.layout, x, y);
     if (!best) return false;
     if (this.hidden.has(best)) this.hidden.delete(best);
     else this.hidden.add(best);
@@ -511,8 +533,9 @@ export class TraitChart {
     const N = hist.length;
     const t0 = hist[0].tick;
     const t1 = hist[N - 1].tick;
-    const legendW = 150;
-    const plotW = w - legendW - 8;
+    const colW = 178;
+    const grid = legendGrid(w, h, TRAITS.length, colW);
+    const plotW = grid.plotW;
     const xT = (t) => ((t - t0) / Math.max(1, t1 - t0)) * plotW;
 
     // winters shaded
@@ -526,7 +549,7 @@ export class TraitChart {
 
     const marks = drawMarks(ctx, world, t0, t1, xT, h);
     const legend = [];
-    this.layout = { marks, legend, legendX: plotW + 8 };
+    this.layout = { marks, legend, colW };
 
     // population as a soft area
     let maxPop = 1;
@@ -561,8 +584,8 @@ export class TraitChart {
       return out;
     };
     TRAITS.forEach((tr, k) => {
-      const ly = 8 + k * ((h - 12) / TRAITS.length);
-      legend.push({ key: tr.key, y: ly });
+      const at = grid.at(k);
+      if (at) legend.push({ key: tr.key, ...at });
       const off = this.hidden.has(tr.key);
       const vals = smooth(tr.key);
       let lo = Infinity;
@@ -582,16 +605,8 @@ export class TraitChart {
         hist.forEach((s, i) => (i ? ctx.lineTo(xT(s.tick), y(vals[i])) : ctx.moveTo(xT(s.tick), y(vals[i]))));
         ctx.stroke();
       }
-      ctx.globalAlpha = off ? 0.35 : 1;
-      ctx.fillStyle = tr.color;
-      ctx.fillRect(plotW + 12, ly - 1, 10, 2.5);
-      ctx.fillStyle = 'rgba(200,230,240,0.7)';
-      ctx.fillText(tr.label, plotW + 28, ly);
-      ctx.fillStyle = '#e8f6f8';
-      ctx.textAlign = 'right';
-      ctx.fillText(tr.fmt(hist[N - 1].tr[tr.key] ?? 0), w - 4, ly);
-      ctx.textAlign = 'left';
       ctx.globalAlpha = 1;
+      if (at) legendLine(ctx, at, colW, tr.color, tr.label, tr.fmt(hist[N - 1].tr[tr.key] ?? 0), off);
     });
     ctx.lineWidth = 1;
   }
@@ -638,8 +653,7 @@ const INSTINCT_COLORS = {
 export class InstinctChart {
   constructor(canvas) {
     this.canvas = canvas;
-    // 12 lines at once were unreadable; start with the main stories, the rest a click away
-    this.hidden = new Set(['bolt', 'beacon', 'alarm', 'school', 'thermo']);
+    this.hidden = null; // chosen when first drawn; the rest are a click away
   }
   draw(world) {
     const { ctx, w, h } = fit(this.canvas);
@@ -655,8 +669,18 @@ export class InstinctChart {
     const N = hist.length;
     const t0 = hist[0].tick;
     const t1 = hist[N - 1].tick;
-    const legendW = 160;
-    const plotW = w - legendW - 8;
+    const colW = 176;
+    const grid = legendGrid(w, h, INSTINCTS.length, colW);
+    const plotW = grid.plotW;
+    if (!this.hidden) {
+      // thirty lines at once say nothing: start with the eight that changed most
+      const span = (key) => {
+        let lo = 1, hi = 0;
+        for (const s of hist) if (s.ins[key] !== null && s.ins[key] !== undefined) (lo = Math.min(lo, s.ins[key])), (hi = Math.max(hi, s.ins[key]));
+        return hi - lo;
+      };
+      this.hidden = new Set(INSTINCTS.map((i) => i.key).sort((a, b) => span(b) - span(a)).slice(8));
+    }
     const xT = (t) => ((t - t0) / Math.max(1, t1 - t0)) * plotW;
     const y = (v) => h - 4 - v * (h - 18);
 
@@ -677,8 +701,8 @@ export class InstinctChart {
     INSTINCTS.forEach((ins, k) => {
       const key = ins.key;
       const color = INSTINCT_COLORS[key];
-      const ly = 8 + k * ((h - 10) / INSTINCTS.length);
-      legend.push({ key, y: ly });
+      const at = grid.at(k);
+      if (at) legend.push({ key, ...at });
       const off = this.hidden.has(key);
       // smoothed series, with gaps where the instinct is undefined
       if (!off) {
@@ -708,36 +732,14 @@ export class InstinctChart {
         ctx.stroke();
         ctx.lineWidth = 1;
       }
-      ctx.globalAlpha = off ? 0.35 : 1;
-      ctx.fillStyle = color;
-      ctx.fillRect(plotW + 12, ly - 1, 10, 2.5);
-      ctx.fillStyle = 'rgba(200,230,240,0.75)';
-      ctx.font = '11.5px "Alegreya Sans", system-ui, sans-serif';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(ins.short, plotW + 28, ly);
       const last = hist[N - 1].ins[key];
-      ctx.fillStyle = '#e8f6f8';
-      ctx.textAlign = 'right';
-      ctx.fillText(last === null ? '—' : `${Math.round(last * 100)}%`, w - 4, ly);
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'alphabetic';
-      ctx.globalAlpha = 1;
+      if (at) legendLine(ctx, at, colW, color, ins.short, last === null || last === undefined ? '—' : `${Math.round(last * 100)}%`, off);
     });
-    this.layout = { marks, legend, legendX: plotW + 8 };
+    this.layout = { marks, legend, colW };
   }
   // clicking a legend entry toggles that line
   click(x, y) {
-    const L = this.layout;
-    if (!L || x < L.legendX) return false;
-    let best = null;
-    let bd = 9;
-    for (const e of L.legend) {
-      const d = Math.abs(e.y - y);
-      if (d < bd) {
-        bd = d;
-        best = e.key;
-      }
-    }
+    const best = legendHit(this.layout, x, y);
     if (!best) return false;
     if (this.hidden.has(best)) this.hidden.delete(best);
     else this.hidden.add(best);

@@ -946,11 +946,15 @@ function updateEvents() {
     const li = document.createElement('li');
     li.className = e.kind + (e.sp !== undefined ? ' link' : '');
     if (e.sp !== undefined) li.dataset.sp = e.sp;
-    li.innerHTML = `<span>${retint(e.text)}</span>`;
+    li.innerHTML = `<span>${retint(plainNews(e.text))}</span>`;
     box.prepend(li);
     setTimeout(() => dismissNews(li), 9000);
   }
   for (const li of [...box.children].filter((x) => !x.classList.contains('gone')).slice(2)) dismissNews(li);
+}
+// (a coloured bead marks the kind of news; the text needs no picture in front)
+function plainNews(text) {
+  return text.replace(/^[^\p{L}\p{N}<]+/u, '');
 }
 let newsSeen = -1;
 function dismissNews(li) {
@@ -982,7 +986,7 @@ function renderChronicle() {
       lastYear = year;
     }
     const link = e.sp !== undefined && world.species.has(e.sp);
-    html += `<li class="${e.kind}${link ? ' link' : ''}"${link ? ` data-sp="${e.sp}"` : ''}><time>${season} · t${e.tick.toLocaleString()}</time><span>${retint(e.text)}</span></li>`;
+    html += `<li class="${e.kind}${link ? ' link' : ''}"${link ? ` data-sp="${e.sp}"` : ''}><time>${season} · t${e.tick.toLocaleString()}</time><span>${retint(plainNews(e.text))}</span></li>`;
   }
   el.innerHTML = html || '<li>Nothing has happened yet.</li>';
   if (atTop) el.scrollTop = 0;
@@ -1038,13 +1042,11 @@ let refresh = 16.7; // ms between screen refreshes
 let lastRaf = 0;
 let lastAsked = 0;
 // If the graphics card can't keep up, detail goes before smoothness does.
-let fastest = 100; // the shortest steady gap between refreshes
 let late = 0;
 let lateSince = 0;
 function keepPace(gap, now) {
-  if (!renderer.gl || gap > 200 || now < 5000) return;
-  if (gap > 4) fastest = Math.min(fastest * 1.0004, gap);
-  late += ((gap > Math.max(20, fastest * 1.7) ? 1 : 0) - late) * 0.03;
+  if (!renderer.gl || gap > 1000 || now < 5000) return; // (a second: the tab was hidden)
+  late += ((gap > 22 ? 1 : 0) - late) * 0.03; // under about 45 frames a second
   if (late < 0.4) lateSince = now;
   else if (now - lateSince > 2500 && renderer.gl.quality > 0) {
     renderer.gl.setQuality(renderer.gl.quality - 1);

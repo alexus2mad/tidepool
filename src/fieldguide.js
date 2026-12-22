@@ -74,7 +74,15 @@ export class FieldGuide {
 
   update(world) {
     const live = world.livingSpecies();
-    const established = live.filter((s) => s.count >= 3);
+    // Ranked by a count that only follows clear changes: neighbours of nearly the
+    // same number would otherwise trade places all the time.
+    const rank = this.rank || (this.rank = new Map());
+    for (const s of live) {
+      const r = rank.get(s.id);
+      if (r === undefined || Math.abs(s.count - r) > Math.max(3, r * 0.15)) rank.set(s.id, s.count);
+    }
+    if (rank.size > live.length * 2 + 50) for (const id of rank.keys()) if (!world.species.get(id) || world.species.get(id).extinct !== null) rank.delete(id);
+    const established = live.filter((s) => s.count >= 3).sort((a, b) => rank.get(b.id) - rank.get(a.id) || a.id - b.id);
     this.onCount(established.length, live.length);
     if (this.frozen) return;
     const shown = established.filter((s) => this.filter === 'all' || guildWord(s.diet, s.mouth) === this.filter).slice(0, 30);

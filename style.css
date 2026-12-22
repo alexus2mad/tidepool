@@ -475,7 +475,8 @@ body.guide-folded .guide {
 }
 .filters {
   display: flex;
-  gap: 4px;
+  flex-wrap: wrap;
+  gap: 5px;
   margin-bottom: 8px;
 }
 .filters button {
@@ -784,7 +785,11 @@ details.fold[open] > summary::before {
   list-style: none;
   z-index: 2;
   pointer-events: none;
-  transition: left 0.6s var(--spring), opacity 0.5s;
+  transition: left 0.6s var(--spring), transform 0.6s var(--spring), opacity 0.5s;
+}
+/* news makes room for a message */
+body:has(.toast.show) .events {
+  transform: translateY(50px);
 }
 body.guide-folded .events {
   left: calc(var(--gap) + 132px);
@@ -982,7 +987,8 @@ body.dock-folded #dockToggle svg {
 }
 #river {
   flex: 1;
-  width: 100%;
+  width: calc(100% - 28px);
+  margin: 0 14px 8px;
   min-height: 0;
   cursor: pointer;
 }
@@ -1373,6 +1379,18 @@ body.lite {
   }
   .events,
   .mapdock #minimap {
+    display: none;
+  }
+  .toast {
+    top: calc(var(--top) + 52px);
+    width: max-content;
+  }
+  /* a creature's panel comes up from below, so the tour moves out of its way */
+  body.inspecting .coach {
+    bottom: auto;
+    top: calc(var(--top) + var(--gap));
+  }
+  body.inspecting .toast {
     display: none;
   }
   .mapdock,

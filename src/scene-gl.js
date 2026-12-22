@@ -14,6 +14,11 @@ import {
 const TAU = Math.PI * 2;
 const HAB_SEAGRASS = 2;
 const CAUSTIC_PX = 512;
+// an irregular number in 0..1 (a regular one lines things up into spirals)
+const scatter = (k) => {
+  const v = Math.sin(k * 127.1 + 11.7) * 43758.5453;
+  return v - Math.floor(v);
+};
 const [GLOW, STONE, CORAL, MOTE, BUBBLE, CLOUD, BAR] = [0, 1, 2, 3, 4, 5, 6];
 
 function program(gl, vs, fs) {
@@ -794,11 +799,11 @@ export class SceneGL {
       if (!on(x, y, r * 13)) return;
       if (g.fed >= 0) U.add(CLOUD, x, y, r * (5 + 6 * Math.min(1, g.fed / 2000)), r * (5 + 6 * Math.min(1, g.fed / 2000)), 0, 1, 0.72, 0.46, 0.24 * Math.exp(-g.fed / 1800), 1, gi);
       // a crust of minerals around the throat
-      for (let k = 0; k < 9; k++) {
-        const a = (k / 9) * TAU + gi, d = r * (0.95 + 0.14 * Math.sin(k * 2.7 + gi));
-        U.add(STONE, x + Math.cos(a) * d, y + Math.sin(a) * d, r * (0.36 + 0.1 * Math.sin(k * 5.1)), r * 0.28, a + 1.57, 0.74, 0.68, 0.54, 1, 0, k + gi);
+      for (let k = 0; k < 16; k++) {
+        const a = k * 2.399963 + gi, d = r * (0.62 + 0.62 * scatter(k + gi * 17)), q = r * (0.34 + 0.26 * scatter(k + 50 + gi * 17));
+        U.add(STONE, x + Math.cos(a) * d, y + Math.sin(a) * d, q, q * 0.8, a + 1.57, 0.70, 0.65, 0.53, 1, 0, k + gi);
       }
-      U.add(GLOW, x, y, r * 0.95, r * 0.95, 0, 0.12, 0.2, 0.22, 0.75);
+      U.add(GLOW, x, y, r * 0.95, r * 0.95, 0, 0.05, 0.12, 0.14, 0.95);
       if (g.s > 0 && g.burst < 0) {
         const n = Math.ceil(16 * g.s);
         for (let k = 0; k < n; k++) {
@@ -811,7 +816,7 @@ export class SceneGL {
         O.add(CLOUD, x, y, R * 1.25, R * 1.25, 0, 0.72, 0.93, 0.98, 0.75 * fade, 0.7, gi + 3);
         O.add(GLOW, x, y, R * 0.5, R * 0.5, 0, 0.95, 1, 1, 0.75 * fade, 1);
         for (let k = 0; k < 70; k++) {
-          const a = k * 2.399963 + g.x, d = R * (0.12 + 0.95 * ((k * 0.618) % 1)) * (0.4 + 0.6 * f), b = Math.max(0.8, z * (1.2 + (k % 5) * 0.9));
+          const a = k * 2.399963 + g.x, d = R * (0.12 + 0.95 * scatter(k)) * (0.4 + 0.6 * f), b = Math.max(0.8, z * (1.2 + (k % 5) * 0.9));
           O.add(BUBBLE, x + Math.cos(a) * d + Math.sin(t * 5 + k) * z, y + Math.sin(a) * d, b, b, 0, 0.9, 0.99, 1, fade);
         }
         for (let k = 0; k < 8; k++) this.splat(x + Math.cos(k * 0.785) * R * 0.6, y + Math.sin(k * 0.785) * R * 0.6, R * 0.5, Math.cos(k * 0.785) * fade * 2, Math.sin(k * 0.785) * fade * 2);
@@ -845,7 +850,7 @@ export class SceneGL {
         O.add(CLOUD, x, y, R * 1.3, R * 1.3, 0, 1, 0.62, 0.36, 0.95 * f, 0.8, 4);
         O.add(GLOW, x, y, R * 0.7, R * 0.7, 0, 1, 0.9, 0.7, 1.3 * (1 - t) ** 4, 1);
         for (let k = 0; k < 60; k++) {
-          const a = k * 2.399963, d = R * (0.15 + 1.1 * ((k * 0.618) % 1)), b = z * (1.3 + (k % 4)) + 0.5;
+          const a = k * 2.399963, d = R * (0.1 + 1.15 * scatter(k) * (0.75 + 0.25 * scatter(k + 99))), b = z * (1.3 + (k % 4)) + 0.5;
           O.add(BUBBLE, x + Math.cos(a) * d, y + Math.sin(a) * d, b, b, 0, 0.92, 0.98, 1, f);
         }
         if (t < 0.35) for (let k = 0; k < 10; k++) this.splat(x + Math.cos(k * 0.628) * R * 0.7, y + Math.sin(k * 0.628) * R * 0.7, R * 0.6 + 6, Math.cos(k * 0.628) * dt * 260 * f, Math.sin(k * 0.628) * dt * 260 * f);
