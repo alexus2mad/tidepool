@@ -23,7 +23,7 @@ Nobody programs these creatures' behaviour. The first cell can only steer toward
 
   Markers along the top of the charts record meteors ☄, plagues ✷, crashes ▼ and milestones ★ (the first mating, the first pack hunt, a species colonising toxic water…).
 - **Start from a scenario:** *Open ocean* (one cell by a vent), *Primordial soup* (hundreds of random organisms at once), *Divided ocean*, *Archipelago* (seven islands and their straits), *Volcanic vents* (hot, with restless geysers and many toxic seeps), *Ice age*, *Red tides* (blooms that sometimes spoil into toxic plankton), *Lean times*, *Hothouse*, and *Still waters*. Seas saved by earlier versions follow other rules, so they are not loaded; they stay untouched in the browser's storage.
-- **Play god.** *Feed* sprinkles plankton and the nutrients it grows from. *Meteor* causes a local mass extinction. *Reef* builds rock nothing can cross (Shift-drag erases). *Split the sea* walls it into isolated parts. *Follow the action* lets the camera go wherever the Chronicle's latest news is.
+- **Play god.** *Feed* sprinkles plankton and the nutrients it grows from. *Meteor* causes a local mass extinction. *Reef* builds rock nothing can cross (Shift-drag erases). *Split the sea* walls it into isolated parts. *Follow the action* lets the camera go wherever the Chronicle's latest news is, and to hunts close by.
 - **Share life between worlds.** *Copy DNA* turns any creature into a text code. *Release DNA* in another pool introduces its kind as an invasive species.
 - **Come back later.** Your pool saves itself in the browser and keeps evolving where you left it. Links carry the seed and scenario, so anyone can reproduce your world from the start.
 
@@ -46,7 +46,9 @@ Nobody programs these creatures' behaviour. The first cell can only steer toward
 
 **Growing up, and growing on.** Creatures are born at 65% of their adult size and grow by spending surplus energy; only the grown breed. The young of every species graze like grazers and take on their adult diet as they grow, as most fish larvae eat plankton, so a young predator does not starve before it is big enough to hunt. A grown creature keeps putting a share of what it eats into its body (its `grow` gene decides how much), up to twice its adult size, and one that eats steadily ages more slowly, living up to three times its natural lifespan; a starving one shrinks, burning the lost mass. The young are the easy prey, and adults can outgrow their predators. Upkeep scales like real animals' (Kleiber: size^1.5), so the bigger a body grows, the more it must eat, and cold hurts small bodies more (Bergmann). Every creature has a nutrition value, its body plus the energy it holds: what a hunter gets from eating it.
 
-**Hunting and escape.** A strike lands more often the faster the attacker closes in; prey fleeing at full speed often get away, wounded, and the attacker still takes a bite. The wounded, and the killed, leave an alarm scent their kin can smell, so one creature's close call can send a whole school fleeing.
+**Hunting and escape.** A hunter whose brain chooses to bite first coils: it brakes, bends into an S and takes aim. Then it lunges, at more than twice its top speed but barely able to turn, and its jaws must really reach the prey. A prey that dodges or outruns the lunge gets away; a near miss still tears it. Armour, a tight school or a thicket can spoil the strike at the last moment. Small prey is sucked in at once. Bigger prey is held, struggles and may wriggle free, and is then turned head first and swallowed bit by bit, which leaves the hunter slow and exposed: a hard blow makes it drop its catch. The wounded, and the killed, leave an alarm scent their kin can smell, so one creature's close call can send a whole school fleeing.
+
+**Bodies.** Whatever dies without being swallowed leaves its body, which drifts and is eaten bite by bite by all who gather and like meat. What nobody eats in time falls apart into scraps, which rot.
 
 **A gut.** Meat is digested over time, so a big kill is not wasted, and a hunter with a full gut stops killing. One that lies still saves up to half of its upkeep, so it can wait out the gap between meals.
 
@@ -60,7 +62,7 @@ Nobody programs these creatures' behaviour. The first cell can only steer toward
 
 **Defences.** Poison makes a creature hurt whoever eats or bites it (toxin resistance protects); armour turns away strikes and blunts bites. Both cost upkeep and armour slows, so defended and undefended prey can coexist. A creature can puff itself up, like a pufferfish: it then looks and counts half as big again, too big for a slightly bigger hunter to swallow (a swarm can still bite it), but it swims slowly and burns energy. Loose pebbles lie on the seabed: solid, and any creature can choose to pick one up, carry it and put it down anywhere, so walls and enclosures are possible. Hunters can see a neighbour's glow, so warning colours (and mimics) can evolve if hunters learn to shun glowing prey; at night a glow gives its owner away.
 
-**Lean times.** The dead become meat that rots after a while and is worth most to meat-eaters. A starving creature's upkeep slows. Only hunger can turn a creature on its own kind: below a fifth of its energy, any creature, even a grazer, may eat a smaller member of its own kind if its brain says bite. A meal of its own kind is worth 60% as much and passes on its diseases.
+**Lean times.** The bodies of the dead are meat, worth most to meat-eaters, and rot after a while. A starving creature's upkeep slows. Only hunger can turn a creature on its own kind: below a fifth of its energy, any creature, even a grazer, may eat a smaller member of its own kind if its brain says bite. A meal of its own kind is worth 60% as much and passes on its diseases.
 
 **Sex.** Broadcast spawning, as in most marine life: a creature "in the mood" is fertilised by a willing, fertile close relative within reach, and partners share the cost of the young. The child's brain is crossed over neuron by neuron, so a mutant breeding with a non-mutant passes on about half of its changes. Looking costs nothing: without a partner, it splits alone. Sexual species split only when part of the population can no longer interbreed with the rest.
 
@@ -143,6 +145,7 @@ The rules weren't guessed. Each mechanic was measured headlessly over many seeds
 | *rejected:* discarding weak blooms' plankton | lost ~11% of all food; worlds died out (found by switching changes off one at a time) |
 | *rejected:* red tides by default; a higher species threshold | some worlds died out with no gain in learning; species lived no longer, there were just fewer |
 | *rejected:* 8 founding lineages; cached ocean current | more crashes and less diversity; ~1% approximation error starved more worlds |
+| strikes that must really reach their prey, prey held and swallowed bit by bit, bodies eaten bite by bite | against the release before it (10 seeds × 100k): specialist hunters the same (4.0% → 3.8%, never gone for long in any sea), all who eat meat 15.6% → 7.6% of creatures (two seas had over 30% before, none now), living species 82 → 91, population 860 → 912, kills 7,850 → 6,170 per sea; 2–5% more computing per creature on the same seas |
 
 ## Running locally
 

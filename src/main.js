@@ -1,15 +1,15 @@
-import { genomeToDNA, dnaToGenome, guildWord, SCENARIOS } from './sim.js?v=202612222028';
-import { Engine } from './view.js?v=202612222028';
-import { Renderer } from './render.js?v=202612222028';
-import { SpeciesRiver, TreeOfLife, TraitChart, InstinctChart, drawBrain, markAt } from './charts.js?v=202612222028';
-import { probe, INSTINCTS, INSTINCT_THRESHOLD } from './probe.js?v=202612222028';
-import { Soundscape } from './sound.js?v=202612222028';
-import { hashString } from './rng.js?v=202612222028';
-import { drawAlmanac, partOfDay } from './almanac.js?v=202612222028';
-import { FieldGuide } from './fieldguide.js?v=202612222028';
-import { Minimap } from './minimap.js?v=202612222028';
-import { portrait } from './scene-gl.js?v=202612222028';
-import { tint, retint } from './color.js?v=202612222028';
+import { genomeToDNA, dnaToGenome, guildWord, SCENARIOS } from './sim.js?v=202612222159';
+import { Engine } from './view.js?v=202612222159';
+import { Renderer } from './render.js?v=202612222159';
+import { SpeciesRiver, TreeOfLife, TraitChart, InstinctChart, drawBrain, markAt } from './charts.js?v=202612222159';
+import { probe, INSTINCTS, INSTINCT_THRESHOLD } from './probe.js?v=202612222159';
+import { Soundscape } from './sound.js?v=202612222159';
+import { hashString } from './rng.js?v=202612222159';
+import { drawAlmanac, partOfDay } from './almanac.js?v=202612222159';
+import { FieldGuide } from './fieldguide.js?v=202612222159';
+import { Minimap } from './minimap.js?v=202612222159';
+import { portrait } from './scene-gl.js?v=202612222159';
+import { tint, retint } from './color.js?v=202612222159';
 
 const $ = (id) => document.getElementById(id);
 // The app never scrolls as a page; if focus or anything else nudges it sideways, snap back.
@@ -271,14 +271,22 @@ function followHunt(now) {
     const c = hunting.c;
     if (selected !== c) hunting = null; // (the viewer chose someone else, or it died)
     else {
-      if (c.strike || world.stalk === c.id) hunting.busy = now;
-      if (now - hunting.busy < 2600 && now - hunting.from < 16000) return true;
+      if (c.strike || world.stalk.some(([id]) => id === c.id)) hunting.busy = now;
+      if (now - hunting.busy < 5000 && now - hunting.from < 20000) return true;
       hunting = null;
     }
     huntAt = now;
     return false;
   }
-  const c = now - huntAt > 14000 && now - directorAt > 6000 && world.stalk ? world.byId.get(world.stalk) : null;
+  if (now - huntAt < 14000 || now - directorAt < 6000 || !world.stalk) return false;
+  // (one close by: a hunt is over before the camera has crossed the sea)
+  let c = null, best = 0.1;
+  for (const [id, s] of world.stalk) {
+    const o = world.byId.get(id);
+    if (!o) continue;
+    const v = s * Math.exp(-Math.hypot(o.x - renderer.cam.x, o.y - renderer.cam.y) / 1100);
+    if (v > best) (best = v), (c = o);
+  }
   if (!c) return false;
   hunting = { c, from: now, busy: now };
   directorAt = now;

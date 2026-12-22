@@ -2,8 +2,8 @@
 // host's snapshots, with just the parts the renderer, charts and panels read.
 // The Engine talks to the host in a Web Worker, or runs it on the page when
 // module workers are unavailable (old browsers, or a page opened from disk).
-import { CR, BR } from './host.js?v=202612222028';
-import { Motion } from './motion.js?v=202612222028';
+import { CR, BR } from './host.js?v=202612222159';
+import { Motion } from './motion.js?v=202612222159';
 
 const TAU = Math.PI * 2;
 
@@ -293,7 +293,7 @@ export class WorldView {
 
   applySummary(m) {
     this.stats = m.stats;
-    this.stalk = m.stalk; // a hunter closing in on its prey: its id, or null
+    this.stalk = m.stalk; // hunters closing in on their prey: [id, how promising]
     this.records = m.records;
     this.liveRecords = m.liveRecords;
     this.flags = m.flags;
@@ -328,7 +328,7 @@ export class Engine {
     this.early = []; // everything sent before the first 'ready', replayed if the worker fails
     this.mode = 'worker';
     try {
-      this.worker = new Worker(new URL('./worker.js?v=202612222028', import.meta.url), { type: 'module' });
+      this.worker = new Worker(new URL('./worker.js?v=202612222159', import.meta.url), { type: 'module' });
       this.worker.onmessage = (e) => this.receive(e.data);
       this.worker.onerror = (e) => {
         if (!this.readySeen) {
@@ -346,7 +346,7 @@ export class Engine {
     this.mode = 'page';
     if (this.worker) this.worker.terminate();
     this.worker = null;
-    const { SimHost } = await import('./host.js?v=202612222028');
+    const { SimHost } = await import('./host.js?v=202612222159');
     this.host = new SimHost((m) => this.receive(m));
     const replay = [...this.early, ...this.queue];
     this.queue = [];

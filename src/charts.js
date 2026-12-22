@@ -1,6 +1,6 @@
-import { tint } from './color.js?v=202612222028';
-import { INPUT_LABELS, INPUT_GROUPS, INPUT_GROUP_NAMES, OUTPUT_LABELS, N_IN, N_HID, N_OUT, inputWeight, outputWeight } from './brain.js?v=202612222028';
-import { INSTINCTS } from './probe.js?v=202612222028';
+import { tint } from './color.js?v=202612222159';
+import { INPUT_LABELS, INPUT_GROUPS, INPUT_GROUP_NAMES, OUTPUT_LABELS, N_IN, N_HID, N_OUT, inputWeight, outputWeight } from './brain.js?v=202612222159';
+import { INSTINCTS } from './probe.js?v=202612222159';
 
 function fit(canvas) {
   const dpr = Math.min(window.devicePixelRatio || 1, 2);

@@ -2,10 +2,10 @@
 // the page with compact snapshots, applies the page's commands, and saves the
 // pool. It runs inside a Web Worker (worker.js) so simulating never blocks the
 // page, or on the page itself where workers are unavailable.
-import { World, SCENARIOS, HUNT, dnaToGenome } from './sim.js?v=202612222028';
-import { saveRecord, loadRecord, storageAvailable } from './store.js?v=202612222028';
-import { F_CELL } from './fields.js?v=202612222028';
-import { hashString } from './rng.js?v=202612222028';
+import { World, SCENARIOS, HUNT, dnaToGenome } from './sim.js?v=202612222159';
+import { saveRecord, loadRecord, storageAvailable } from './store.js?v=202612222159';
+import { F_CELL } from './fields.js?v=202612222159';
+import { hashString } from './rng.js?v=202612222159';
 
 // floats per creature in a snapshot:
 // id, x, y, angle, size, species, energy/cap, glow, thrust, phase, diet, flags (1 sick, 2 seeking), parasites, age, mouth,
@@ -417,22 +417,23 @@ export class SimHost {
     return d;
   }
 
-  // A hunter about to strike, for a camera that likes to be there in time:
-  // hungry, choosing to bite, and closing in on something it can see.
-  stalker() {
-    let best = null, bs = 0;
+  // Hunters about to strike, for a camera that likes to be there in time:
+  // hungry, choosing to bite, and closing in on something they can see.
+  // Returns [id, how promising] pairs.
+  stalkers() {
+    const list = [];
     for (const c of this.world.creatures) {
       if (c.heldBy || c.genome.diet < 0.4) continue;
       let s = 0;
-      if (c.hunt) s = c.hunt.phase === HUNT.hold ? (c.hunt.share < 0.2 ? 2 : 0) : 1.5;
+      if (c.hunt) s = c.hunt.phase === HUNT.hold ? (c.hunt.share < 0.2 ? 2 : 0) : c.hunt.o.look * 1.05 > c.size ? 0.4 : 1.5;
       else if (c.bite && c.strikeCool === 0 && c.gut < c.cap * 0.35 && c.energy < c.cap * 0.7 && c.seePrey && c.seePrey.alive) {
         const dx = c.seePrey.x - c.x, dy = c.seePrey.y - c.y, d = Math.hypot(dx, dy) || 1;
         if (d < 90 && (dx * c.vx + dy * c.vy) / d > c.maxSpeed * 0.3) s = 1 - d / 90;
       }
       s *= Math.min(1.5, c.size / 5);
-      if (s > bs) (bs = s), (best = c.id);
+      if (s > 0.05) list.push([c.id, s]);
     }
-    return best;
+    return list.sort((a, b) => b[1] - a[1]).slice(0, 24);
   }
 
   summary() {
@@ -464,7 +465,7 @@ export class SimHost {
     return {
       stats: w.stats,
       records: w.records,
-      stalk: this.stalker(),
+      stalk: this.stalkers(),
       liveRecords: { oldest: pick(oldest, 'age'), prolific: pick(prolific, 'children'), deadliest: pick(deadliest, 'kills') },
       flags: w.flags,
       marks: w.marks,

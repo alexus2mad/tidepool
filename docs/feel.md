@@ -57,6 +57,17 @@ so nothing here rests on them.
 6. **No rings, circles or dark blots on the map.** Soft, irregular shapes only.
 7. **Smoothness beats detail.** When frames run late, detail goes first.
 
+## Eating and hunting
+
+What a strike looks like follows what it is; nothing is staged.
+
+- Predators bend *before* they strike ([pike](https://cob.silverchair.com/jeb/article/207/3/535/15301/Strikes-and-startles-of-northern-pike-Esox-lucius)), so a hunter coils into an S and lets go.
+- Forward motion does most of the work, and suction only the last bit ([review](https://experts.nau.edu/en/publications/suction-ram-and-biting-deviations-and-limitations-to-the-capture-/)), so it lunges with open jaws, and small prey is sucked in at the end.
+- Big prey mostly goes down head first, and takes longer the deeper its body ([study](https://pmc.ncbi.nlm.nih.gov/articles/PMC5590994/)). Prey is hidden from the lips inward, never faded out, and a lump travels down the hunter.
+- Tearing is our own design: ragged bites missing, a few loose scales, and a thin reddish haze that is gone in about a second. No pools, no clouds.
+- The dead stay the same fish, now limp and pale, and are picked down to the ribs.
+- Grazers peck and loosen crumbs of algae, filter feeders swim with open mouths, sifters raise small puffs of silt, each as fast as it is really eating.
+
 ## How it will be judged
 
 Taste cannot be measured here, but smoothness can: per creature, how often it
@@ -82,3 +93,9 @@ Two cautions. Part of the lower jitter comes from the higher frame rate, whose
 steps are shorter. And the drawing times leave out the graphics card's own work:
 on a software renderer the scene steps down to its lowest detail by itself, but
 ordinary laptops and phones have not been measured.
+
+A third caution, found later: these jitter figures divide by the time a frame's
+drawing began, which itself wobbles. Measured on the animation's own clock, speed
+jitter is 0.012 and turning 0.11, before and after strikes were added. During
+strikes, no seized, freed or swallowed prey moved further in one frame than the
+fastest ordinary swimmer (three runs of 40 s, at 1x and 16x).
