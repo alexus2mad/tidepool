@@ -268,8 +268,10 @@ export class Renderer {
   }
 
   draw(selected, hoverSpecies) {
-    let goal = selected && selected.alive ? selected : null;
-    const other = goal && (goal.strike === 3 || goal.strike === 4) && this.world.byId && this.world.byId.get(goal.strikeWith);
+    let goal = selected;
+    // of the dead: the body, or whoever swallowed it
+    if (goal && !goal.alive && !goal.isBody && goal.eater && goal.eater.alive) goal = goal.eater;
+    const other = goal && goal.alive && (goal.strike === 3 || goal.strike === 4) && this.world.byId && this.world.byId.get(goal.strikeWith);
     if (other) goal = { x: (goal.x + other.x) / 2, y: (goal.y + other.y) / 2 }; // a catch: both in view
     this.update(goal);
     this.clampCam();

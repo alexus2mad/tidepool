@@ -3151,7 +3151,6 @@ export class World {
           this.noteStrike('thrash', c, o);
         }
       }
-      c.energy -= 0.004 * c.size;
       c.stamina = Math.max(0, c.stamina - 1 / 700);
       if (h.thrash > 0) {
         o.stamina = Math.max(0, o.stamina - TIRE);

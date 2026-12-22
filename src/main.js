@@ -169,25 +169,32 @@ function onSnap(m, sel) {
   }
   if (!sel) return;
   if (sel.gone) {
-    select(null);
-    toast(`The creature you followed ${causeText(sel.cause)}, and its species is gone.`);
+    if (selected) {
+      witness(sel.cause);
+      Object.assign(heirNext, { creature: null, up: false, note: `The creature you followed ${causeText(sel.cause)}, and its species is gone.` });
+    }
   } else if (heirNext && !sel.heir) toHeir(performance.now());
   else if (selected && sel.creature !== selected) {
     // the one we followed died; the host now follows its child, or its kin
-    // (stay with a prey until it is over: the camera leaves a moment later)
+    // (the camera stays to see what becomes of it, and leaves a moment later)
     const cause = causeText(sel.cause), up = sel.heir === 'killer';
     if (up) for (const id of sel.eaten) foodChain.push(world.species.get(id)?.name || 'a lost species');
     else foodChain.length = 0;
     const note = up ? chainNote(sel.cause) : sel.heir === 'child' ? `parent ${cause}; following its child` : `previous one ${cause}; following kin`;
-    if (!heirNext) {
-      heirNext = { at: performance.now() + (up ? 900 : sel.cause === 'eaten' || sel.cause === 'mobbed' || sel.cause === 'attacked' ? 1600 : 0) };
-      followNote = cause;
-    }
+    witness(sel.cause);
     Object.assign(heirNext, { creature: sel.creature, note, up });
     toHeir(performance.now());
   }
 }
 let heirNext = null;
+// Stay with the one that died: its body sinks and is picked at, or its eater swims off with it.
+const WITNESS = 4000, WITNESS_EATEN = 2500; // ms
+function witness(cause) {
+  if (heirNext) return;
+  heirNext = { at: performance.now() + (cause === 'eaten' ? WITNESS_EATEN : WITNESS) };
+  followNote = causeText(cause);
+  updateInspector();
+}
 // Up the food chain: those followed so far, each eaten by the next.
 const foodChain = [];
 function chainNote(cause) {
@@ -203,9 +210,16 @@ function toHeir(now) {
     huntAt = Math.max(huntAt, now - 6000);
     hunting = null;
   }
+  if (!heirNext.creature) {
+    const { note } = heirNext;
+    select(null);
+    toast(note);
+    return;
+  }
   selected = heirNext.creature;
   followNote = heirNext.note;
   heirNext = null;
+  updateInspector();
 }
 
 function onEngineError(msg) {
@@ -313,7 +327,7 @@ function followHunt(now) {
   return true;
 }
 function directorTick(now) {
-  if (!director) return;
+  if (!director || heirNext) return;
   if (followHunt(now)) return;
   let pick = null;
   for (const e of world.events) {

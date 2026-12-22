@@ -64,6 +64,8 @@ What a strike looks like follows what it is; nothing is staged.
 - Predators bend *before* they strike ([pike](https://cob.silverchair.com/jeb/article/207/3/535/15301/Strikes-and-startles-of-northern-pike-Esox-lucius)), so a hunter coils into an S and lets go.
 - Forward motion does most of the work, and suction only the last bit ([review](https://experts.nau.edu/en/publications/suction-ram-and-biting-deviations-and-limitations-to-the-capture-/)), so it lunges with open jaws, and small prey is sucked in at the end.
 - Big prey mostly goes down head first, and takes longer the deeper its body ([study](https://pmc.ncbi.nlm.nih.gov/articles/PMC5590994/)). Prey is hidden from the lips inward, never faded out, and a lump travels down the hunter.
+- Between the bite and the swallow, prey hangs from the teeth where they hit it and whips about in bouts, with rests between. The hunter's head shakes with it, and its jaws snap down again after. How hard and how long is what the simulation works out, not a loop. Limp prey stops beating its tail.
+- When two hunters hold one prey, both mouths are drawn on it, and when it changes owner it slides across instead of jumping.
 - Tearing is our own design: ragged bites missing, a few loose scales, and a thin reddish haze that is gone in about a second. No pools, no clouds.
 - The dead stay the same fish, now limp and pale, and are picked down to the ribs.
 - Grazers peck and loosen crumbs of algae, filter feeders swim with open mouths, sifters raise small puffs of silt, each as fast as it is really eating.
