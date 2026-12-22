@@ -2,14 +2,18 @@
 // the page with compact snapshots, applies the page's commands, and saves the
 // pool. It runs inside a Web Worker (worker.js) so simulating never blocks the
 // page, or on the page itself where workers are unavailable.
-import { World, SCENARIOS, dnaToGenome } from './sim.js?v=202612222028';
+import { World, SCENARIOS, HUNT, dnaToGenome } from './sim.js?v=202612222028';
 import { saveRecord, loadRecord, storageAvailable } from './store.js?v=202612222028';
 import { F_CELL } from './fields.js?v=202612222028';
 import { hashString } from './rng.js?v=202612222028';
 
 // floats per creature in a snapshot:
-// id, x, y, angle, size, species, energy/cap, glow, thrust, phase, diet, flags (1 sick, 2 seeking), parasites, age, mouth
-export const CR = 15;
+// id, x, y, angle, size, species, energy/cap, glow, thrust, phase, diet, flags (1 sick, 2 seeking), parasites, age, mouth,
+// strike (1 coiling, 2 lunging, 3 prey in its jaws, 4 in another's jaws), whom with (id), share swallowed, bite marks,
+// ticks since its jaws last snapped + 1000 x at what, what it is grazing + how fast (0..0.99)
+export const CR = 21;
+// floats per body of the dead: id, x, y, angle, size, species, share left, diet
+export const BR = 8;
 const TICKS_PER_SEC = 60; // 1x is the same speed on every display
 const SUMMARY_MS = 250; // species, history, events: a few times a second is plenty
 const FIELDS_MS = 500; // plankton and algae change slowly
@@ -262,14 +266,28 @@ export class SimHost {
       cr[o + 12] = c.parasites;
       cr[o + 13] = c.age;
       cr[o + 14] = c.genome.mouth;
+      const h = c.hunt || (c.heldBy && c.heldBy.hunt);
+      cr[o + 15] = c.heldBy ? 4 : c.hunt ? c.hunt.phase : 0;
+      cr[o + 16] = c.heldBy ? c.heldBy.id : c.hunt ? c.hunt.o.id : 0;
+      cr[o + 17] = h ? h.share : 0;
+      cr[o + 18] = c.marks;
+      cr[o + 19] = c.snapKind * 1000 + Math.min(999, w.tick - c.snapAt);
+      cr[o + 20] = c.foodRate > 0 ? c.foodKind + Math.min(0.99, c.foodRate) : 0;
     }
-    let fn = 0;
-    for (const f of w.food) if (f.alive) fn++;
+    let fn = 0, bn = 0;
+    for (const f of w.food) if (f.alive) f.t === 4 ? bn++ : fn++;
+    const bodies = new Float32Array(bn * BR);
+    let q = 0;
     // drifting meat and krill as (x, y, kind) triples: 2 = meat, 3 = krill
     const fd = new Float32Array(fn * 3);
     let k = 0;
     for (const f of w.food) {
       if (!f.alive) continue;
+      if (f.t === 4) {
+        bodies.set([f.id, f.x, f.y, f.angle, f.size, f.species, f.e / f.e0, f.diet], q);
+        q += BR;
+        continue;
+      }
       fd[k++] = f.x;
       fd[k++] = f.y;
       fd[k++] = f.t;
@@ -279,6 +297,8 @@ export class SimHost {
       tick: w.tick,
       cr,
       food: fd,
+      bodies,
+      strikes: w.strikes.filter((e) => w.tick - e.tick < 60),
       flashes: w.flashes.filter((f) => w.tick - f.tick < 50),
       plumes: w.plumes,
       vents: w.vents.map((v) => ({ x: v.x, y: v.y, r: v.r, s: w.ventActivity(v) })),
@@ -294,7 +314,7 @@ export class SimHost {
       geysers: w.geysers.map((g) => ({ x: g.x, y: g.y, s: w.geyserState(g), burst: g.burst, fed: g.fed ? g.fed.age : -1 })),
       whales: w.whales.map((wh) => ({ x: wh.x, y: wh.y, a: wh.a, len: wh.len, age: wh.age, life: wh.life })),
     };
-    const transfer = [cr.buffer, fd.buffer];
+    const transfer = [cr.buffer, fd.buffer, bodies.buffer];
     if (this.sent.fieldsAt === undefined || performance.now() - this.sent.fieldsAt > FIELDS_MS) {
       const F = w.fields;
       snap.fields = { C: F.C, R: F.R, cell: F_CELL, px: F.pack() };
@@ -397,6 +417,24 @@ export class SimHost {
     return d;
   }
 
+  // A hunter about to strike, for a camera that likes to be there in time:
+  // hungry, choosing to bite, and closing in on something it can see.
+  stalker() {
+    let best = null, bs = 0;
+    for (const c of this.world.creatures) {
+      if (c.heldBy || c.genome.diet < 0.4) continue;
+      let s = 0;
+      if (c.hunt) s = c.hunt.phase === HUNT.hold ? (c.hunt.share < 0.2 ? 2 : 0) : 1.5;
+      else if (c.bite && c.strikeCool === 0 && c.gut < c.cap * 0.35 && c.energy < c.cap * 0.7 && c.seePrey && c.seePrey.alive) {
+        const dx = c.seePrey.x - c.x, dy = c.seePrey.y - c.y, d = Math.hypot(dx, dy) || 1;
+        if (d < 90 && (dx * c.vx + dy * c.vy) / d > c.maxSpeed * 0.3) s = 1 - d / 90;
+      }
+      s *= Math.min(1.5, c.size / 5);
+      if (s > bs) (bs = s), (best = c.id);
+    }
+    return best;
+  }
+
   summary() {
     const w = this.world;
     const h = w.history;
@@ -426,6 +464,7 @@ export class SimHost {
     return {
       stats: w.stats,
       records: w.records,
+      stalk: this.stalker(),
       liveRecords: { oldest: pick(oldest, 'age'), prolific: pick(prolific, 'children'), deadliest: pick(deadliest, 'kills') },
       flags: w.flags,
       marks: w.marks,

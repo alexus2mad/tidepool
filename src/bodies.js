@@ -38,6 +38,9 @@ export function speciesLook(id) {
   return L;
 }
 
+// how long a body is drawn, in world px
+export const fishLength = (c, look = speciesLook(c.species)) => c.radius * (2.9 + 1.1 * c.genome.diet) * (look.tail === 3 ? 1.75 : 1);
+
 // half-width along the body (t = 0 at the nose, 1 at the tail)
 function profile(t, peak) {
   if (t < peak) {
@@ -135,7 +138,7 @@ export class Bodies {
     }
     const hue = sp ? sp.hue : 0;
     const e = Math.max(0, Math.min(1, c.energy / (c.cap || 1)));
-    const sick = c.sick > 0;
+    const sick = c.sick > 0 || c.isBody;
     const sat = sick ? 14 : 52 + diet * 26 + (c.poison > 0.3 ? 14 : 0);
     const light = 36 + e * 22 + (c.glow || 0) * 10;
     const body = `hsla(${hue},${sat}%,${light}%,${alpha})`;

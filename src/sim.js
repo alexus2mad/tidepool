@@ -58,6 +58,7 @@ export const DEFAULTS = {
   plagueCooldown: true, // a species just struck by plague is spared for a while, and newborns of immune parents are protected
   growth: true, // creatures are born small and grow up; only the grown breed
   escape: true, // a strike can fail: prey fleeing fast often get away, wounded
+  strikes: true, // a hunter winds up, lunges and must really reach its prey, which is then held and swallowed; bodies stay whole and are eaten bite by bite
   alarm: true, // the wounded and the killed leave an alarm scent their kin can smell
   scavenging: true, // the bodies of the dead become meat, worth most to meat-eaters
   torpor: true, // a starving creature's upkeep slows
@@ -146,6 +147,21 @@ const GROW_COST = 2; // energy per unit of size^2 gained (tested: at 5, growing 
 // Strikes: the chance to land one rises with how fast the attacker closes in;
 // a prey fleeing at full speed is hit about a third of the time.
 const STRIKE_BASE = 0.5; // (tested: at 0.3 predators faded to 1%; at 0.5 prey still escaped often and fleeing evolved further)
+// A strike in the open: coil, lunge, and either a miss or a prey in the jaws.
+export const HUNT = { coil: 1, lunge: 2, hold: 3 };
+const COIL = 8, COIL_BIG = 4; // ticks of winding up (a bite at something big needs less)
+const LUNGE = 2.3; // speed of the lunge, in top speeds
+const LUNGE_TICKS = 14;
+const LUNGE_TURN = 0.05; // radians per tick: a lunge can barely be steered
+const STRIKE_REACH = 3.2; // it strikes from this many of its radii away
+const STRIKE_CONE = 0.35; // cosine: its prey must be roughly ahead
+const MOUTH = 1.5; // the mouth is this many radii ahead of a body's middle
+const GULP = 0.45; // prey smaller than this share of the hunter is sucked in at once
+const STRUGGLE = 0.38; // chance that the biggest, fittest prey it can swallow breaks free
+const DROP_BITE = 0.05; // a blow worth this share of its capacity makes a hunter drop its prey
+const BITE_REST = 5; // ticks between bites, on top of coil and lunge
+const MOUTHFUL = 4, CHEW = 14; // meat per bite off a body (at size 3.4), and ticks between bites
+const HEAL = 1 / 2400; // how fast the marks of bites close
 const WOUND = 0.12; // share of capacity a wounded prey loses
 // Alarm scent (Schreckstoff): left where a creature was wounded or killed.
 const SCENT_TTL = 150;
@@ -696,6 +712,7 @@ export class World {
     this.rockCols = Math.ceil(this.W / CELL);
     this.marks = []; // notable moments, drawn on the history charts
     this.flags = {}; // one-off milestones already announced
+    this.strikes = []; // recent strikes and how they ended, for the renderer (not saved)
     this.flashes = []; // recent matings, for the renderer (not saved)
     this.scents = []; // alarm scents (not saved)
     this.records = {
@@ -881,6 +898,16 @@ export class World {
     return { x: this.clampX(v.x + Math.cos(aa) * rr), y: this.clampY(v.y + Math.sin(aa) * rr) };
   }
 
+  // The dead leave a body: meat in one piece, eaten bite by bite.
+  leaveBody(c, e) {
+    if (e <= 0) return;
+    const x = this.clampX(c.x), y = this.clampY(c.y);
+    if (this.terrain.sdfAt(x, y) < 2) {
+      this.fields.add('D', x, y, e);
+      return;
+    }
+    this.food.push({ x, y, e, alive: true, t: 4, born: this.tick, id: c.id, e0: e, size: c.size, species: c.species, angle: c.angle, diet: c.genome.diet });
+  }
   // a scrap of meat or a krill, adrift
   spawnPellet(x, y, e, t) {
     x = this.clampX(x);
@@ -998,6 +1025,11 @@ export class World {
       kinClose: 0,
       draft: 0,
       strikeCool: 0,
+      hunt: null, // a strike or a meal under way: { phase, t, o, gain, share, ... }
+      heldBy: null, // whose jaws it is in
+      marks: 0, // bite marks, 0..1 (they heal)
+      snapAt: -1000, snapKind: 0, // its last snap of the jaws: 1 krill, 2 a scrap, 3 a body, 4 a nip in a fight, 5 a bite of something bigger
+      foodKind: 0, foodRate: 0, // what it is grazing (1 plankton, 2 algae, 3 detritus), how fast (0..1)
       temp: genome.tOpt, // water temperature where it is
       toxHere: 0, // toxicity where it is
       heatStress: 0, // how far outside its comfort band
@@ -1107,6 +1139,12 @@ export class World {
 
   die(c, cause) {
     if (c.carrying >= 0) this.dropPebble(c);
+    if (c.hunt) this.endHunt(c);
+    if (c.heldBy) {
+      c.heldBy.hunt = null;
+      c.heldBy.strikeCool = MISS_COOLDOWN;
+      c.heldBy = null;
+    }
     if (cause === 'starved' && c.nausea > 0) cause = 'toxic prey';
     if (c.sick > 0 && cause === 'starved') cause = 'plague';
     else if (cause === 'starved' && this.opts.environment) {
@@ -1144,7 +1182,8 @@ export class World {
       // the body becomes meat (worth most to meat-eaters, rotting after a while), and what it still held, detritus
       if (this.opts.scavenging !== false) {
         const n = Math.round(c.size * 1.2);
-        for (let i = 0; i < n; i++) this.spawnPellet(c.x + gauss(this.rng) * c.radius * 2, c.y + gauss(this.rng) * c.radius * 2, 6, 2);
+        if (this.opts.strikes) this.leaveBody(c, n * 6 * (1 - (c.eatenShare || 0)));
+        else for (let i = 0; i < n; i++) this.spawnPellet(c.x + gauss(this.rng) * c.radius * 2, c.y + gauss(this.rng) * c.radius * 2, 6, 2);
       }
       this.fields.add('D', c.x, c.y, Math.max(0, c.energy) * 0.7);
     }
@@ -1213,8 +1252,9 @@ export class World {
         continue;
       }
       this.currentAt(f.x, f.y);
-      f.x += this.cx * 1.2;
-      f.y += this.cy * 1.2;
+      const adrift = f.t === 4 ? 0.5 : 1.2; // (a whole body is heavier)
+      f.x += this.cx * adrift;
+      f.y += this.cy * adrift;
       if (T.sdfAt(f.x, f.y) < 1) f.alive = false; // washed up on the rocks
       else if (this.rocks.length) this.collideRocks(f, 1); // (it drifts through foliage)
     }
@@ -1280,17 +1320,17 @@ export class World {
     // (half the creatures at a time; a body acts on its last decision in between)
     for (let i = 0; i < cs.length; i++) {
       const c = cs[i];
-      if (!c.alive) continue;
+      if (!c.alive || c.heldBy) continue;
       if (c.fresh || (this.tick + c.id) % every === 0) this.senseAndThink(c, i, every);
       else c.pushX = c.pushY = 0;
     }
-    for (let i = 0; i < cs.length; i++) if (cs[i].alive) this.act(cs[i], i);
+    for (let i = 0; i < cs.length; i++) if (cs[i].alive && !cs[i].heldBy) this.act(cs[i], i);
 
     // reproduction & death
     const n = cs.length;
     for (let i = 0; i < n; i++) {
       const c = cs[i];
-      if (!c.alive) continue;
+      if (!c.alive || c.heldBy) continue;
       c.age++;
       if (this.opts.longLife !== false && c.fed > 0.45 && c.lifespan < c.baseLife * LONG_LIFE) c.lifespan += (c.fed - 0.45) * 2.5; // eating steadily, it ages more slowly
       if (c.energy <= 0) this.die(c, 'starved');
@@ -1796,6 +1836,9 @@ export class World {
     const dmg = Math.min(Math.max(0, o.energy), (this.opts.attackDamage ?? ATTACK_DAMAGE) * s2 * Math.min(2, ratio * ratio) * (1 - ARMOUR_BLOCK * this.armourOf(o)) * (o.cover === 2 ? BUSH_STRIKE : 1));
     o.energy -= dmg;
     o.pain += dmg;
+    c.snapAt = this.tick;
+    c.snapKind = 4;
+    this.jolt(o, dmg);
     this.sting(c, o, dmg);
     this.stats.attacks = (this.stats.attacks || 0) + 1;
     if (this.opts.alarm !== false) this.addScent(o);
@@ -2025,11 +2068,11 @@ export class World {
         for (let k = start[gy * gCols + gx0], e = start[gy * gCols + gx1 + 1]; k < e; k++) {
           const j = items[k];
           const f = food[j];
-          if (!f.alive || !(f.t === 2 ? c.wantsMeat : c.wantsKrill)) continue;
+          if (!f.alive || !(f.t === 3 ? c.wantsKrill : c.wantsMeat)) continue;
           const dx = f.x - x, dy = f.y - y;
           const d2 = dx * dx + dy * dy;
           if (d2 < s2) {
-            dense++;
+            dense += f.t === 4 ? Math.ceil(f.e / 6) : 1;
             if (d2 < best) {
               best = d2;
               bi = j;
@@ -2047,7 +2090,7 @@ export class World {
       inp[1] = (bdx * ch + bdy * sh) / d;
       inp[2] = 1 - d / sense;
       inp[3] = dense > 15 ? 1 : dense / 15;
-      inp[41] = food[bi].t === 2 ? -1 : 0.5;
+      inp[41] = food[bi].t === 3 ? 0.5 : -1;
     } else {
       const { P, A, D, C, R } = this.fields;
       let fx = x / F_CELL - 0.5, fy = y / F_CELL - 0.5;
@@ -2537,10 +2580,13 @@ export class World {
   act(c, idx) {
     const { W, H, terrain: T } = this;
     const had = c.energy + c.gut - c.gain;
+    if (c.marks > 0) c.marks = Math.max(0, c.marks - HEAL);
+    if (c.hunt) this.steerHunt(c);
+    const lunging = c.hunt !== null && c.hunt.phase === HUNT.lunge;
     c.angle += c.turn;
     if (c.angle > Math.PI) c.angle -= TAU;
     else if (c.angle < -Math.PI) c.angle += TAU;
-    const boost = (c.sprinting ? SPRINT_BOOST : 1) * (c.puffed ? PUFF_SLOW : 1) * (c.carrying >= 0 ? 0.85 : 1);
+    const boost = (lunging ? LUNGE : c.sprinting ? SPRINT_BOOST : 1) * (c.puffed ? PUFF_SLOW : 1) * (c.carrying >= 0 ? 0.85 : 1);
     // a spent creature is winded until it has caught its breath (30% of its stamina)
     if (c.sprinting) {
       c.stamina -= SPRINT_DRAIN;
@@ -2557,8 +2603,14 @@ export class World {
     const hy = Math.sin(c.angle);
     c.hx = hx;
     c.hy = hy;
-    c.vx = (c.vx + hx * acc) * 0.9;
-    c.vy = (c.vy + hy * acc) * 0.9;
+    if (lunging) {
+      const v = c.maxSpeed * LUNGE * (c.hunt.t < 2 ? 0.6 : 1);
+      c.vx = hx * v;
+      c.vy = hy * v;
+    } else {
+      c.vx = (c.vx + hx * acc) * 0.9;
+      c.vy = (c.vy + hy * acc) * 0.9;
+    }
     this.currentAt(c.x, c.y);
     let nx = c.x + c.vx + this.cx * 0.5 + (c.pushX || 0), ny = c.y + c.vy + this.cy * 0.5 + (c.pushY || 0);
     const d = T.sdfAt(nx, ny), r = c.radius;
@@ -2700,7 +2752,11 @@ export class World {
     // predation: only when the brain chooses to bite, and a sated predator
     // doesn't kill (no surplus killing)
     const coop = this.opts.coop;
-    if (c.strikeCool > 0) c.strikeCool--;
+    if (this.opts.strikes) {
+      if (c.hunt) this.advanceHunt(c);
+      else if (c.strikeCool > 0) c.strikeCool--;
+      else if (c.bite) this.aim(c, idx);
+    } else if (c.strikeCool > 0) c.strikeCool--;
     else if ((diet > 0.3 || (this.opts.cannibalism !== false && c.energy < c.cap * CANNIBAL_HUNGER)) && c.bite && c.energy < c.cap * this.opts.satiety && c.gut < c.cap * GUT_FULL) {
       const cs = this.creatures;
       this.creatureGrid.query(c.x, c.y, c.radius + 10, (j) => {
@@ -2740,56 +2796,17 @@ export class World {
           }
         }
         if (big && o.puffed && o.size * 1.05 <= c.size) {
-          this.stats.puffSaves = (this.stats.puffSaves || 0) + 1;
-          if (!this.flags.firstPuff) {
-            this.flags.firstPuff = true;
-            const sp = this.species.get(o.species), hunter = this.species.get(c.species);
-            this.mark('milestone', sp.hue, 'puffing up');
-            this.log(`🐡 <b>A milestone:</b> a puffed-up <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> is too big for a <i style="color:hsl(${hunter.hue},60%,65%)">${hunter.name}</i> to swallow.`, 'milestone', { hue: sp.hue, sp: sp.id });
-          }
+          this.puffSaved(c, o);
         }
         // a bigger creature: take a bite (many biters can bring it down)
         if (big) {
           this.biteBig(c, o, diet);
           return;
         }
-        let gain = this.nutrition(o) * Math.pow(kin ? Math.max(diet, 0.4) : diet, this.opts.meatExp ?? 1) * this.opts.meatGain;
-        if (kin) {
-          gain *= CANNIBAL_GAIN; // its own kind is worth less to it
-          // eating your own kind passes on their diseases
-          if (o.parasites > 0.05 && c.parasites < 0.05) this.infect(c, o.pStrain);
-          if (o.sick > 0 && c.sick === 0 && c.immune <= 0) c.sick = PLAGUE_DURATION;
-          this.stats.cannibal = (this.stats.cannibal || 0) + 1;
-          if (!this.flags.firstCannibal) {
-            this.flags.firstCannibal = true;
-            const sp = this.species.get(c.species);
-            this.mark('milestone', sp.hue, 'cannibalism');
-            this.log(`🩸 <b>A milestone:</b> <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> eat one of their own kind, the first cannibalism.`, 'milestone', { hue: sp.hue, sp: sp.id });
-          }
-        }
+        const gain = this.mealOf(c, o, kin);
         this.swallow(c, gain);
         this.fields.add('D', o.x, o.y, (this.nutrition(o) - gain) * 0.5); // the scraps
-        // toxins built up in the prey's body poison whoever eats it
-        const toxic = o.burden * POISON + this.poisonOf(o) * VENOM;
-        if (toxic > 0.01) {
-          const dose = toxic * o.cap;
-          const worst = dose * (1 - c.genome.tox);
-          c.energy -= worst;
-          c.pain += worst;
-          if (worst > 1) c.nausea = NAUSEA;
-          if (worst > 8 && this.poisonOf(o) > 0.3 && !this.flags.firstVenom) {
-            this.flags.firstVenom = true;
-            const sp = this.species.get(o.species);
-            this.mark('milestone', sp.hue, 'poison evolves');
-            this.log(`☠ <b>A milestone:</b> <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> have evolved poison: a predator that eats one is sickened.`, 'milestone', { hue: sp.hue, sp: sp.id });
-          }
-          if (worst > 8 && o.burden > 0.1 && !this.flags.firstPoison) {
-            this.flags.firstPoison = true;
-            const sp = this.species.get(o.species);
-            this.mark('milestone', sp.hue, 'poisonous prey');
-            this.log(`☠ <b>A milestone:</b> eating <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> poisons a predator. Toxins build up in creatures that live in polluted water.`, 'milestone', { hue: sp.hue, sp: sp.id });
-          }
-        }
+        this.poisoned(c, o);
         if (this.tick <= c.lurkUntil) this.ambushed(c, o);
         if (o.covered) this.stats.killsInCover = (this.stats.killsInCover || 0) + 1;
         c.kills++;
@@ -2872,6 +2889,300 @@ export class World {
     }
   }
 
+  // What a whole prey is worth to its eater (and what else it catches from its own kind).
+  mealOf(c, o, kin) {
+    const diet = c.genome.diet;
+    let gain = this.nutrition(o) * Math.pow(kin ? Math.max(diet, 0.4) : diet, this.opts.meatExp ?? 1) * this.opts.meatGain;
+    if (kin) {
+      gain *= CANNIBAL_GAIN; // its own kind is worth less to it
+      // eating your own kind passes on their diseases
+      if (o.parasites > 0.05 && c.parasites < 0.05) this.infect(c, o.pStrain);
+      if (o.sick > 0 && c.sick === 0 && c.immune <= 0) c.sick = PLAGUE_DURATION;
+      this.stats.cannibal = (this.stats.cannibal || 0) + 1;
+      if (!this.flags.firstCannibal) {
+        this.flags.firstCannibal = true;
+        const sp = this.species.get(c.species);
+        this.mark('milestone', sp.hue, 'cannibalism');
+        this.log(`🩸 <b>A milestone:</b> <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> eat one of their own kind, the first cannibalism.`, 'milestone', { hue: sp.hue, sp: sp.id });
+      }
+    }
+    return gain;
+  }
+
+  poisoned(c, o) {
+    // toxins built up in the prey's body poison whoever eats it
+    const toxic = o.burden * POISON + this.poisonOf(o) * VENOM;
+    if (toxic > 0.01) {
+      const dose = toxic * o.cap;
+      const worst = dose * (1 - c.genome.tox);
+      c.energy -= worst;
+      c.pain += worst;
+      if (worst > 1) c.nausea = NAUSEA;
+      if (worst > 8 && this.poisonOf(o) > 0.3 && !this.flags.firstVenom) {
+        this.flags.firstVenom = true;
+        const sp = this.species.get(o.species);
+        this.mark('milestone', sp.hue, 'poison evolves');
+        this.log(`☠ <b>A milestone:</b> <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> have evolved poison: a predator that eats one is sickened.`, 'milestone', { hue: sp.hue, sp: sp.id });
+      }
+      if (worst > 8 && o.burden > 0.1 && !this.flags.firstPoison) {
+        this.flags.firstPoison = true;
+        const sp = this.species.get(o.species);
+        this.mark('milestone', sp.hue, 'poisonous prey');
+        this.log(`☠ <b>A milestone:</b> eating <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> poisons a predator. Toxins build up in creatures that live in polluted water.`, 'milestone', { hue: sp.hue, sp: sp.id });
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------- the strike
+  // Choose whom to strike: the nearest it may eat (or bite) that is within
+  // reach, in sight and roughly ahead. The rules of who eats whom are the same
+  // as ever; the brain has already chosen to bite.
+  aim(c, idx) {
+    const starved = this.opts.cannibalism !== false && c.energy < c.cap * CANNIBAL_HUNGER;
+    const diet = c.genome.diet;
+    if (!(diet > 0.3 || starved) || c.energy >= c.cap * this.opts.satiety || c.gut >= c.cap * GUT_FULL || c.stamina < 0.08) return;
+    const cs = this.creatures, reach = c.radius * STRIKE_REACH, kinRule = this.opts.kinHunger !== false, sense = c.genome.sense;
+    let best = Infinity, pick = null, pickBig = false;
+    this.creatureGrid.query(c.x, c.y, c.radius + reach + 8, (j) => {
+      if (j === idx) return;
+      const o = cs[j];
+      if (!o.alive || o.heldBy) return;
+      const dx = o.x - c.x, dy = o.y - c.y, d = Math.sqrt(dx * dx + dy * dy), gap = d - c.radius - o.radius;
+      if (gap > reach || gap >= best) return;
+      const kin = o.species === c.species;
+      if (kin && kinRule && !starved) return;
+      const big = o.look * 1.05 > c.size; // (puffed up, it is too big to swallow)
+      if (diet <= 0.3 && !(kin && !big)) return; // a starving grazer can only eat a smaller member of its own kind
+      if (big && ((kin && kinRule) || this.opts.swarms === false)) return;
+      if (gap > 4 && d > sense * o.vis) return; // hidden
+      if (dx * c.hx + dy * c.hy < d * (gap < 3 ? -0.2 : STRIKE_CONE)) return;
+      best = gap;
+      pick = o;
+      pickBig = big;
+    });
+    if (!pick) return;
+    c.hunt = { phase: HUNT.coil, t: 0, wait: pickBig ? COIL_BIG : COIL, o: pick, near: Infinity, gain: 0, share: 0, hold: 0, slip: 0, rate: 0, lurked: this.tick <= c.lurkUntil };
+    this.stats.strikes = (this.stats.strikes || 0) + 1;
+  }
+
+  // Its body obeys the strike, not the brain: braking and bending while it
+  // coils, all but straight ahead in the lunge, slow with prey in its jaws.
+  steerHunt(c) {
+    const h = c.hunt, o = h.o;
+    c.sprinting = false;
+    if (h.phase === HUNT.hold) {
+      c.thrust *= 0.4;
+      c.turn *= 0.4;
+      return;
+    }
+    const lead = h.phase === HUNT.coil ? h.wait - h.t + 3 : 2;
+    const dx = o.x + o.vx * lead - c.x, dy = o.y + o.vy * lead - c.y;
+    let turn = Math.atan2(dy, dx) - c.angle;
+    turn -= TAU * Math.round(turn / TAU);
+    if (h.phase === HUNT.coil) {
+      c.thrust = 0.05;
+      c.vx *= 0.82;
+      c.vy *= 0.82;
+      const most = 0.2 * (this.opts.agility !== false ? c.agility : 1);
+      c.turn = clamp(turn * 0.45, -most, most);
+    } else {
+      c.thrust = 1;
+      c.turn = clamp(turn, -LUNGE_TURN, LUNGE_TURN);
+    }
+  }
+
+  // How far the hunter's jaws are from the prey's body (0 or less: they have it).
+  jawGap(c, o) {
+    let best = Infinity;
+    const hx = Math.cos(c.angle), hy = Math.sin(c.angle), ox = Math.cos(o.angle), oy = Math.sin(o.angle);
+    for (let k = -2; k <= 2; k++) {
+      const s = k * 0.65 * o.radius;
+      const dx = o.x + ox * s - c.x, dy = o.y + oy * s - c.y;
+      const along = clamp(dx * hx + dy * hy, c.radius * 0.5, c.radius * MOUTH);
+      const ex = dx - hx * along, ey = dy - hy * along, d = Math.sqrt(ex * ex + ey * ey);
+      if (d < best) best = d;
+    }
+    return best - o.radius * 0.5 - c.radius * 0.35 - 1;
+  }
+
+  advanceHunt(c) {
+    const h = c.hunt, o = h.o;
+    if (h.phase === HUNT.hold) return this.advanceMeal(c);
+    if (!o.alive || o.heldBy) {
+      c.hunt = null;
+      c.strikeCool = BITE_COOLDOWN;
+      return;
+    }
+    h.t++;
+    if (h.phase === HUNT.coil) {
+      if (h.t < h.wait) return;
+      const far = Math.hypot(o.x - c.x, o.y - c.y) - c.radius - o.radius;
+      if (far > c.radius * STRIKE_REACH * 1.6) {
+        // it got away before the lunge
+        c.hunt = null;
+        c.strikeCool = BITE_COOLDOWN;
+        return;
+      }
+      h.phase = HUNT.lunge;
+      h.t = 0;
+      return;
+    }
+    c.stamina = Math.max(0, c.stamina - SPRINT_DRAIN * 2);
+    const gap = this.jawGap(c, o);
+    if (gap <= 0) return this.contact(c, o);
+    h.near = Math.min(h.near, gap);
+    if (h.t >= LUNGE_TICKS || (h.t > 2 && (o.x - c.x) * c.hx + (o.y - c.y) * c.hy < 0)) this.missed(c, o, h.near < c.radius * 0.6);
+  }
+
+  // the jaws snap shut on nothing; a near miss still tears the prey
+  missed(c, o, torn) {
+    c.hunt = null;
+    if (o.sprinting) this.outran(c, o);
+    if (torn) this.wound(c, o);
+    else {
+      c.strikeCool = MISS_COOLDOWN;
+      o.pain += o.cap * 0.05; // a narrow escape hurts, so the prey can learn from it
+      this.stats.misses = (this.stats.misses || 0) + 1;
+      if (this.opts.alarm !== false) this.addScent(o);
+    }
+    this.noteStrike(torn ? 'graze' : 'miss', c, o);
+  }
+
+  contact(c, o) {
+    const h = c.hunt, big = o.look * 1.05 > c.size;
+    // a tight school confuses the attacker
+    if (this.opts.coop && this.opts.confusion !== false && o.kinClose > 0 && this.rng() * (1 + CONFUSION * o.kinClose) > 1) return this.missed(c, o, false);
+    // plates turn teeth away, and a thicket gets in the way
+    if (this.opts.escape !== false && this.rng() > (this.opts.strikeSure ?? 0.9) * (1 - ARMOUR_DODGE * this.armourOf(o)) * (o.cover === 2 ? BUSH_STRIKE : 1)) return this.missed(c, o, true);
+    if (big) {
+      if (o.puffed && o.size * 1.05 <= c.size) this.puffSaved(c, o);
+      c.hunt = null;
+      this.noteStrike('bite', c, o);
+      this.biteBig(c, o, c.genome.diet);
+      c.strikeCool = BITE_REST;
+      // it rebounds off the bigger body
+      c.vx = -c.hx * c.maxSpeed * 0.7;
+      c.vy = -c.hy * c.maxSpeed * 0.7;
+      return;
+    }
+    if (o.hunt) this.endHunt(o);
+    if (o.carrying >= 0) this.dropPebble(o);
+    const q = o.size / c.size, room = clamp((q - GULP) / (0.95 - GULP), 0, 1);
+    h.phase = HUNT.hold;
+    h.t = 0;
+    h.hold = q < GULP ? 0 : Math.round(8 + 22 * room);
+    // the chance to wriggle free, spread over the struggle: a big, fit prey has the best one
+    const fit = 0.4 + 0.6 * clamp(o.energy / (o.cap * 0.6), 0, 1) * (0.5 + 0.5 * o.stamina);
+    h.slip = q < GULP || this.opts.escape === false ? 0 : (STRUGGLE * (0.35 + 0.65 * room) * fit) / h.hold;
+    h.rate = 1 / (q < GULP ? 7 : 14 + 26 * room);
+    h.share = 0;
+    o.heldBy = c;
+    c.vx *= 0.35;
+    c.vy *= 0.35;
+    this.noteStrike(q < GULP ? 'gulp' : 'seize', c, o);
+    this.carry(c, o);
+  }
+
+  // Prey in the jaws: first it struggles, then it goes down, head first.
+  advanceMeal(c) {
+    const h = c.hunt, o = h.o;
+    h.t++;
+    if (h.t <= h.hold) {
+      if (this.rng() < h.slip) {
+        this.endHunt(c);
+        this.wound(c, o);
+        o.vx = -c.hy * o.maxSpeed * 1.4 + c.hx * o.maxSpeed;
+        o.vy = c.hx * o.maxSpeed * 1.4 + c.hy * o.maxSpeed;
+        this.stats.brokeFree = (this.stats.brokeFree || 0) + 1;
+        this.noteStrike('free', c, o);
+        return;
+      }
+    } else {
+      if (h.share === 0) h.gain = this.mealOf(c, o, o.species === c.species);
+      const part = Math.min(h.rate, 1 - h.share);
+      h.share += part;
+      this.swallow(c, h.gain * part);
+      if (h.share > 1 - 1e-9) {
+        c.hunt = null;
+        o.heldBy = null;
+        c.strikeCool = BITE_COOLDOWN;
+        this.fields.add('D', o.x, o.y, (this.nutrition(o) - h.gain) * 0.5); // the scraps
+        this.poisoned(c, o);
+        if (h.lurked) this.ambushed(c, o);
+        if (o.covered) this.stats.killsInCover = (this.stats.killsInCover || 0) + 1;
+        c.kills++;
+        this.stats.kills++;
+        this.die(o, 'eaten');
+        return;
+      }
+    }
+    this.carry(c, o);
+  }
+
+  // held prey goes where the jaws go, and is turned head first
+  carry(c, o) {
+    const h = c.hunt, out = c.radius * MOUTH + o.radius * 1.5 * (1 - 2 * h.share);
+    let turn = c.angle + Math.PI - o.angle;
+    turn -= TAU * Math.round(turn / TAU);
+    o.angle += turn * (h.hold ? 0.12 : 0.3);
+    o.angle -= TAU * Math.round(o.angle / TAU);
+    o.hx = Math.cos(o.angle);
+    o.hy = Math.sin(o.angle);
+    o.vx = c.vx;
+    o.vy = c.vy;
+    o.phase += 0.7;
+    o.thrust = 1;
+    const x = this.clampX(c.x + Math.cos(c.angle) * out), y = this.clampY(c.y + Math.sin(c.angle) * out);
+    if (this.terrain.sdfAt(x, y) > 1) {
+      o.x = x;
+      o.y = y;
+    } else {
+      o.x = c.x;
+      o.y = c.y;
+    }
+  }
+
+  // A strike or meal is cut short. Prey already on its way down does not survive it.
+  endHunt(c) {
+    const h = c.hunt;
+    c.hunt = null;
+    if (!h || h.phase !== HUNT.hold) return;
+    const o = h.o;
+    o.heldBy = null;
+    c.strikeCool = MISS_COOLDOWN;
+    if (h.share > 0.3 && o.alive && c.alive) {
+      this.stats.kills++;
+      c.kills++;
+      o.eatenShare = h.share;
+      this.die(o, 'mobbed');
+    }
+  }
+
+  // a blow in the middle of a meal can make a hunter drop its prey
+  jolt(o, blow) {
+    if (o.hunt && o.hunt.phase === HUNT.hold && blow > o.cap * DROP_BITE) {
+      const prey = o.hunt.o;
+      this.endHunt(o);
+      this.stats.dropped = (this.stats.dropped || 0) + 1;
+      this.noteStrike('free', o, prey);
+    }
+  }
+
+  noteStrike(kind, c, o) {
+    this.strikes.push({ kind, x: o.x, y: o.y, tick: this.tick, by: c.id, of: o.id, r: o.radius, sp: o.species, a: c.angle });
+    if (this.strikes.length > 80) this.strikes.shift();
+  }
+
+  puffSaved(c, o) {
+    this.stats.puffSaves = (this.stats.puffSaves || 0) + 1;
+    if (!this.flags.firstPuff) {
+      this.flags.firstPuff = true;
+      const sp = this.species.get(o.species), hunter = this.species.get(c.species);
+      this.mark('milestone', sp.hue, 'puffing up');
+      this.log(`🐡 <b>A milestone:</b> a puffed-up <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> is too big for a <i style="color:hsl(${hunter.hue},60%,65%)">${hunter.name}</i> to swallow.`, 'milestone', { hue: sp.hue, sp: sp.id });
+    }
+  }
+
   // Feeding. Its mouth takes in what is in the water around it: plankton as it
   // swims through it, algae and detritus off the floor (best when it is not
   // rushing). Meat and krill are swallowed whole on touch.
@@ -2879,6 +3190,8 @@ export class World {
     const F = this.fields;
     const k = F.index(c.x, c.y);
     const v = Math.sqrt(c.vx * c.vx + c.vy * c.vy);
+    c.foodRate = 0;
+    if (c.hunt) return; // (its jaws are busy)
     if (c.energy < c.cap && F.water[k]) {
       const slow = 1 - 0.5 * Math.min(1, v / c.maxSpeed);
       const p = F.P[k], a = F.A[k], d = F.D[k];
@@ -2901,6 +3214,8 @@ export class World {
         c.gain += got;
         c.energy = Math.min(c.cap, c.energy + got);
         c.eaten += all;
+        c.foodKind = ip >= ia ? (ip >= id ? 1 : 3) : ia >= id ? 2 : 3;
+        c.foodRate = all / (all + 0.012 * c.size);
         if (this.opts.redTides && ip > 0 && c.kP > 0) this.redTide(c, ip);
       }
     }
@@ -2913,7 +3228,13 @@ export class World {
         const f = food[fg.items[q]];
         if (!f.alive) continue;
         const dx = f.x - c.x, dy = f.y - c.y;
+        if (f.t === 4) {
+          this.gnaw(c, f, dx * dx + dy * dy);
+          continue;
+        }
         if (dx * dx + dy * dy >= reach * reach) continue;
+        c.snapAt = this.tick;
+        c.snapKind = f.t === 3 ? 1 : 2;
         f.alive = false;
         c.eaten += f.e;
         // meat is worth far more to a meat-eater than to a grazer; krill, small prey, to
@@ -2924,6 +3245,31 @@ export class World {
         F.add('D', c.x, c.y, Math.max(0, f.e - got));
       }
     }
+  }
+
+  // A whole body is eaten bite by bite, by all who gather round it and like meat.
+  gnaw(c, f, d2) {
+    if (!c.wantsMeat || c.gut > c.cap * 0.6) return;
+    const r = c.radius * 1.3 + f.size + 1;
+    if (d2 >= r * r) return;
+    // it stays with its mouth at the body, not on top of it
+    c.vx *= 0.75;
+    c.vy *= 0.75;
+    if (d2 < c.radius * c.radius * 1.7) {
+      c.vx -= c.hx * c.maxSpeed * 0.12;
+      c.vy -= c.hy * c.maxSpeed * 0.12;
+    }
+    if (c.strikeCool > 0) return;
+    const bite = Math.min(f.e, MOUTHFUL * Math.pow(c.size / 3.4, 1.5));
+    f.e -= bite;
+    if (f.e < 0.5) f.alive = false;
+    c.eaten += bite;
+    c.strikeCool = CHEW;
+    c.snapAt = this.tick;
+    c.snapKind = 3;
+    const got = bite * (0.25 + 1.5 * Math.pow(c.genome.diet, this.opts.meatExp ?? 1));
+    this.swallow(c, got);
+    this.fields.add('D', f.x, f.y, Math.max(0, bite - got));
   }
 
   // Meat goes into the gut, and from there into the body over time.
@@ -3093,6 +3439,10 @@ export class World {
     const dmg = Math.min(Math.max(0, o.energy), BITE_DAMAGE * c.size * c.size * (1 - ARMOUR_BLOCK * this.armourOf(o)) * (o.cover === 2 ? BUSH_STRIKE : 1));
     o.energy -= dmg;
     o.pain += dmg;
+    o.marks = Math.min(1, o.marks + (1.5 * dmg) / o.cap);
+    c.snapAt = this.tick;
+    c.snapKind = 5;
+    this.jolt(o, dmg);
     const got = dmg * Math.pow(diet, this.opts.meatExp ?? 1) * this.opts.meatGain;
     this.swallow(c, got);
     this.sting(c, o, dmg);
@@ -3120,6 +3470,7 @@ export class World {
     const hurt = o.cap * WOUND * (1 - ARMOUR_BLOCK * this.armourOf(o));
     o.energy -= hurt;
     o.pain += hurt + o.cap * 0.05;
+    o.marks = Math.min(1, o.marks + 0.35);
     this.sting(c, o, hurt);
     // the attacker still takes a bite of flesh
     if (this.opts.woundBite !== false) {
@@ -3755,7 +4106,9 @@ export class World {
     const r1 = (v) => Math.round(v * 10) / 10;
     const r4 = (v) => Math.round(v * 10000) / 10000;
     const food = [];
-    for (const f of this.food) if (f.alive) food.push(r1(f.x), r1(f.y), r1(f.e), f.t, f.born);
+    const bodies = [];
+    for (const f of this.food) if (f.alive && f.t === 4) bodies.push([r1(f.x), r1(f.y), r1(f.e), f.born, f.id, r1(f.e0), r4(f.size), f.species, r4(f.angle), r4(f.diet)]);
+    for (const f of this.food) if (f.alive && f.t !== 4) food.push(r1(f.x), r1(f.y), r1(f.e), f.t, f.born);
     return {
       v: SAVE_VERSION,
       seed: this.seed,
@@ -3786,6 +4139,7 @@ export class World {
       whales: this.whales,
       nextWhale: this.nextWhale,
       food,
+      bodies,
       fields: this.fields.serialize(),
       // species records without their per-tick scratch fields (_n, _diet...), numbers rounded
       species: [...this.species.values()].map(({ rep, ...s }) => {
@@ -3800,6 +4154,7 @@ export class World {
         id: c.id, size: r4(c.size), x: r1(c.x), y: r1(c.y), angle: r4(c.angle), energy: r4(c.energy), age: c.age, lifespan: r1(c.lifespan), baseLife: r1(c.baseLife ?? c.lifespan), sick: c.sick, immune: c.immune,
         gen: c.gen, species: c.species, parentId: c.parentId, children: c.children, kills: c.kills, eaten: c.eaten,
         seeking: c.seeking, moodFor: c.moodFor, burden: r4(c.burden), gut: r4(c.gut), learned: c.w !== c.genome.w ? f32ToB64(Float32Array.from(PLASTIC, (i) => c.w[i])) : null, trace: c.trace ? f32ToB64(c.trace) : null, parasites: r4(c.parasites), pStrain: c.pStrain, sexSign: c.sexSign, mateId: c.mateId,
+        marks: c.marks > 0 ? r4(c.marks) : undefined, hunt: c.hunt && c.hunt.o.alive ? { ...c.hunt, o: c.hunt.o.id, near: Math.min(1e6, c.hunt.near) } : undefined,
       })),
     };
   }
@@ -3828,6 +4183,7 @@ export class World {
     for (let i = 0; i < o.rocks.length; i += 3) w.rocks.push({ x: o.rocks[i], y: o.rocks[i + 1], r: o.rocks[i + 2] });
     w.rebuildRocks();
     for (let i = 0; i < o.food.length; i += 5) w.food.push({ x: o.food[i], y: o.food[i + 1], e: o.food[i + 2], alive: true, t: o.food[i + 3], born: o.food[i + 4] });
+    for (const [x, y, e, born, id, e0, size, species, angle, diet] of o.bodies || []) w.food.push({ x, y, e, alive: true, t: 4, born, id, e0, size, species, angle, diet });
     w.fields.restore(o.fields);
     w.blooms = o.blooms.map((b) => ({ ...b }));
     w.kelp = o.kelp.map((k) => ({ ...k }));
@@ -3849,6 +4205,7 @@ export class World {
       const sp = w.species.get(c.species);
       const cr = w.spawnCreature(decodeGenome(c.g), { ...c, species: sp });
       cr.id = c.id;
+      cr.marks = c.marks ?? 0;
       if (c.learned) {
         const lw = b64ToF32(c.learned);
         if (lw.length === PLASTIC.length) {
@@ -3859,6 +4216,15 @@ export class World {
         }
       }
     }
+    // strikes and meals that were under way
+    const byId = new Map(w.creatures.map((c) => [c.id, c]));
+    o.creatures.forEach((c, i) => {
+      const prey = c.hunt && byId.get(c.hunt.o);
+      if (!prey) return;
+      const cr = w.creatures[i];
+      cr.hunt = { ...c.hunt, o: prey };
+      if (cr.hunt.phase === HUNT.hold) prey.heldBy = cr;
+    });
     w.nextId = o.nextId;
     w.updateSpecies();
     w.rebuildSmell();

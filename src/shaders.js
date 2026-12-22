@@ -98,12 +98,14 @@ in vec4 aBase;   // colour, opacity
 in vec4 aMark;   // colour of the markings, glow
 in vec4 aState;  // poison, armour, sickness, energy
 in vec4 aMore;   // puffed, eyes, parasites, slow clock
+in vec4 aHunt;   // jaws open, bent to strike, share swallowed, where its meal is
+in vec4 aWear;   // size of that meal, bite marks, limp, of the dead: share left (of the living: 2 + a seed)
 uniform float uShadow;
 out vec4 vP;     // part, u, v, side
 out vec2 vOff;   // px across the body from its midline, half-width there
 out vec2 vN;     // across the body, on screen
 out vec2 vWp;
-flat out vec4 fForm, fLook, fBase, fMark, fState, fMore;
+flat out vec4 fForm, fLook, fBase, fMark, fState, fMore, fHunt, fWear;
 flat out vec2 fSize; // radius, length (px)
 vec2 J[7];
 bool eel;
@@ -124,14 +126,21 @@ vec2 mid(float s) {
   // sideways amplitude measured on real fish: least behind the head, growing to the tail
   float A = eel ? 0.03 + 0.085 * s : 0.02 - 0.0825 * s + 0.1625 * s * s;
   vec2 t = normalize(curve(s + 0.05) - curve(s - 0.05) + 1e-5);
-  return curve(s) + vec2(-t.y, t.x) * A * wavA * L * sin(aS3.w - s * wavK);
+  // coiled to strike, the body is drawn into an S
+  float S = aHunt.y * 0.13 * sin(6.2831853 * (s * 0.95 - 0.06)) * (aLook.w > 0.5 ? 1.0 : -1.0);
+  return curve(s) + vec2(-t.y, t.x) * L * (A * wavA * sin(aS3.w - s * wavK) + S);
 }
-float halfWidth(float s, float diet, float W0) {
+float slim(float s, float diet, float W0) {
   float peak = mix(0.32, 0.27, diet);
   float x = clamp(s, 0.0, 1.0);
   if (x < peak) { float q = x / peak; return W0 * pow(max(0.0, 1.0 - (1.0 - q) * (1.0 - q)), mix(0.5, 0.72, diet)); }
   float q = (x - peak) / (1.0 - peak);
   return W0 * mix(1.0, eel ? 0.3 : 0.17, q * q * (1.9 - 0.9 * q));
+}
+// open jaws spread, and a meal bulges on its way down
+float halfWidth(float s, float diet, float W0) {
+  float b = (s - aHunt.w) / 0.1;
+  return slim(s, diet, W0) * (1.0 + 0.6 * aWear.x * exp(-b * b)) + aHunt.x * W0 * 0.46 * (1.0 - smoothstep(0.0, 0.2, s));
 }
 void main() {
   J[0] = aS0.xy; J[1] = aS0.zw; J[2] = aS1.xy; J[3] = aS1.zw; J[4] = aS2.xy; J[5] = aS2.zw; J[6] = aS3.xy;
@@ -140,7 +149,7 @@ void main() {
   L = 0.001;
   for (int i = 0; i < 6; i++) L += distance(J[i], J[i + 1]);
   wavK = 6.2831853 / (eel ? 0.72 : 1.05);
-  wavA = eel ? 0.45 + 0.75 * effort : 0.28 + 1.0 * effort;
+  wavA = (eel ? 0.45 + 0.75 * effort : 0.28 + 1.0 * effort) * (1.0 - 0.94 * aWear.z);
   float puff = aMore.x;
   float W0 = r * mix(0.56, 0.42, diet) * aLook.x * mix(1.0, 1.55, puff) * (eel ? 0.62 : 1.0);
   float part = aMesh.x, u = aMesh.y, v = aMesh.z, side = aMesh.w;
@@ -187,7 +196,7 @@ void main() {
   vOff = vec2(off, w);
   vN = nrm;
   vWp = worldOf(pos);
-  fForm = aForm; fLook = aLook; fBase = aBase; fMark = aMark; fState = aState; fMore = aMore;
+  fForm = aForm; fLook = aLook; fBase = aBase; fMark = aMark; fState = aState; fMore = aMore; fHunt = aHunt; fWear = aWear;
   fSize = vec2(r, L);
   gl_Position = clip(pos);
 }`;
@@ -197,7 +206,7 @@ in vec4 vP;
 in vec2 vOff;
 in vec2 vN;
 in vec2 vWp;
-flat in vec4 fForm, fLook, fBase, fMark, fState, fMore;
+flat in vec4 fForm, fLook, fBase, fMark, fState, fMore, fHunt, fWear;
 flat in vec2 fSize;
 uniform float uShadow;
 out vec4 o;
@@ -208,6 +217,37 @@ void main() {
   float sick = fState.z, poison = fState.x, armour = fState.y;
   vec3 light = lightAt(vWp);
   vec3 col;
+  float limp = fWear.z, flesh = 0.0, bone = 0.0;
+  // what is already down a hunter's throat
+  if (fHunt.z > 0.001) {
+    float s = vP.x < 0.5 ? u : vP.x < 1.5 ? 0.94 + u * 0.3 : (vP.x < 2.5 ? 0.27 : 0.58) + u * 0.22;
+    a *= clamp((s - fHunt.z) * L + 0.5, 0.0, 1.0);
+  }
+  // bites taken out of it
+  bool dead = fWear.w < 1.5;
+  float eaten = dead ? 1.0 - fWear.w : fWear.y;
+  if (vP.x < 0.5 && eaten > 0.02 && r > 1.6) {
+    float who = dead ? fHunt.w : fWear.w, w = max(vOff.y, 0.01), ragged = (vnoise(vec2(u * L, vOff.x) / r * 3.1 + who * 31.0) - 0.5) * r * 0.22;
+    float hole = -1e3;
+    for (int i = 0; i < 7; i++) {
+      float fi = float(i), h1 = hash(vec2(fi, who * 91.0)), h2 = hash(vec2(fi + 11.0, who * 57.0));
+      float grown = smoothstep(0.0, 0.3, eaten * 1.3 - (fi + h2) / 7.0);
+      if (grown <= 0.0) continue;
+      vec2 at = vec2((u - 0.24 - 0.62 * h1) * L, vOff.x - (h2 > 0.5 ? 1.0 : -1.0) * w * 1.05);
+      hole = max(hole, r * (dead ? 0.42 : 0.26) * grown - length(at * vec2(0.8, 1.0)) + ragged * grown);
+    }
+    if (dead) {
+      // toward the end only the head, the backbone and the ribs are left
+      float bare = smoothstep(0.35, 0.95, eaten) * smoothstep(0.17, 0.25, u);
+      hole = max(hole, abs(vOff.x) - w * (1.08 - 1.08 * bare) + ragged * bare * 0.8 - (1.0 - step(0.01, bare)) * 1e3);
+      float rib = smoothstep(0.42, 0.3, abs(fract(u * 15.0 - abs(vOff.x) / w * 0.35) - 0.5) * 2.0) * step(abs(vOff.x), w * 0.62) * step(u, 0.72);
+      bone = max(rib * 0.85, 1.0 - smoothstep(0.05 * r, 0.05 * r + 1.0, abs(vOff.x) - 0.3)) * step(0.17, u);
+      bone *= clamp(hole + 0.5, 0.0, 1.0);
+    }
+    flesh = smoothstep(-r * 0.17 - 0.6, -0.2, hole);
+    a *= max(clamp(0.5 - hole, 0.0, 1.0), bone);
+  }
+  if (a < 0.004) discard;
   if (vP.x > 0.5) {
     // fins: thin, translucent, with rays
     float edge, T;
@@ -283,6 +323,9 @@ void main() {
     if (fMore.z > 0.25) col = mix(col, vec3(0.13, 0.09, 0.06), 0.75 * close * smoothstep(0.80 - 0.1 * fMore.z, 0.86, vnoise(bp * 4.6 + 40.0)));
     // tiny in the distance, a fish is a glint: brighter and simpler
     col = mix(mix(base, vec3(1.0), 0.3) * 1.12, col, smoothstep(1.8, 4.5, r));
+    if (limp > 0.0) col = mix(col, mix(vec3(dot(col, vec3(0.3, 0.55, 0.15))), vec3(0.62, 0.64, 0.6), 0.35), 0.55 * limp);
+    if (flesh > 0.0) col = mix(col, vec3(0.62, 0.27, 0.25) * (0.8 + 0.4 * n), 0.8 * flesh);
+    if (bone > 0.0) col = mix(col, vec3(0.86, 0.83, 0.74), bone);
     // the hungry fade
     col = mix(vec3(dot(col, vec3(0.3, 0.55, 0.15))) * 0.8, col, 0.5 + 0.5 * smoothstep(0.02, 0.4, fState.w));
     col *= light;
@@ -290,6 +333,12 @@ void main() {
     float sp = pow(max(0.0, dot(N, normalize(vec3(-0.32, -0.45, 1.25)))), 34.0);
     col += vec3(0.85, 0.95, 1.0) * sp * 0.24 * close * (0.35 + 0.65 * uLight) * (0.7 + 0.6 * n) * smoothstep(0.03, 0.2, u);
     col += vec3(0.16, 0.42, 0.5) * pow(1.0 - nz, 2.0) * 0.42 * (0.4 + 0.6 * uLight);
+    // between open jaws, the dark of the throat
+    if (fHunt.x > 0.03) {
+      float gape = 0.86 * fHunt.x * (1.0 - u / 0.15), in_ = clamp((gape - aq) * w + 0.5, 0.0, 1.0) * step(u, 0.15);
+      a *= 1.0 - in_ * clamp((0.035 - u) * L + 0.5, 0.0, 1.0);
+      col = mix(col, vec3(0.16, 0.05, 0.06) * (0.4 + 0.6 * light), in_ * 0.92);
+    }
     // eyes
     if (r > 2.2) {
       float er = max(0.75, r * (0.088 + 0.045 * fMore.y));
@@ -297,7 +346,7 @@ void main() {
       float d = length(e);
       float on = smoothstep(2.2, 3.4, r);
       col = mix(col, mix(vec3(0.95, 0.9, 0.72), base, 0.25) * light, on * clamp(er * 1.35 - d + 0.5, 0.0, 1.0) * smoothstep(4.0, 6.0, r));
-      col = mix(col, vec3(0.02, 0.035, 0.05), on * clamp(er - d + 0.5, 0.0, 1.0));
+      col = mix(col, mix(vec3(0.02, 0.035, 0.05), vec3(0.55, 0.6, 0.6) * light, limp * 0.75), on * clamp(er - d + 0.5, 0.0, 1.0));
       col += vec3(0.9) * clamp(er * 0.34 - length(e - vec2(-er * 0.3, er * 0.3)) + 0.4, 0.0, 1.0) * smoothstep(6.0, 9.0, r);
     }
   }

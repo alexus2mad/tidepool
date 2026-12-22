@@ -15,6 +15,11 @@ const basin = (seed, opts = {}, more) => {
   w.tick = Math.round(w.opts.dayLength / 4); // (at noon, when eyes see furthest)
   return w;
 };
+// a strike and the meal after it take a while: coil, lunge, struggle, swallow
+const HUNT_TICKS = 90;
+const hunt = (w, prey, ticks = HUNT_TICKS) => {
+  for (let i = 0; i < ticks && prey.alive; i++) w.step();
+};
 // a sea that starts with a crowd of first cells, so that short tests have life to look at
 const CROWD = { originCells: 60 };
 
@@ -290,10 +295,10 @@ part('poison', () => {
     pg.diet = 0.05;
     pg.size = 2.5;
     pg.poison = poison;
-    const h = P.spawnCreature(hg, { x: 400, y: 400, energy: 60 });
+    const h = P.spawnCreature(hg, { x: 400, y: 400, energy: 60, angle: 0 });
     const p = P.spawnCreature(pg, { x: 404, y: 400 });
     const e0 = h.energy;
-    P.step();
+    hunt(P, p);
     return { ate: !p.alive, gain: h.energy + h.gut - e0 };
   };
   const clean = meal(0), toxic = meal(1);
@@ -374,10 +379,10 @@ part('social choices', () => {
       ag.size = 5;
       bg.diet = 0.05;
       bg.size = 2.5;
-      const a = P.spawnCreature(ag, { x: 400, y: 400 });
+      const a = P.spawnCreature(ag, { x: 400, y: 400, angle: 0 });
       if (hungry) a.energy = a.cap * 0.1;
       const b = P.spawnCreature(bg, { x: 404, y: 400, species: P.species.get(a.species) });
-      P.step();
+      hunt(P, b);
       return !b.alive;
     });
   check('only hunger forces a hunter to eat its own kind (and then its brain decides)', !kinMeal(true, false) && kinMeal(true, true) && kinMeal(false, false));
@@ -478,11 +483,11 @@ part('hunger', () => {
     pg.w.fill(0);
     pg.diet = 0.9;
     pg.size = 3;
-    const h = P.spawnCreature(hg, { x: 400, y: 400 });
+    const h = P.spawnCreature(hg, { x: 400, y: 400, angle: 0 });
     h.energy = h.cap * 0.1; // (only hunger forces a meal of its own kind)
     const p = P.spawnCreature(pg, { x: 405, y: 400, energy: 20, ...(sameSpecies ? { species: P.species.get(h.species) } : {}) });
     const e0 = h.energy;
-    P.step();
+    hunt(P, p);
     return { ate: !p.alive, gain: h.energy + h.gut - e0 };
   };
   const kin = meal(true), stranger = meal(false);
@@ -493,11 +498,113 @@ part('hunger', () => {
   gg.w[outputBiasIndex(OUT.bite)] = 5;
   gg.diet = 0.05;
   gg.size = 4;
-  const a = P.spawnCreature(gg, { x: 400, y: 400 });
+  const a = P.spawnCreature(gg, { x: 400, y: 400, angle: 0 });
   a.energy = a.cap * 0.1;
   const b = P.spawnCreature(gg, { x: 405, y: 400, species: P.species.get(a.species), size: 2.6 });
-  P.step();
+  hunt(P, b);
   check('a starving grazer may eat a smaller one of its own kind', !b.alive);
+}
+});
+
+part('strikes and meals', () => {
+// 25a. a hunter coils and lunges before it kills; a big prey takes longer to go down, and may break free
+{
+  const scene = (seed, { prey = 2, hunter = 6, x = 20, thrust = -5, opts = {}, facing = 0, armour = 0 } = {}) => {
+    const P = basin(seed, { environment: false, confusion: false, minPop: 0, vents: 0, ...opts }, { empty: true });
+    const hg = randomGenome(P.rng);
+    hg.w.fill(0);
+    hg.w[outputBiasIndex(OUT.bite)] = 5;
+    hg.w[outputBiasIndex(OUT.thrust)] = -1;
+    Object.assign(hg, { diet: 1, size: hunter, armour: 0, learn: 0, tox: 1 });
+    const pg = randomGenome(P.rng);
+    pg.w.fill(0);
+    pg.w[outputBiasIndex(OUT.thrust)] = thrust;
+    pg.w[outputBiasIndex(OUT.sprint)] = thrust > 0 ? 5 : -5;
+    Object.assign(pg, { diet: 0, size: prey, armour, poison: 0, learn: 0 });
+    const h = P.spawnCreature(hg, { x: 400, y: 400, angle: 0, energy: 60 });
+    const p = P.spawnCreature(pg, { x: 400 + x, y: 400, angle: facing });
+    p.energy = p.cap * 0.6;
+    return { P, h, p };
+  };
+  const run = (s, ticks = 120) => {
+    const seen = { coil: 0, lunge: 0, hold: 0, kinds: [] };
+    const note = s.P.noteStrike.bind(s.P);
+    s.P.noteStrike = (k, c, o) => (seen.kinds.push(k), note(k, c, o));
+    for (let i = 0; i < ticks && s.p.alive && !seen.kinds.some((k) => k === 'miss' || k === 'graze' || k === 'free'); i++) {
+      s.P.step();
+      if (s.h.hunt) seen[['', 'coil', 'lunge', 'hold'][s.h.hunt.phase]]++;
+    }
+    return seen;
+  };
+  const sure = { opts: { strikeSure: 1 } };
+  const s = scene(301, { ...sure }), a = run(s);
+  check('a hunter coils, then lunges, then has its prey', !s.p.alive && a.coil >= 6 && a.lunge >= 1 && a.kinds[0] === 'gulp', JSON.stringify(a));
+  const big = scene(302, { ...sure, prey: 4.6, hunter: 6, x: 22, opts: { escape: false } }), b = run(big);
+  check('a big prey takes longer to go down than a small one', !big.p.alive && b.hold > a.hold * 3, `${a.hold} and ${b.hold} ticks in the jaws`);
+  let free = 0, eaten = 0, fled = 0;
+  for (let i = 0; i < 40; i++) {
+    const q = scene(310 + i, { ...sure, prey: 4.6, x: 22 }), r = run(q);
+    if (r.kinds.includes('free')) free++;
+    else if (!q.p.alive) eaten++;
+    const away = scene(360 + i, { prey: 3, x: 24, thrust: 5 });
+    away.p.vx = 2;
+    run(away);
+    if (away.p.alive) fled++;
+  }
+  check('a big prey sometimes breaks free, more often not', free >= 4 && eaten > free, `${free} of 40 broke free, ${eaten} eaten`);
+  check('a prey already sprinting away mostly escapes the lunge', fled >= 24, `${fled} of 40`);
+
+  // a meal is worth as much swallowed bit by bit as whole
+  const w = scene(303, { ...sure, prey: 3.5, hunter: 7, x: 24 }), worth = w.P.nutrition(w.p) * w.P.opts.meatGain;
+  let got = 0;
+  const sw = w.P.swallow.bind(w.P);
+  w.P.swallow = (c, e) => ((got += e), sw(c, e));
+  run(w);
+  check('a meal swallowed bit by bit is worth the whole prey', !w.p.alive && Math.abs(got - worth) < worth * 0.03, `${got.toFixed(1)} of ${worth.toFixed(1)}`);
+
+  // a hunter that dies with prey in its jaws lets go
+  const d = scene(304, { ...sure, prey: 4.6, x: 22, opts: { escape: false } });
+  while (!d.p.heldBy) d.P.step();
+  d.P.die(d.h, 'old age');
+  d.P.step();
+  check('prey is free when its hunter dies', d.p.alive && d.p.heldBy === null);
+
+  // a save in the middle of a meal
+  const m = scene(305, { ...sure, prey: 4.6, x: 22, opts: { escape: false } });
+  while (!(m.h.hunt && m.h.hunt.share > 0.2)) m.P.step();
+  const json = JSON.stringify(m.P.serialize());
+  const one = World.deserialize(JSON.parse(json)), two = World.deserialize(JSON.parse(json));
+  const held = one.creatures.some((c) => c.heldBy && c.heldBy.hunt.o === c);
+  for (let i = 0; i < 60; i++) one.step(), two.step();
+  const sig = (x) => x.creatures.map((c) => `${c.id}:${c.x}:${c.energy}:${c.gut}`).join();
+  check('a meal goes on after saving and loading', held && one.creatures.length === 1 && one.creatures[0].gut > 0 && sig(one) === sig(two));
+}
+});
+
+part('bodies', () => {
+// 25b. the dead leave one body, eaten bite by bite by all who like meat
+{
+  const P = basin(320, { environment: false, minPop: 0, vents: 0, whaleFalls: false }, { empty: true });
+  const g = randomGenome(P.rng);
+  g.w.fill(0);
+  Object.assign(g, { diet: 0, size: 6 });
+  P.die(P.spawnCreature(g, { x: 400, y: 400 }), 'old age');
+  const body = P.food[0];
+  const only = P.food.length === 1 && body.t === 4 && body.e === Math.round(6 * 1.2) * 6;
+  const eg = randomGenome(P.rng);
+  eg.w.fill(0);
+  eg.w[outputBiasIndex(OUT.thrust)] = -5;
+  Object.assign(eg, { diet: 0.9, size: 3 });
+  const one = P.spawnCreature(eg, { x: 394, y: 400, energy: 10 }), two = P.spawnCreature(eg, { x: 406, y: 400, energy: 10 });
+  const left = [body.e];
+  for (let i = 0; i < 40; i++) {
+    P.step();
+    left.push(body.e);
+  }
+  const bites = left.filter((e, i) => i && e < left[i - 1]).length;
+  check('a body is eaten bite by bite, by several at once', only && bites >= 3 && one.snapKind === 3 && two.snapKind === 3 && one.gut > 0 && two.gut > 0 && body.e > 0, `${bites} bites, ${body.e.toFixed(0)} of ${body.e0} left`);
+  const Q = World.deserialize(JSON.parse(JSON.stringify(P.serialize())));
+  check('bodies are saved', Q.food.length === 1 && Q.food[0].t === 4 && Q.food[0].species === body.species && Math.abs(Q.food[0].e - body.e) < 0.1);
 }
 });
 
@@ -516,10 +623,9 @@ part('defences', () => {
     pg.w[outputBiasIndex(OUT.puff)] = puff ? 5 : -5;
     pg.diet = 0.05;
     pg.size = 3.4;
-    P.spawnCreature(hg, { x: 400, y: 400 });
+    P.spawnCreature(hg, { x: 400, y: 400, angle: 0 });
     const p = P.spawnCreature(pg, { x: 406, y: 400 });
-    P.step();
-    P.step();
+    hunt(P, p);
     return p.alive;
   };
   check('puffed up, a prey is too big for a slightly bigger hunter to swallow', strike(true) && !strike(false));
@@ -672,11 +778,12 @@ part('the living water', () => {
   const R = new World(92, {}, { empty: true });
   const f = R.fields;
   for (let k = 0; k < f.n; k++) if (f.water[k]) (f.A[k] = f.capA[k]), (f.P[k] = 10);
-  let bed = 0;
-  for (let k = 0; k < f.n; k++) if (f.capA[k] > f.capA[bed]) bed = k;
-  f.A[bed] = 0;
+  // (the richest cells all over the sea: any one of them may have a grazer on it at the end)
+  const beds = Array.from({ length: f.n }, (_, k) => k).sort((a, b) => f.capA[b] - f.capA[a]).slice(0, 60);
+  for (const k of beds) f.A[k] = 0;
   for (let i = 0; i < 12000; i++) R.step();
-  check('an overgrazed bed grows back while the rest of the sea is full', f.A[bed] > f.capA[bed] * 0.3, `0 -> ${f.A[bed].toFixed(1)} of ${f.capA[bed].toFixed(1)}`);
+  const grown = beds.reduce((a, k) => a + f.A[k] / f.capA[k], 0) / beds.length;
+  check('overgrazed beds grow back while the rest of the sea is full', grown > 0.25, `0 -> ${(100 * grown).toFixed(0)}% of what they hold`);
 
   // each mouth does best on its own food
   const meal = (mouth, layer) => {
@@ -703,9 +810,9 @@ part('the living water', () => {
     hg.w[outputBiasIndex(OUT.bite)] = 5;
     Object.assign(hg, { diet: 1, size: 6 });
     const pg = { ...randomGenome(H.rng), diet: 0, size: 4 };
-    const h = H.spawnCreature(hg, { x: 400, y: 400, energy: 60 });
+    const h = H.spawnCreature(hg, { x: 400, y: 400, energy: 60, angle: 0 });
     const a = H.spawnCreature(pg, { x: 404, y: 400 }), b = H.spawnCreature(pg, { x: 396, y: 400 });
-    for (let i = 0; i < 3; i++) H.step();
+    for (let i = 0; i < HUNT_TICKS && a.alive && b.alive; i++) H.step();
     const full = h.gut, e1 = h.energy, spared = a.alive !== b.alive;
     for (let i = 0; i < 10; i++) H.step();
     check('a gut digests a meal over time; a full one stops the killing', full > 20 && spared && h.gut < full - 3 && h.gut > 0 && h.energy > e1 + 3, `gut ${full.toFixed(0)} -> ${h.gut.toFixed(0)}, reserves ${e1.toFixed(0)} -> ${h.energy.toFixed(0)}`);

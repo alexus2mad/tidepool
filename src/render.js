@@ -3,7 +3,7 @@
 // is drawn exactly once, shores and all. Beyond it is the dark margin of the
 // chart, with a grid reference along its edges.
 import { SceneGL } from './scene-gl.js?v=202612222028';
-import { Bodies } from './bodies.js?v=202612222028';
+import { Bodies, speciesLook } from './bodies.js?v=202612222028';
 import { spring, ease } from './motion.js?v=202612222028';
 
 const TAU = Math.PI * 2;
@@ -536,7 +536,7 @@ export class Renderer {
     // creatures: dots when too small for detail (one path per colour), else bodies
     const dots = new Map();
     const tx = (x) => this.toScreenX(x), ty = (y) => this.toScreenY(y);
-    for (const c of w.creatures) {
+    for (const c of [...w.bodies, ...w.ghosts.filter((g) => g.grip), ...w.creatures.filter((g) => g.grip), ...w.creatures.filter((g) => !g.grip)]) {
       const sx = this.toScreenX(c.x);
       const sy = this.toScreenY(c.y);
       const r = c.radius * z;
@@ -566,7 +566,21 @@ export class Renderer {
         ctx.stroke();
         ctx.lineWidth = 1;
       }
-      this.bodies.draw(ctx, c, sp, z, tx, ty, r < 2.6 && c !== selected ? 1 : 2, alpha);
+      const grip = c.grip && c.grip.k > 0.3 ? c.grip.by : null;
+      if (grip) {
+        // only what is not yet down the hunter's throat
+        const hx = Math.cos(grip.angle), hy = Math.sin(grip.angle), L = this.bodies.length(grip, speciesLook(grip.species)) * 0.42 * z, far = 4000;
+        const mx = tx(grip.x) + hx * L, my = ty(grip.y) + hy * L;
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(mx - hy * far, my + hx * far);
+        ctx.lineTo(mx + hy * far, my - hx * far);
+        ctx.lineTo(mx + (hy + hx) * far, my + (hy - hx) * far);
+        ctx.lineTo(mx + (hx - hy) * far, my + (hx + hy) * far);
+        ctx.clip();
+      }
+      this.bodies.draw(ctx, c, sp, z, tx, ty, r < 2.6 && c !== selected ? 1 : 2, c.isBody ? alpha * (0.25 + 0.6 * c.left) : alpha);
+      if (grip) ctx.restore();
     }
     for (const [style, p] of dots) {
       ctx.fillStyle = style;

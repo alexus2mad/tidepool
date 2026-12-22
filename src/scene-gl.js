@@ -3,7 +3,7 @@
 // and the bend of moving water. What matters for smoothness is that every layer
 // is worked out afresh for the exact moment of the frame.
 import { OceanGL } from './ocean-gl.js?v=202612222028';
-import { Bodies, speciesLook, drawPortrait } from './bodies.js?v=202612222028';
+import { Bodies, speciesLook, drawPortrait, fishLength } from './bodies.js?v=202612222028';
 import { tintRGB } from './color.js?v=202612222028';
 import { ease } from './motion.js?v=202612222028';
 import {
@@ -42,8 +42,8 @@ function program(gl, vs, fs) {
 }
 
 // ---------------------------------------------------------------- creatures
-const FISH_FLOATS = 40;
-const FISH_ATTRS = ['aS0', 'aS1', 'aS2', 'aS3', 'aForm', 'aLook', 'aBase', 'aMark', 'aState', 'aMore'];
+const FISH_FLOATS = 48;
+const FISH_ATTRS = ['aS0', 'aS1', 'aS2', 'aS3', 'aForm', 'aLook', 'aBase', 'aMark', 'aState', 'aMore', 'aHunt', 'aWear'];
 
 // the shared mesh: fins first, so the body covers their roots
 function fishMesh() {
@@ -64,8 +64,6 @@ function fishMesh() {
   grid(0, 28, 4, 0);
   return { v: new Float32Array(v), idx: new Uint16Array(idx) };
 }
-
-export const fishLength = (c, look) => c.radius * (2.9 + 1.1 * c.genome.diet) * (look.tail === 3 ? 1.75 : 1);
 
 export class FishLayer {
   constructor(gl) {
@@ -142,6 +140,15 @@ export class FishLayer {
     D[o++] = c.eyes || 0;
     D[o++] = c.parasites || 0;
     D[o++] = time;
+    const seed = ((c.id || 0) * 0.618034) % 1;
+    D[o++] = c.jaw || 0;
+    D[o++] = c.bend || 0;
+    D[o++] = c.grip ? c.grip.share * c.grip.k : 0;
+    D[o++] = c.isBody ? seed : c.bulgeAt || 0;
+    D[o++] = c.bulge || 0;
+    D[o++] = c.marks || 0;
+    D[o++] = c.limp || 0;
+    D[o++] = c.isBody ? c.left : 2 + seed;
   }
   upload() {
     const gl = this.gl;
@@ -698,8 +705,10 @@ export class SceneGL {
       }
       if (ghost || !m.sx) return;
       const vx = m.sx.v * z, vy = m.sy.v * z, v = Math.hypot(vx, vy);
-      if (r0 > 1.6 && v > 8) this.splat(x, y, r0 * 2.6 + 3, vx * dt * 0.75, vy * dt * 0.75);
-      if (c.sprinting && r0 > 2.2) {
+      const push = c.strike === 2 ? 1.5 : 0.75; // (a lunge shoves the water aside)
+      if (r0 > 1.6 && v > 8) this.splat(x, y, r0 * 2.6 + 3, vx * dt * push, vy * dt * push);
+      if (c.feeding > 0.15 && r0 > 4) this.grazing(c, r0, X(joints[0]), Y(joints[1]), time, m.dim);
+      if ((c.sprinting || c.strike === 2) && r0 > 2.2) {
         // a sprint leaves a thread of bubbles
         for (let k = 0; k < 4; k++) {
           const age = (time * 1.7 + k / 4 + c.id * 0.37) % 1, back = joints;
@@ -708,9 +717,13 @@ export class SceneGL {
         }
       }
     };
+    for (const c of w.bodies) put(c, true);
     for (const c of w.ghosts) put(c, true);
-    for (const c of w.creatures) if (c !== sel) put(c, false);
-    if (sel && sel.alive) put(sel, false);
+    // (prey first, so that the jaws that hold it close over it)
+    for (const c of w.creatures) if (c.grip) put(c, false);
+    for (const c of w.creatures) if (c !== sel && !c.grip) put(c, false);
+    this.meals(s, w, X, Y, on, dt);
+    if (sel && !sel.grip && sel.alive) put(sel, false);
 
     // ---- moments
     for (const e of w.flashes) {
@@ -725,6 +738,68 @@ export class SceneGL {
     }
     this.effects(s, look.effects, X, Y, dt);
     this.marineSnow(s, w, dt);
+  }
+
+  // What feeding stirs up at the mouth: plankton drawn in, crumbs of algae, puffs of silt.
+  grazing(c, r, x, y, time, dim) {
+    const O = this.over, hx = Math.cos(c.angle), hy = Math.sin(c.angle), a = dim * Math.min(1, c.feeding * 1.6) * Math.min(1, (r - 4) / 4);
+    for (let k = 0; k < 4; k++) {
+      const n = time * (c.feedsOn === 1 ? 0.9 : 0.55) + k / 4 + c.id * 0.37, t = n % 1, h = scatter(Math.floor(n) * 7 + k + (c.id % 97)), side = (h - 0.5) * 2;
+      if (c.feedsOn === 1) {
+        const d = r * 1.5 * (1 - t);
+        O.add(MOTE, x + hx * d - hy * side * d * 0.6, y + hy * d + hx * side * d * 0.6, 0.7 + r * 0.03, 0.7 + r * 0.03, 0, 0.75, 0.95, 0.62, 0.75 * a * Math.sin(Math.PI * t), 0.3);
+      } else if (c.feedsOn === 2) {
+        const d = r * (0.15 + 0.8 * t);
+        O.add(MOTE, x + (hx * 0.4 - hy * side) * d, y + (hy * 0.4 + hx * side) * d, 0.8 + r * 0.05, 0.6 + r * 0.03, h * 6 + t * 2, 0.42, 0.66, 0.3, 0.8 * a * (1 - t) * Math.min(1, t * 8));
+      } else if (k < 2) {
+        const d = r * (0.2 + 0.7 * t), q = r * (0.35 + 0.75 * t);
+        O.add(CLOUD, x + (hx * 0.5 - hy * side) * d, y + (hy * 0.5 + hx * side) * d, q, q, h * 6, 0.66, 0.6, 0.47, 0.3 * a * (1 - t) * Math.min(1, t * 6), 0, h * 20);
+      }
+    }
+  }
+
+  // What a strike leaves in the water: bubbles, loose scales, a thin haze that
+  // is gone in about a second. Each begins when its moment is on screen.
+  meals(s, w, X, Y, on, dt) {
+    const O = this.over, z = s.zoom, M = this.moments || (this.moments = []), known = this.known || (this.known = new Set());
+    const play = w.motion.play ?? w.tick, rate = w.motion.rate || 0.06;
+    for (const e of w.strikes) {
+      const key = e.tick * 1e7 + e.by * 8 + e.kind.length;
+      if (known.has(key) || play < e.tick) continue;
+      known.add(key);
+      if (known.size > 600) this.known = new Set([...known].slice(-300));
+      if (play - e.tick > rate * 400 || M.length > 40 || !on(X(e.x), Y(e.y), 80)) continue;
+      const c = w.byId.get(e.of) || w.byId.get(e.by), sp = w.species.get(e.sp);
+      M.push({ ...e, x: c ? c.x : e.x, y: c ? c.y : e.y, t: 0, hue: sp ? sp.hue : 0 });
+    }
+    let n = 0;
+    for (const e of M) {
+      e.t += dt;
+      const life = 1.15, t = e.t / life;
+      if (t >= 1) continue;
+      M[n++] = e;
+      const r = e.r * z, x = X(e.x), y = Y(e.y), hx = Math.cos(e.a), hy = Math.sin(e.a), out = 1 - (1 - t) ** 3;
+      if (r < 1.4 || !on(x, y, r * 5)) continue;
+      const near = Math.min(1, (r - 1.4) / 2.5), seed = (e.tick + e.of) % 997;
+      if (e.t < 0.1 && e.kind !== 'miss') this.splat(x, y, r * 2 + 3, -hx * dt * 60 * z, -hy * dt * 60 * z);
+      const torn = e.kind === 'bite' || e.kind === 'graze' || e.kind === 'seize' ? 1 : e.kind === 'free' ? 0.7 : 0;
+      if (torn) {
+        for (let k = 0; k < 2; k++) {
+          const q = r * (0.7 + 1.5 * out) * (0.8 + 0.4 * scatter(seed + k));
+          O.add(CLOUD, x + (scatter(seed + k + 5) - 0.5) * r * 1.6 + hx * out * r, y + (scatter(seed + k + 9) - 0.5) * r * 1.6 + hy * out * r, q, q * 0.8, seed + k, 0.62, 0.24, 0.22, 0.13 * torn * near * (1 - t) ** 1.6 * Math.min(1, t * 10), 0, seed + k * 3);
+        }
+        const [sr, sg, sb] = tintRGB(e.hue, 0.86, 0.06);
+        for (let k = 0; k < 5; k++) {
+          const g = scatter(seed + k * 3) * TAU, d = r * (0.4 + 2.1 * scatter(seed + k * 5 + 1)) * out, glint = 0.45 + 0.55 * Math.abs(Math.sin(e.t * (4 + k) + k));
+          O.add(MOTE, x + Math.cos(g) * d + hx * r * 0.8 * out, y + Math.sin(g) * d + hy * r * 0.8 * out, Math.max(0.7, r * 0.12), Math.max(0.5, r * 0.07), g + e.t * 3, sr, sg, sb, near * glint * (1 - t));
+        }
+      }
+      for (let k = 0; k < (e.kind === 'miss' ? 4 : 2); k++) {
+        const g = scatter(seed + k * 7 + 2) * TAU, d = r * (0.3 + 1.6 * scatter(seed + k * 11 + 3)) * out, b = Math.max(0.7, r * (0.05 + 0.08 * scatter(seed + k))) * (0.7 + 0.5 * t);
+        O.add(BUBBLE, x + Math.cos(g) * d + hx * r * out, y + Math.sin(g) * d + hy * r * out, b, b, 0, 0.88, 0.97, 1, 0.75 * near * (1 - t) ** 1.3);
+      }
+    }
+    M.length = n;
   }
 
   vents(s, w, X, Y, on, night) {

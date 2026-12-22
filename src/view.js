@@ -2,7 +2,7 @@
 // host's snapshots, with just the parts the renderer, charts and panels read.
 // The Engine talks to the host in a Web Worker, or runs it on the page when
 // module workers are unavailable (old browsers, or a page opened from disk).
-import { CR } from './host.js?v=202612222028';
+import { CR, BR } from './host.js?v=202612222028';
 import { Motion } from './motion.js?v=202612222028';
 
 const TAU = Math.PI * 2;
@@ -24,6 +24,9 @@ export class WorldView {
     this.fields = null; // { C, R, cell, px } the living water, 4 bytes a cell
     this.fieldsVersion = 0;
     this.flashes = [];
+    this.strikes = []; // recent strikes: { kind, x, y, tick, by, of, r, sp, a }
+    this.bodies = []; // the dead, being eaten or rotting away
+    this.bodyById = new Map();
     this.plumes = [];
     this.vents = [];
     this.blooms = [];
@@ -122,7 +125,7 @@ export class WorldView {
 
   // Move everything to where it should be shown at this moment.
   animate(now) {
-    this.motion.update(this.creatures, now);
+    this.motion.update(this.creatures, now, this.byId, this.bodies);
   }
   get ghosts() {
     return this.motion.ghosts;
@@ -170,6 +173,15 @@ export class WorldView {
       c.parasites = cr[o + 12];
       c.age = cr[o + 13];
       if (!c.genome.w) c.genome.mouth = cr[o + 14];
+      c.rStrike = cr[o + 15];
+      c.rWith = cr[o + 16];
+      c.rShare = cr[o + 17];
+      c.marks = cr[o + 18];
+      const snap = cr[o + 19], food = cr[o + 20];
+      c.snapKind = Math.floor(snap / 1000);
+      c.snapTick = s.tick - (snap % 1000);
+      c.foodKind = Math.floor(food);
+      c.foodRate = food - c.foodKind;
       c.alive = true;
       list[i] = c;
       seen.set(id, c);
@@ -180,7 +192,35 @@ export class WorldView {
       c.alive = false;
       dead.push(c);
     }
-    this.motion.receive(s.tick, list, dead, performance.now());
+    // the dead leave a body: the same fish, now limp, so nothing changes places
+    const lying = new Map(), B = s.bodies || [];
+    for (let o = 0; o < B.length; o += BR) {
+      const id = B[o];
+      let b = this.bodyById.get(id);
+      if (!b) {
+        b = this.byId.get(id);
+        if (!b || b.m === undefined) b = { id, genome: { diet: B[o + 7], mouth: 0.5 }, cap: 1, energy: 0.6, x: B[o + 1], y: B[o + 2], angle: B[o + 3], radius: B[o + 4], size: B[o + 4], limp: this.byId.size ? 0.6 : 1, phase: 0, effort: 0 };
+        b.isBody = true;
+        b.alive = false;
+        b.species = B[o + 5];
+        b.glow = b.thrust = 0;
+        b.sprinting = b.puffed = b.covered = b.crevice = b.inGrass = false;
+        b.left = B[o + 6];
+      }
+      b.rx = B[o + 1];
+      b.ry = B[o + 2];
+      b.rLeft = B[o + 6];
+      lying.set(id, b);
+    }
+    for (const [id, b] of this.bodyById) if (!lying.has(id)) dead.push(b); // (eaten up or rotted away)
+    this.strikes = s.strikes || [];
+    const eaters = new Map();
+    for (const e of this.strikes) if (e.kind === 'gulp' || e.kind === 'seize') eaters.set(e.of, e.by);
+    const lost = dead.filter((c) => !lying.has(c.id));
+    for (const c of lost) c.eater = c.isBody ? null : seen.get(eaters.get(c.id)) || null;
+    this.motion.receive(s.tick, list, lost, performance.now());
+    this.bodyById = lying;
+    this.bodies = [...lying.values()];
     this.byId = seen;
     this.creatures = list;
     this.foodXY = s.food; // (x, y, kind) triples
@@ -253,6 +293,7 @@ export class WorldView {
 
   applySummary(m) {
     this.stats = m.stats;
+    this.stalk = m.stalk; // a hunter closing in on its prey: its id, or null
     this.records = m.records;
     this.liveRecords = m.liveRecords;
     this.flags = m.flags;

@@ -173,10 +173,22 @@ function onSnap(m, sel) {
     toast(`The creature you followed ${causeText(sel.cause)}, and its species is gone.`);
   } else if (selected && sel.creature !== selected) {
     // the one we followed died; the host now follows its child, or its kin
-    const cause = causeText(sel.cause);
-    selected = sel.creature;
-    followNote = sel.heir === 'child' ? `parent ${cause}; following its child` : `previous one ${cause}; following kin`;
+    // (stay with a prey until it is over: the camera leaves a moment later)
+    if (heirNext) heirNext.creature = sel.creature;
+    else {
+      const cause = causeText(sel.cause);
+      heirNext = { creature: sel.creature, at: performance.now() + (sel.cause === 'eaten' || sel.cause === 'mobbed' || sel.cause === 'attacked' ? 1600 : 0), note: sel.heir === 'child' ? `parent ${cause}; following its child` : `previous one ${cause}; following kin` };
+      followNote = cause;
+    }
+    toHeir(performance.now());
   }
+}
+let heirNext = null;
+function toHeir(now) {
+  if (!heirNext || now < heirNext.at) return;
+  selected = heirNext.creature;
+  followNote = heirNext.note;
+  heirNext = null;
 }
 
 function onEngineError(msg) {
@@ -216,6 +228,7 @@ window.addEventListener('pagehide', saveNow);
 // ---------------------------------------------------------------- selection
 function select(c, note = '') {
   selected = c;
+  heirNext = null;
   followNote = note;
   engine.send({ type: 'select', id: c ? c.id : null });
   $('inspector').classList.toggle('empty', !c);
@@ -249,8 +262,33 @@ function setDirector(on, quiet = false) {
   directorAt = 0;
   if (on && !quiet) toast('Following the action: the camera goes wherever the news is.');
 }
+// Hunts are worth being there for: when a hunter closes in, follow it until
+// its meal is over or its prey has got away.
+let hunting = null;
+let huntAt = -1e9;
+function followHunt(now) {
+  if (hunting) {
+    const c = hunting.c;
+    if (selected !== c) hunting = null; // (the viewer chose someone else, or it died)
+    else {
+      if (c.strike || world.stalk === c.id) hunting.busy = now;
+      if (now - hunting.busy < 2600 && now - hunting.from < 16000) return true;
+      hunting = null;
+    }
+    huntAt = now;
+    return false;
+  }
+  const c = now - huntAt > 14000 && now - directorAt > 6000 && world.stalk ? world.byId.get(world.stalk) : null;
+  if (!c) return false;
+  hunting = { c, from: now, busy: now };
+  directorAt = now;
+  select(c, 'on the hunt');
+  renderer.zoomTo(Math.max(3, Math.min(6, 26 / c.radius)));
+  return true;
+}
 function directorTick(now) {
   if (!director) return;
+  if (followHunt(now)) return;
   let pick = null;
   for (const e of world.events) {
     if (e.seq > directorSeq && e.sp !== undefined && world.species.has(e.sp) && e.kind !== 'death') pick = e;
@@ -867,7 +905,10 @@ function updateInspector() {
     $('iSpecies').innerHTML = bits.join(' · ') + (parent ? ` · from <i style="color:${tint(parent.hue, 0.8, 0.1)}">${parent.name}</i>` : '');
   }
   const place = c.crevice ? 'tucked into a crevice' : c.inGrass ? 'down in the seagrass' : null;
-  const mood = c.sick > 0 ? 'sick' : c.puffed ? 'puffed up' : c.carrying ? 'carrying a pebble' : c.nausea ? 'sickened by poisonous prey' : c.sprinting ? (c.seeThreat ? 'sprinting away' : c.seePrey ? 'sprinting after prey' : 'sprinting') : c.seeThreat ? (c.bush ? (c.exposed ? 'exposed in a crowded bush' : 'hiding in a bush from a threat') : c.covered ? 'hiding from a threat' : 'threatened') : c.energy < c.cap * 0.25 ? 'starving, slowed down' : c.toxStress > 0.25 ? 'poisoned by the water' : c.heatStress > 0.12 ? (c.temp > c.genome.tOpt ? 'overheating' : 'chilled') : c.seeking > 0 ? 'looking for a mate' : c.glow > 0.3 ? 'signalling' : c.bush ? (c.exposed ? 'in a crowded bush, exposed' : 'hiding in a bush') : c.covered ? 'in the kelp' : place ? (c.seeThreat ? `hiding, ${place}` : place) : c.seeFood ? 'foraging' : 'wandering';
+  const other = c.strike ? world.byId.get(c.strikeWith) : null, osp = other && world.species.get(other.species), whom = osp ? osp.name : 'its prey';
+  const jaws = !c.alive ? (heirNext ? followNote : 'dead') : c.strike === 1 ? `coiling to strike at ${whom}` : c.strike === 2 ? `lunging at ${whom}` : c.strike === 3 ? (c.share > 0 ? `swallowing ${whom}` : `${whom} struggles in its jaws`) : c.strike === 4 ? `caught by ${osp ? osp.name : 'a hunter'}`
+    : world.tick - c.snapTick < 50 ? { 3: 'feeding on a body', 5: 'biting something bigger', 4: 'fighting' }[c.snapKind] : null;
+  const mood = jaws ? jaws : c.sick > 0 ? 'sick' : c.puffed ? 'puffed up' : c.carrying ? 'carrying a pebble' : c.nausea ? 'sickened by poisonous prey' : c.sprinting ? (c.seeThreat ? 'sprinting away' : c.seePrey ? 'sprinting after prey' : 'sprinting') : c.seeThreat ? (c.bush ? (c.exposed ? 'exposed in a crowded bush' : 'hiding in a bush from a threat') : c.covered ? 'hiding from a threat' : 'threatened') : c.energy < c.cap * 0.25 ? 'starving, slowed down' : c.toxStress > 0.25 ? 'poisoned by the water' : c.heatStress > 0.12 ? (c.temp > c.genome.tOpt ? 'overheating' : 'chilled') : c.seeking > 0 ? 'looking for a mate' : c.glow > 0.3 ? 'signalling' : c.bush ? (c.exposed ? 'in a crowded bush, exposed' : 'hiding in a bush') : c.covered ? 'in the kelp' : place ? (c.seeThreat ? `hiding, ${place}` : place) : c.seeFood ? 'foraging' : 'wandering';
   const sexual = c.genome.sexual;
   $('iMood').textContent = mood;
   // the essentials stay in view; the rest folds away, so the live brain fits on screen
@@ -1098,6 +1139,7 @@ function frameInner2(now) {
     updateStats();
     updateInspector();
     updateEvents();
+    toHeir(now);
     directorTick(now);
   }
   if (view === 'chronicle') {
