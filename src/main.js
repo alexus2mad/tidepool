@@ -290,7 +290,7 @@ function applyTool(sx, sy, dragging) {
         const list = [];
         for (let i = 1; i <= steps; i++) list.push([last[0] + (dx * i) / steps, last[1] + (dy * i) / steps, 16]);
         if (list.length) engine.cmd('addRocks', { list });
-        if (steps > 0) applyTool.lastRock = [world.wrapX(last[0] + dx), world.wrapY(last[1] + dy)];
+        if (steps > 0) applyTool.lastRock = [last[0] + dx, last[1] + dy];
       }
     }
   }
@@ -313,7 +313,10 @@ canvas.addEventListener('pointerdown', (e) => {
   reefErase = e.shiftKey;
   applyTool.lastRock = null;
   if (tool !== 'inspect' && pointers.size === 1) applyTool(e.clientX, e.clientY, false);
-  else canvas.classList.add('dragging');
+  else {
+    canvas.classList.add('dragging');
+    renderer.grab();
+  }
 });
 
 canvas.addEventListener('pointermove', (e) => {
@@ -342,6 +345,7 @@ canvas.addEventListener('pointermove', (e) => {
 canvas.addEventListener('pointerup', (e) => {
   const had = pointers.delete(e.pointerId);
   canvas.classList.remove('dragging');
+  if (!pointers.size) renderer.release();
   if (!had || tool !== 'inspect' || dragMoved > 6 || pointers.size > 0) return;
   if (!renderer.insidePool(e.clientX, e.clientY)) return select(null);
   const [wx, wy] = renderer.toWorld(e.clientX, e.clientY);
@@ -350,6 +354,7 @@ canvas.addEventListener('pointerup', (e) => {
 canvas.addEventListener('pointercancel', (e) => {
   pointers.delete(e.pointerId);
   canvas.classList.remove('dragging');
+  renderer.dragging = false;
 });
 
 canvas.addEventListener(
@@ -950,31 +955,41 @@ function frame(now) {
     requestAnimationFrame(frame);
   }
 }
-// Each frame repaints the whole pool and asks the simulation for a snapshot.
-// Screens refresh at up to 165 Hz, which made the page repaint 165 times a
-// second; ~60 is plenty. Expensive frames (a full pool on a slow machine)
-// lower it further.
+// Every frame is drawn at the screen's own rate: motion looks smoothest when
+// each refresh shows a new, exactly timed picture. If drawing takes too much
+// of a frame, every second (or third) one is drawn instead, still evenly.
+// Snapshots come less often; motion.js fills in between them.
 let frameCost = 0;
-let lastDrawn = -1e9;
+let framesSkipped = 0;
+let refresh = 16.7; // ms between screen refreshes
+let lastRaf = 0;
+let lastAsked = 0;
 function frameInner(now) {
-  const every = frameCost > 20 ? 3 : frameCost > 10 ? 2 : 1;
-  if (now - lastDrawn < 12.5 * every) {
+  const gap = now - lastRaf;
+  lastRaf = now;
+  if (gap > 2 && gap < 40) refresh += (gap - refresh) * 0.05;
+  const every = Math.min(3, Math.max(1, Math.ceil(frameCost / (refresh * 0.55))));
+  if (++framesSkipped < every) {
     requestAnimationFrame(frame);
     return;
   }
-  lastDrawn = now;
+  framesSkipped = 0;
   const t0 = performance.now();
   frameInner2(now);
   frameCost += (performance.now() - t0 - frameCost) * 0.1;
 }
 function frameInner2(now) {
   lastFrame = now;
-  engine.requestFrame(); // the simulation runs in the worker; ask for its latest state
-  if (selected && selected.alive) renderer.follow(selected);
+  if (now - lastAsked > (speed > 4 ? 15 : 30)) {
+    lastAsked = now;
+    engine.requestFrame(); // the simulation runs in the worker; ask for its latest state
+  }
+  world.animate(performance.now());
   renderer.draw(selected, hoverSpecies);
   minimap.draw(minimapDirty);
   minimapDirty = false;
-  if (selected && selected.input) {
+  if (selected && selected.input && now - (frameInner2.brainAt || 0) > 30) {
+    frameInner2.brainAt = now;
     const sp = world.species.get(selected.species);
     drawBrain($('brain'), selected, sp ? sp.hue : 0);
   }

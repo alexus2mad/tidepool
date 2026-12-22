@@ -43,7 +43,7 @@ export const DEFAULTS = {
   redTides: false, // blooms sometimes spoil into toxic red tides (the Red tides scenario; tested: learning did not evolve faster with them, and they made some worlds die out)
   gut: true, // meat is digested over time: a big kill is not wasted, and a full gut stops the killing
   restSaving: 0.5, // a meat-eater lying still saves up to this share of its upkeep, so it can wait out the gaps between meals
-  evenMatch: true, // prey nearly the hunter's own size is hard to bring down (half of all dead hunters used to be eaten by slightly bigger ones)
+  evenMatch: false, // (strikes were also harder on prey near the hunter's own size: hunters lasted no longer with it)
   barrens: true, // kelp and seagrass hide a creature only while their algae stand; grazed bare, they hide nothing
   preySense: true, // the sense of food covers all a creature can eat: a meat-eater's points at live prey too, so a new hunter's oldest instinct already hunts
   leaps: 0.015, // chance per birth of a leap in diet or mouth: small steps alone rarely crossed the poor ground between two ways of life

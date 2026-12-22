@@ -12,9 +12,8 @@ export class Minimap {
       const b = canvas.getBoundingClientRect();
       const w = this.world;
       const x = ((e.clientX - b.left) / b.width) * w.W, y = ((e.clientY - b.top) / b.height) * w.H;
-      this.r.cam.x = Math.max(0, Math.min(w.W, x));
-      this.r.cam.y = Math.max(0, Math.min(w.H, y));
-      this.r.clampCam();
+      this.r.vx = this.r.vy = 0;
+      this.r.flyTo(Math.max(0, Math.min(w.W, x)), Math.max(0, Math.min(w.H, y)));
       this.onMove && this.onMove();
       this.draw(true);
     };

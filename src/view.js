@@ -3,16 +3,19 @@
 // The Engine talks to the host in a Web Worker, or runs it on the page when
 // module workers are unavailable (old browsers, or a page opened from disk).
 import { CR } from './host.js?v=202612202317';
+import { Motion } from './motion.js?v=202612202317';
 
 const TAU = Math.PI * 2;
 
 export class WorldView {
   constructor() {
+    this.motion = new Motion(); // plays creatures back smoothly between snapshots
     this.reset({});
   }
 
   reset(meta) {
     this.ready = false;
+    this.motion.reset();
     this.tick = 0;
     this.creatures = [];
     this.byId = new Map();
@@ -117,6 +120,14 @@ export class WorldView {
     return c.shift || 0;
   }
 
+  // Move everything to where it should be shown at this moment.
+  animate(now) {
+    this.motion.update(this.creatures, now);
+  }
+  get ghosts() {
+    return this.motion.ghosts;
+  }
+
   // Apply a snapshot. Creature objects are reused by id, so the page can keep
   // holding the one it follows. Returns what happened to the followed creature.
   applySnap(s) {
@@ -130,16 +141,17 @@ export class WorldView {
       const id = cr[o];
       let c = this.byId.get(id);
       if (!c) c = { id, genome: { diet: 0, mouth: 0.5 }, cap: 1, alive: true };
-      c.x = cr[o + 1];
-      c.y = cr[o + 2];
-      c.angle = cr[o + 3];
-      c.size = c.radius = cr[o + 4];
+      // where it was in this snapshot; motion.js works out where to show it
+      c.rx = cr[o + 1];
+      c.ry = cr[o + 2];
+      c.ra = cr[o + 3];
+      c.rr = cr[o + 4];
       c.species = cr[o + 5];
       c.energy = cr[o + 6];
       c.cap = 1;
       c.glow = cr[o + 7];
       c.thrust = cr[o + 8];
-      c.phase = cr[o + 9];
+      if (!c.m) c.phase = cr[o + 9];
       c.genome.diet = cr[o + 10];
       const flags = cr[o + 11];
       c.sick = flags & 1 ? 1 : 0;
@@ -162,7 +174,13 @@ export class WorldView {
       list[i] = c;
       seen.set(id, c);
     }
-    for (const [id, c] of this.byId) if (!seen.has(id)) c.alive = false;
+    const dead = [];
+    for (const [id, c] of this.byId) {
+      if (seen.has(id)) continue;
+      c.alive = false;
+      dead.push(c);
+    }
+    this.motion.receive(s.tick, list, dead, performance.now());
     this.byId = seen;
     this.creatures = list;
     this.foodXY = s.food; // (x, y, kind) triples
@@ -212,7 +230,9 @@ export class WorldView {
     if (d.gone) return d;
     const c = this.byId.get(d.id);
     if (!c) return null;
-    Object.assign(c, d.f);
+    // its place, heading and size come from the smooth playback
+    const { x, y, angle, size, radius, ...facts } = d.f;
+    Object.assign(c, facts);
     c.input = d.input;
     c.hid = d.hid;
     c.out = d.out;

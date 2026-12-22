@@ -4,6 +4,7 @@
 // chart, with a grid reference along its edges.
 import { OceanGL } from './ocean-gl.js?v=202612202317';
 import { Bodies } from './bodies.js?v=202612202317';
+import { spring, ease } from './motion.js?v=202612202317';
 
 const TAU = Math.PI * 2;
 const MAX_ZOOM = 8;
@@ -17,6 +18,12 @@ export class Renderer {
     this.world = world;
     this.cam = { x: world.W / 2, y: world.H / 2, zoom: 1 };
     this.zoomTarget = null; // {zoom, sx, sy} for smooth zooming around an anchor
+    this.zoomV = 0; // speed of the zoom (in log zoom per second)
+    this.flight = null; // {x, y}: where the camera is flying to
+    this.vx = 0; // speed of the camera, world px per second
+    this.vy = 0;
+    this.dragging = false;
+    this.lastUpdate = 0;
     this.effects = [];
     this.glowCache = new Map(); // hue bucket -> pre-rendered glow sprite
     this.insets = { left: 0, top: 0, right: 0, bottom: 0 };
@@ -39,6 +46,9 @@ export class Renderer {
     this.snow = [];
     for (let i = 0; i < 220; i++) this.snow.push({ x: Math.random(), y: Math.random(), k: i < 120 ? 0.55 + Math.random() * 0.3 : 1.25 + Math.random() * 0.35, s: Math.random() });
     this.t0 = performance.now();
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    this.calm = mq.matches;
+    mq.addEventListener('change', () => (this.calm = mq.matches));
     this.resize();
   }
 
@@ -46,6 +56,7 @@ export class Renderer {
     this.world = world;
     this.cam.x = world.W / 2;
     this.cam.y = world.H / 2;
+    this.halt();
     this.effects.length = 0;
     this.tufts = null;
   }
@@ -121,10 +132,46 @@ export class Renderer {
     return x >= 0 && y >= 0 && x <= this.world.W && y <= this.world.H;
   }
 
+  // The sea sticks to the finger while it is dragged, and glides on when let go.
+  grab() {
+    this.halt();
+    this.dragging = true;
+    this.moves = [];
+  }
   pan(dxScreen, dyScreen) {
-    this.cam.x -= dxScreen / this.cam.zoom;
-    this.cam.y -= dyScreen / this.cam.zoom;
+    const dx = -dxScreen / this.cam.zoom, dy = -dyScreen / this.cam.zoom;
+    this.cam.x += dx;
+    this.cam.y += dy;
+    this.flight = null;
+    (this.moves || (this.moves = [])).push([performance.now(), dx, dy]);
+    if (this.moves.length > 40) this.moves.shift();
     this.clampCam();
+  }
+  release() {
+    this.dragging = false;
+    const now = performance.now();
+    let dx = 0, dy = 0, t0 = now;
+    for (const [t, x, y] of this.moves || []) {
+      if (now - t > 90) continue;
+      t0 = Math.min(t0, t);
+      dx += x;
+      dy += y;
+    }
+    this.moves = [];
+    const dt = Math.max(0.03, (now - t0) / 1000);
+    if (this.calm || Math.hypot(dx, dy) * this.cam.zoom < 6) return;
+    this.vx = dx / dt;
+    this.vy = dy / dt;
+  }
+  // stop whatever the camera was doing
+  halt() {
+    this.flight = null;
+    this.zoomTarget = null;
+    this.zoomV = this.vx = this.vy = 0;
+  }
+  // glide to a place
+  flyTo(x, y) {
+    this.flight = { x, y };
   }
   userClamp(z) {
     return this.clamp(z);
@@ -154,26 +201,57 @@ export class Renderer {
   }
   fit() {
     this.zoomTo(this.fitZoom());
-    this.cam.x = this.world.W / 2;
-    this.cam.y = this.world.H / 2;
+    this.flyTo(this.world.W / 2, this.world.H / 2);
   }
-  update() {
+  // Move the camera: springs that start from its present speed and never
+  // overshoot, so any movement can be redirected midway without a jolt.
+  update(followed) {
+    const now = performance.now();
+    const dt = Math.min(0.1, (now - this.lastUpdate) / 1000);
+    this.lastUpdate = now;
+    const calm = this.calm; // reduced motion: arrive at once
     const t = this.zoomTarget;
-    if (!t) return;
-    const z = this.cam.zoom;
-    const next = Math.abs(t.zoom - z) / t.zoom < 0.002 ? t.zoom : z * Math.pow(t.zoom / z, 0.25);
-    this.setZoomAround(t.sx, t.sy, next);
-    if (next === t.zoom) this.zoomTarget = null;
-  }
-  follow(c) {
-    if (!c) return;
-    const w = this.world;
-    this.cam.x += (c.x - this.cam.x) * 0.12;
-    this.cam.y += (c.y - this.cam.y) * 0.12;
-    // while following, always zoom around the creature (screen centre)
-    if (this.zoomTarget) {
-      this.zoomTarget.sx = this.cx;
-      this.zoomTarget.sy = this.cy;
+    if (t) {
+      // zooming is even to the eye when the logarithm of the zoom moves evenly
+      const s = { x: Math.log(this.cam.zoom), v: this.zoomV };
+      const goal = Math.log(t.zoom);
+      if (calm) s.x = goal;
+      else spring(s, goal, 11, dt);
+      this.zoomV = s.v;
+      const done = Math.abs(s.x - goal) < 0.0008 && Math.abs(s.v) < 0.01;
+      const z = done ? t.zoom : Math.exp(s.x);
+      if (followed || this.flight) this.cam.zoom = z; // (around the middle of the view)
+      else this.setZoomAround(t.sx, t.sy, z);
+      if (done || calm) {
+        this.zoomTarget = null;
+        this.zoomV = 0;
+      }
+    }
+    const goal = followed || this.flight;
+    if (goal && calm) {
+      this.cam.x = goal.x;
+      this.cam.y = goal.y;
+      if (!followed) this.flight = null;
+    } else if (goal) {
+      const sx = { x: this.cam.x, v: this.vx }, sy = { x: this.cam.y, v: this.vy };
+      spring(sx, goal.x, followed ? 5 : 6.5, dt);
+      spring(sy, goal.y, followed ? 5 : 6.5, dt);
+      this.cam.x = sx.x;
+      this.cam.y = sy.x;
+      this.vx = sx.v;
+      this.vy = sy.v;
+      if (!followed && Math.hypot(goal.x - sx.x, goal.y - sy.x) * this.cam.zoom < 0.3) {
+        this.flight = null;
+        this.vx = this.vy = 0;
+      }
+    } else if (!this.dragging && (this.vx || this.vy)) {
+      // gliding on after a drag, slowed by the water
+      this.cam.x += this.vx * dt;
+      this.cam.y += this.vy * dt;
+      const k = 1 - ease(dt, 0.32);
+      this.vx *= k;
+      this.vy *= k;
+      if (Math.hypot(this.vx, this.vy) * this.cam.zoom < 3) this.vx = this.vy = 0;
     }
   }
   addEffect(kind, x, y, r) {
@@ -181,7 +259,7 @@ export class Renderer {
   }
 
   draw(selected, hoverSpecies) {
-    this.update();
+    this.update(selected && selected.alive ? selected : null);
     this.clampCam();
     const { ctx, world: w, cam, vw, vh, dpr } = this;
     const now = performance.now();
