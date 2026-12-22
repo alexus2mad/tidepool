@@ -1,7 +1,8 @@
 // The sea floor and the water above it, drawn on the GPU: habitat colours,
 // sand ripples, rock relief, depth, caustics in the sunlit shallows, surf on
 // the shores, the light of day and night, and a dark margin beyond the sea.
-// The classic pool (no sea floor) gets its old deep-water gradient.
+// The living water shows in it: algae green the floor (bare beds are bleached),
+// plankton clouds the water, detritus browns the deep.
 const VS = `#version 300 es
 in vec2 aPos;
 void main() { gl_Position = vec4(aPos, 0.0, 1.0); }`;
@@ -17,11 +18,13 @@ uniform vec2 uWorld;     // world size, px
 uniform float uTime;     // seconds
 uniform float uLight;    // daylight, 0..1
 uniform float uDusk;     // warmth of dawn and dusk, 0..1
-uniform float uOcean;    // 1: a sea with a floor; 0: the classic pool
+uniform float uOcean;    // 1: a sea with a floor; 0: its floor has not arrived yet
 uniform sampler2D uTer;  // r depth, g habitat, b distance to rock, a enclosure
 uniform vec2 uTerSize;   // cells
 uniform float uCell;     // px per cell
 uniform sampler2D uTemp; // temperature (r)
+uniform sampler2D uLife; // plankton, algae, detritus, nutrients
+uniform vec2 uLifeSize;  // its size, px of the world
 uniform float uShowTemp;
 uniform float uContours;
 out vec4 outColor;
@@ -94,7 +97,7 @@ void main() {
   }
   vec3 col;
   if (uOcean < 0.5) {
-    // the classic pool: deep water, lighter toward the middle of the view
+    // deep water, until the sea floor arrives
     float g = clamp(length((css - uView * vec2(0.5, 0.35)) / max(uView.x, uView.y)) / 0.8, 0.0, 1.0);
     col = mix(vec3(0.043, 0.165, 0.235), vec3(0.012, 0.043, 0.078), g);
   } else {
@@ -139,6 +142,12 @@ void main() {
       col = mix(col * 0.78, col, smoothstep(0.0, 0.012, h));
     } else {
       vec3 floorCol = hc;
+      vec4 life = texture(uLife, (wp + (vec2(n1, n2) - 0.5) * 26.0) / uLifeSize);
+      float alg = clamp(life.g * 2.2, 0.0, 1.0);
+      float bare = hc.g > hc.r ? 1.0 - smoothstep(0.02, 0.2, life.g) : 0.0;
+      floorCol = mix(floorCol, vec3(0.55, 0.53, 0.42) * (0.8 + 0.3 * n2), bare * 0.7);
+      floorCol = mix(floorCol, mix(vec3(0.16, 0.36, 0.17), vec3(0.36, 0.52, 0.2), n2), alg * (0.25 + 0.3 * n1));
+      floorCol = mix(floorCol, vec3(0.34, 0.27, 0.19), clamp(life.b * 0.7, 0.0, 0.45));
       if (sd < 0.0) {
         // a submerged boulder: lit from the north-west, darker in its cracks
         vec3 nrm = normalize(vec3(-sx, -sy, 3.2));
@@ -151,6 +160,10 @@ void main() {
       float sun = 0.5 + 0.5 * uLight;
       float absorb = 1.0 - exp(-3.6 * (d + 0.04));
       col = mix(floorCol * sun, waterCol(d), absorb);
+      // plankton: a green haze in the water, in wisps; algae show faintly even through deep water
+      float bloom = clamp(life.r * 1.25, 0.0, 1.0);
+      col = mix(col, vec3(0.30, 0.62, 0.40) * (0.55 + 0.45 * uLight), bloom * bloom * (0.32 + 0.4 * n1));
+      col = mix(col, vec3(0.12, 0.30, 0.22), alg * smoothstep(0.35, 0.7, d) * 0.45);
       // caustics in the sunlit shallows
       float cs = pow(max(0.0, 1.0 - d * 1.5), 3.0) * uLight;
       if (cs > 0.003) col += vec3(0.55, 0.75, 0.72) * caustic(wp * 0.018, uTime * 0.9) * 0.3 * cs;
@@ -208,9 +221,13 @@ export class OceanGL {
     gl.enableVertexAttribArray(loc);
     gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
     this.u = {};
-    for (const n of ['uView', 'uScale', 'uCam', 'uCenter', 'uWorld', 'uTime', 'uLight', 'uDusk', 'uOcean', 'uTer', 'uTerSize', 'uCell', 'uTemp', 'uShowTemp', 'uContours']) this.u[n] = gl.getUniformLocation(p, n);
+    for (const n of ['uView', 'uScale', 'uCam', 'uCenter', 'uWorld', 'uTime', 'uLight', 'uDusk', 'uOcean', 'uTer', 'uTerSize', 'uCell', 'uTemp', 'uLife', 'uLifeSize', 'uShowTemp', 'uContours']) this.u[n] = gl.getUniformLocation(p, n);
     this.terTex = this.makeTex();
     this.tempTex = this.makeTex();
+    this.lifeTex = this.makeTex();
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    this.lifeSize = [1, 1];
+    this.lifeKey = null;
     gl.bindTexture(gl.TEXTURE_2D, this.terTex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([120, 0, 255, 0]));
     gl.bindTexture(gl.TEXTURE_2D, this.tempTex);
@@ -244,6 +261,15 @@ export class OceanGL {
     this.terSize = [t.C, t.R];
     this.cell = t.cell;
     this.terKey = t;
+  }
+  setFields(f) {
+    if (this.lifeKey === f) return;
+    const gl = this.gl;
+    gl.bindTexture(gl.TEXTURE_2D, this.lifeTex);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, f.C, f.R, 0, gl.RGBA, gl.UNSIGNED_BYTE, f.px);
+    this.lifeSize = [f.C * f.cell, f.R * f.cell];
+    this.lifeKey = f;
   }
   setTemperature(T, cols, rows, version) {
     if (!T || this.tempKey === version) return;
@@ -289,6 +315,11 @@ export class OceanGL {
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, this.tempTex);
     gl.uniform1i(u.uTemp, 1);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, this.lifeTex);
+    gl.uniform1i(u.uLife, 2);
+    gl.uniform2f(u.uLifeSize, this.lifeSize[0], this.lifeSize[1]);
+    gl.activeTexture(gl.TEXTURE0);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     return true;
   }

@@ -635,7 +635,7 @@ class Grid {
     start.fill(0);
     for (let i = 0; i < n; i++) {
       const o = list[i];
-      const c = (Math.floor(o.y / CELL) % rows) * cols + (Math.floor(o.x / CELL) % cols);
+      const c = Math.min(rows - 1, (o.y / CELL) | 0) * cols + Math.min(cols - 1, (o.x / CELL) | 0);
       cellOf[i] = c;
       start[c + 1]++;
     }
@@ -643,18 +643,13 @@ class Grid {
     fill.set(start.subarray(0, cols * rows));
     for (let i = 0; i < n; i++) items[fill[cellOf[i]]++] = i;
   }
-  // Calls fn(idx) for each item in cells overlapping a radius around (x, y), with toroidal wrap.
+  // Calls fn(idx) for each item in cells overlapping a radius around (x, y).
   query(x, y, r, fn) {
     const { cols, rows, start, items } = this;
-    const span = Math.min(Math.ceil(r / CELL), (Math.min(cols, rows) / 2) | 0);
-    const cx = Math.floor(x / CELL);
-    const cy = Math.floor(y / CELL);
-    for (let oy = -span; oy <= span; oy++) {
-      const row = (((cy + oy) % rows) + rows) % rows;
-      for (let ox = -span; ox <= span; ox++) {
-        const c = row * cols + ((((cx + ox) % cols) + cols) % cols);
-        for (let k = start[c], e = start[c + 1]; k < e; k++) fn(items[k]);
-      }
+    const x0 = Math.max(0, Math.floor((x - r) / CELL)), x1 = Math.min(cols - 1, Math.floor((x + r) / CELL));
+    const y0 = Math.max(0, Math.floor((y - r) / CELL)), y1 = Math.min(rows - 1, Math.floor((y + r) / CELL));
+    for (let gy = y0; gy <= y1; gy++) {
+      for (let k = start[gy * cols + x0], e = start[gy * cols + x1 + 1]; k < e; k++) fn(items[k]);
     }
   }
 }
@@ -759,8 +754,6 @@ export class World {
     for (let i = 0; i < (this.opts.bushes | 0); i++) this.bushes.push(this.newBush(this.rng, true));
     this.rebuildLeaves();
     for (let i = 0; i < (this.opts.pebbles | 0); i++) this.pebbles.push(this.newPebble(this.rng));
-    this.rng();
-    this.blooms = [];
     for (let i = 0; i < (this.opts.blooms | 0); i++) this.blooms.push(this.newBloom(this.rng, true, i === 0 && this.opts.krill !== false));
     this.rebuildSources();
     this.fields.settle();
@@ -1173,7 +1166,7 @@ export class World {
     }
     if (this.geysers.length) this.advanceGeysers();
 
-    // eruptions, bushes, plankton sources and the smell of food
+    // geysers' plumes, bushes, nutrient sources and smells
     if (this.tick % ENV_EVERY === 0) this.advanceWorld();
 
     // the water itself: seeps drift, and the maps follow vents, seeps and seasons
@@ -1551,7 +1544,7 @@ export class World {
     return hit;
   }
 
-  // The world's slow changes, every ENV_EVERY ticks: eruptions start and fade,
+  // The world's slow changes, every ENV_EVERY ticks: geysers' plumes fade,
   // bushes wither and new ones sprout, and the nutrient sources and
   // the smells are brought up to date.
   advanceWorld() {
@@ -1732,6 +1725,7 @@ export class World {
   // What the water smells of to this creature, by what it can eat (1 = the
   // sea's average): sets sS and its gradient sGx, sGy.
   smellSample(c) {
+    if (!this.smell) this.rebuildSmell();
     const C = this.envCols, R = this.envRows;
     const fx = clamp(c.x / ENV_CELL - 0.5, 0, C - 1.001), fy = clamp(c.y / ENV_CELL - 0.5, 0, R - 1.001);
     const i = fx | 0, j = fy | 0, tx = fx - i, ty = fy - j, a = j * C + i;
@@ -3413,7 +3407,7 @@ export class World {
 
   recordHistory() {
     let herb = 0, omni = 0, carn = 0;
-    let size = 0, sense = 0, diet = 0, speed = 0, glow = 0, toxR = 0, tOpt = 0, learnG = 0, poisonG = 0, armourG = 0, growG = 0, bigness = 0, eyesG = 0, memG = 0;
+    let size = 0, sense = 0, diet = 0, speed = 0, glow = 0, toxR = 0, tOpt = 0, learnG = 0, poisonG = 0, armourG = 0, growG = 0, bigness = 0, eyesG = 0, memG = 0, mouthG = 0;
     // instinct prevalence, from probing every brain (cached per genome)
     const ins = { forage: 0, flee: 0, bolt: 0, hunt: 0, mob: 0, school: 0, align: 0, court: 0, share: 0, detox: 0, thermo: 0, scare: 0, alarm: 0, beacon: 0, hide: 0, ambush: 0, intercept: 0, dash: 0, wary: 0, smell: 0, spare: 0, fight: 0, retaliate: 0, help: 0, cleaner: 0, crowd: 0, cannibal: 0, puff: 0, carry: 0, blood: 0, nocturnal: 0, shallows: 0, drift: 0 };
     let grazers = 0, hunters = 0, sexuals = 0;
@@ -3463,6 +3457,7 @@ export class World {
       eyesG += c.genome.eyes ?? 0;
       if (c.genome.leak) for (let h = 0; h < N_HID; h++) if (c.genome.leak[h] > 0.3) memG++;
       bigness += c.size / c.genome.size;
+      mouthG += c.genome.mouth;
       if (p.detox > T) ins.detox++;
       if (p.thermo > T) ins.thermo++;
       if (p.scare > T) ins.scare++;
@@ -3504,7 +3499,7 @@ export class World {
       pop: this.creatures.length,
       food: this.foodStock(),
       herb, omni, carn,
-      tr: round3({ size: size / n, sense: sense / n, diet: diet / n, speed: speed / n, glow: glow / n, sex: dB > 0 ? dS / dB : 0, tox: toxR / n, tOpt: tOpt / n, learn: learnG / n, poison: poisonG / n, armour: armourG / n, grow: growG / n, bigness: bigness / n, eyes: eyesG / n, memory: memG / n }),
+      tr: round3({ size: size / n, sense: sense / n, diet: diet / n, speed: speed / n, glow: glow / n, sex: dB > 0 ? dS / dB : 0, tox: toxR / n, tOpt: tOpt / n, learn: learnG / n, poison: poisonG / n, armour: armourG / n, grow: growG / n, bigness: bigness / n, eyes: eyesG / n, memory: memG / n, mouth: mouthG / n }),
       ins: round3(ins),
       s3,
     });

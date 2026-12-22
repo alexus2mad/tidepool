@@ -16,7 +16,7 @@ for (let i = 1; i <= ticks; i++) {
     const cs = w.creatures;
     const avg = (f) => (cs.reduce((s, c) => s + f(c), 0) / Math.max(1, cs.length)).toFixed(2);
     console.log(
-      `t=${String(i).padStart(6)} pop=${String(cs.length).padStart(4)} food=${String(w.food.length).padStart(4)} ` +
+      `t=${String(i).padStart(6)} pop=${String(cs.length).padStart(4)} plants=${w.foodStock()} mouth=${avg((c) => c.genome.mouth)} ` +
         `species=${String(live.length).padStart(3)} gen=${w.stats.maxGen} births=${w.stats.births} spawns=${w.stats.spawns} kills=${w.stats.kills} ` +
         `size=${avg((c) => c.size)} diet=${avg((c) => c.genome.diet)} sense=${avg((c) => c.genome.sense)} ` +
         `top=${live.slice(0, 3).map((s) => `${s.name}(${s.count})`).join(', ')}`,

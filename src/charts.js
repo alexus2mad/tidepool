@@ -459,6 +459,7 @@ export const TRAITS = [
   { key: 'size', label: 'adult body size', color: '#ffb86b', fmt: (v) => v.toFixed(2) },
   { key: 'sense', label: 'sense range', color: '#78e6ff', fmt: (v) => v.toFixed(0) },
   { key: 'diet', label: 'meat in diet', color: '#ff7a6b', fmt: (v) => `${Math.round(v * 100)}%` },
+  { key: 'mouth', label: 'mouth (filter, scrape, sift)', color: '#7fe0b0', fmt: (v) => v.toFixed(2) },
   { key: 'speed', label: 'top speed', color: '#c3a6ff', fmt: (v) => v.toFixed(2) },
   { key: 'glow', label: 'signalling', color: '#fff17a', fmt: (v) => `${Math.round(v * 100)}%` },
   { key: 'sex', label: 'births by mating', color: '#ff8fd0', fmt: (v) => `${Math.round(v * 100)}%` },

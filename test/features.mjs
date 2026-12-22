@@ -1,16 +1,33 @@
 // Feature tests: persistence, determinism after load, DNA codes, interventions.
-// Usage: node test/features.mjs
+// The parts are independent and run in parallel, each in its own process.
+// Usage: node test/features.mjs [part of a name]
+import os from 'node:os';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { World, genomeToDNA, dnaToGenome, randomGenome, physiology } from '../src/sim.js';
 import { think, migrateWeights, outputBiasIndex, DEFAULT_BIAS, N_IN, N_HID, N_OUT, OUT, V2_INPUTS } from '../src/brain.js';
 import { mulberry32 } from '../src/rng.js';
+import { F_CELL } from '../src/fields.js';
+
+// plain open water, so that each test meets only what it sets up
+const basin = (seed, opts = {}, more) => {
+  const w = new World(seed, { basin: true, width: 2400, height: 1500, ...opts }, more);
+  w.tick = Math.round(w.opts.dayLength / 4); // (at noon, when eyes see furthest)
+  return w;
+};
+// a sea that starts with a crowd of first cells, so that short tests have life to look at
+const CROWD = { originCells: 60 };
 
 let failed = 0;
 const check = (name, cond, info = '') => {
   console.log(`${cond ? 'ok  ' : 'FAIL'} ${name}${info ? '  — ' + info : ''}`);
   if (!cond) failed++;
 };
+const parts = [];
+const part = (name, fn) => parts.push({ name, fn });
 
-const w = new World(1234);
+part('saves, DNA, interventions', () => {
+const w = new World(1234, CROWD);
 for (let i = 0; i < 6000; i++) w.step();
 
 // 1. save/load round trip
@@ -70,10 +87,12 @@ check('world survives the meteor', w.creatures.length > 20);
 let orphans = 0;
 for (const s of w.species.values()) if (s.parent !== null && !w.species.has(s.parent)) orphans++;
 check('no dangling parent links in the tree', orphans === 0, `${orphans} orphans`);
+});
 
+part('reefs', () => {
 // 8. reefs: watertight, and saved with the world
 {
-  const r = new World(77);
+  const r = new World(77, CROWD);
   r.splitOcean();
   const n = r.rocks.length;
   const side = (x) => x >= r.W * 0.25 && x < r.W * 0.75;
@@ -87,7 +106,9 @@ check('no dangling parent links in the tree', orphans === 0, `${orphans} orphans
   const back = World.deserialize(JSON.parse(JSON.stringify(r.serialize())));
   check('reefs survive save/load', back.rocks.length === n && back.insideRock(r.W * 0.25, 100), `${back.rocks.length} rocks`);
 }
+});
 
+part('legacy brains', () => {
 // 7. legacy brains (v1: 20 inputs, v2: 23 inputs, both 5 outputs; v3: 35 inputs, 9 outputs)
 // migrate with identical behaviour
 for (const [L_IN, L_OUT, map, label] of [
@@ -136,7 +157,9 @@ for (const [L_IN, L_OUT, map, label] of [
   }
   check(`${label} brains migrate with identical behaviour`, maxErr < 1e-6 && choicesOk, `max error ${maxErr.toExponential(1)}`);
 }
+});
 
+part('new abilities start switched off in a fresh world', () => {
 // 9. new abilities start switched off in a fresh world
 {
   const f = new World(5, { origin: 'soup' });
@@ -147,10 +170,12 @@ for (const [L_IN, L_OUT, map, label] of [
   const imms = new Set(f.creatures.map((c) => c.genome.imm));
   check('immune types vary between soup founders', imms.size > 50, `${imms.size} types`);
 }
+});
 
+part('learning brains rewire during life', () => {
 // 11. learning brains rewire during life, and resume exactly after save/load
 {
-  const L = new World(21);
+  const L = new World(21, CROWD);
   for (let i = 0; i < 3000; i++) L.step();
   for (const c of L.creatures) c.genome.learn = 0.8;
   for (let i = 0; i < 2000; i++) L.step();
@@ -167,10 +192,12 @@ for (const [L_IN, L_OUT, map, label] of [
   const sig2 = (x) => x.creatures.map((c) => `${c.id}:${c.x.toFixed(3)}:${c.energy.toFixed(3)}`).join('|');
   check('learning worlds resume deterministically', sig2(A) === sig2(B) && A.creatures.length > 0, `${A.creatures.length} alive`);
 }
+});
 
+part('growing up', () => {
 // 12. growing up: the young are born small, grow, and only the grown breed
 {
-  const g = new World(31);
+  const g = new World(31, CROWD);
   for (let i = 0; i < 6000; i++) g.step();
   // (a starving adult may shrink again, so look at the newborn)
   for (let i = 0; i < 3000 && !g.creatures.some((c) => c.age < 30); i++) g.step();
@@ -178,7 +205,9 @@ for (const [L_IN, L_OUT, map, label] of [
   const grown = g.creatures.filter((c) => c.size >= c.genome.size * 0.98);
   check('the young are born small and grow up', young.length > 0 && grown.length > 0 && young.every((c) => c.children === 0 && c.size < c.genome.size * 0.9), `${young.length} newborn, ${grown.length} grown`);
 }
+});
 
+part('single origin', () => {
 // 10. single origin: one cell, and every species descends from it
 {
   const o = new World(9);
@@ -193,11 +222,13 @@ for (const [L_IN, L_OUT, map, label] of [
   check('life starts from a single cell', one);
   check('all life descends from the first cell', roots.size === 1 && roots.has(1) && o.stats.spawns === 1, `${o.creatures.length} alive, ${o.livingSpecies().length} species, roots ${[...roots]}`);
 }
+});
 
+part('hiding', () => {
 // 13. hiding: a still creature in kelp goes unseen by strangers until they are close
 {
   const trial = (kelp, moving, dist) => {
-    const H = new World(41, { environment: false }, { empty: true });
+    const H = basin(41, { environment: false }, { empty: true });
     if (kelp) H.kelp = [{ x: 500, y: 500, r: 100 }];
     const mk = (diet, size, x, y) => {
       const g = randomGenome(H.rng);
@@ -214,11 +245,13 @@ for (const [L_IN, L_OUT, map, label] of [
   };
   check('a still creature in kelp is hidden from strangers', !trial(true, false, 120) && trial(true, false, 20) && trial(false, true, 120));
 }
+});
 
+part('sprinting', () => {
 // 14. sprinting: much faster while the stamina lasts, then winded
 {
   const dash = (sprint) => {
-    const S = new World(43, { environment: false }, { empty: true });
+    const S = basin(43, { environment: false }, { empty: true });
     const g = randomGenome(S.rng);
     g.w.fill(0);
     g.w[outputBiasIndex(OUT.thrust)] = 5;
@@ -237,11 +270,13 @@ for (const [L_IN, L_OUT, map, label] of [
   const fast = dash(true), slow = dash(false);
   check('sprinting is faster, and runs out', fast.top > slow.top * 1.5 && fast.stamina < 0.3 && !fast.sprinting && slow.stamina === 1, `top ${fast.top.toFixed(2)} vs ${slow.top.toFixed(2)}, stamina left ${fast.stamina.toFixed(2)}`);
 }
+});
 
+part('poison', () => {
 // 15. poison: a poisonous meal costs more than it gives
 {
   const meal = (poison) => {
-    const P = new World(47, { escape: false, environment: false }, { empty: true });
+    const P = basin(47, { escape: false, environment: false }, { empty: true });
     const hg = randomGenome(P.rng);
     hg.w.fill(0);
     hg.w[outputBiasIndex(OUT.bite)] = 5;
@@ -262,7 +297,9 @@ for (const [L_IN, L_OUT, map, label] of [
   const clean = meal(0), toxic = meal(1);
   check('poisonous prey hurt whoever eats them', clean.ate && toxic.ate && toxic.gain < 0 && clean.gain > 10, `clean meal ${clean.gain.toFixed(1)}, poisonous meal ${toxic.gain.toFixed(1)}`);
 }
+});
 
+part('defences travel in DNA', () => {
 // 16. defences travel in DNA, and have a price
 {
   const g = randomGenome(mulberry32(5));
@@ -273,32 +310,13 @@ for (const [L_IN, L_OUT, map, label] of [
   const plain = physiology({ ...g, poison: 0, armour: 0 }), armoured = physiology({ ...g, poison: 0, armour: 1 }), poisonous = physiology({ ...g, poison: 1, armour: 0 });
   check('armour slows and costs upkeep; poison costs upkeep', armoured.maxSpeed < plain.maxSpeed * 0.75 && armoured.basal > plain.basal && poisonous.basal > plain.basal && poisonous.maxSpeed === plain.maxSpeed);
 }
+});
 
-// 17. worlds saved before kelp and krill get them when loaded
-{
-  const save = JSON.parse(JSON.stringify(w.serialize()));
-  delete save.kelp;
-  for (const b of save.blooms) delete b.krill;
-  const old = World.deserialize(save);
-  check('older saves gain kelp and a krill swarm', old.kelp.length === (old.opts.kelp | 0) && old.kelp.length > 0 && old.blooms.filter((b) => b.krill).length === 1, `${old.kelp.length} kelp forests`);
-}
-
-// 18. an eruption kills what is at its centre and feeds the water around it
-{
-  const E = World.deserialize(JSON.parse(json));
-  E.eruptions = [];
-  E.nextEruption = E.tick;
-  E.advanceWorld();
-  const e = E.eruptions[0];
-  const inside = e ? E.creatures.filter((c) => Math.hypot(E.wrapDx(c.x - e.x), E.wrapDy(c.y - e.y)) < e.r).length : -1;
-  for (let i = 0; i < 900; i++) E.step();
-  check('an eruption kills at its centre and then feeds the water', !!e && inside === 0 && E.sources.some((q) => q.kind === 3), e ? `blast radius ${e.r}` : 'no eruption');
-}
-
+part('bushes', () => {
 // 19. bushes: a still creature inside is hidden even close by; branches slow big bodies far more than small ones
 {
   const seen = (moving) => {
-    const H = new World(51, { environment: false }, { empty: true });
+    const H = basin(51, { environment: false }, { empty: true });
     H.bushes = [{ x: 500, y: 500, r: 50, age: 0, life: 1e9 }];
     const mk = (diet, size, x, y) => {
       const g = randomGenome(H.rng);
@@ -316,7 +334,7 @@ for (const [L_IN, L_OUT, map, label] of [
   check('a still creature in a bush is hidden even close by; a moving one rustles', !seen(false) && seen(true));
   // a creature swimming straight at a bush: how close to its centre can it get?
   const reach = (size) => {
-    const S = new World(53, { environment: false }, { empty: true });
+    const S = basin(53, { environment: false }, { empty: true });
     S.bushes = [{ x: 600, y: 300, r: 50, age: 0, life: 1e9 }];
     S.rebuildLeaves();
     const g = randomGenome(S.rng);
@@ -327,18 +345,20 @@ for (const [L_IN, L_OUT, map, label] of [
     let minD = Infinity;
     for (let i = 0; i < 300; i++) {
       S.step();
-      minD = Math.min(minD, Math.hypot(S.wrapDx(c.x - 600), S.wrapDy(c.y - 300)));
+      minD = Math.min(minD, Math.hypot((c.x - 600), (c.y - 300)));
     }
     return minD;
   };
   const small = reach(2), big = reach(6);
   check("small bodies slip between a bush's leaves; big ones cannot get in", small < 20 && big > 38, `closest to the centre: small ${small.toFixed(0)} px, big ${big.toFixed(0)} px (radius 50)`);
 }
+});
 
+part('social choices', () => {
 // 20. social choices are the brain's own: only hunger forces eating kin, fights hurt, food and cleaning go to anyone
 {
   const pair = (opts, setup) => {
-    const P = new World(57, { escape: false, environment: false, ...opts }, { empty: true });
+    const P = basin(57, { escape: false, environment: false, ...opts }, { empty: true });
     const ag = randomGenome(P.rng);
     ag.w.fill(0);
     const bg = randomGenome(P.rng);
@@ -390,22 +410,13 @@ for (const [L_IN, L_OUT, map, label] of [
   });
   check('a cleaner picks parasites off a stranger', cleaned < 0.5 - 0.01, `load 0.5 -> ${cleaned.toFixed(3)}`);
 }
+});
 
-// 22. bushes are limited pantries: plankton grows inside, and a packed bush gives its occupants away
+part('a packed bush gives its occupants away', () => {
+// 22. a packed bush gives its occupants away
 {
-  const B = new World(61, { environment: false }, { empty: true });
-  B.bushes = [{ x: 500, y: 500, r: 45, age: 0, life: 1e9 }];
-  B.sources = null;
-  B.rebuildLeaves();
-  let inside = 0;
-  for (let i = 0; i < 4000; i++) {
-    B.spawnPellet();
-    const p = B.food[B.food.length - 1];
-    if (p && Math.hypot(B.wrapDx(p.x - 500), B.wrapDy(p.y - 500)) < 45 && !B.insideLeaf(p.x, p.y)) inside++;
-  }
-  check('plankton grows inside bushes, in the gaps between the leaves', inside > 100, `${inside} of 4000 pellets`);
   const crowdTest = (n) => {
-    const C = new World(63, { environment: false }, { empty: true });
+    const C = basin(63, { environment: false }, { empty: true });
     C.bushes = [{ x: 500, y: 500, r: 45, age: 0, life: 1e9 }];
     const mk = (diet, size, x, y) => {
       const g = randomGenome(C.rng);
@@ -424,26 +435,12 @@ for (const [L_IN, L_OUT, map, label] of [
   const roomy = crowdTest(0), packed = crowdTest(24);
   check('a roomy bush hides its occupants; a packed one gives them away', !roomy.seen && packed.seen && packed.crowd > 1.4, `crowding ${roomy.crowd.toFixed(2)} vs ${packed.crowd.toFixed(2)}`);
 }
+});
 
-// 21. older saves gain vent cycles, upwellings and bushes
-{
-  const save = JSON.parse(json);
-  delete save.upwellings;
-  delete save.bushes;
-  delete save.eruptions;
-  delete save.nextEruption;
-  delete save.pebbles;
-  for (const v of save.vents) {
-    delete v.per;
-    delete v.ph;
-  }
-  const old = World.deserialize(save);
-  check('older saves gain vent cycles, upwellings and bushes', old.vents.every((v) => v.per > 0) && old.upwellings.length === 3 && old.bushes.length === (old.opts.bushes | 0) && old.nextEruption > old.tick && old.pebbles.length === (old.opts.pebbles | 0), `${old.bushes.length} bushes`);
-}
-
+part('well-fed adults keep growing', () => {
 // 23. well-fed adults keep growing; starving bodies shrink
 {
-  const G = new World(71, { environment: false }, { empty: true });
+  const G = basin(71, { environment: false }, { empty: true });
   const g = randomGenome(G.rng);
   g.w.fill(0);
   g.size = 4;
@@ -463,11 +460,13 @@ for (const [L_IN, L_OUT, map, label] of [
   }
   check('steady eaters keep growing and live longer; starving bodies shrink', grownTo > 4 * 1.3 && livedLonger && c.size < grownTo * 0.8, `adult 4 -> ${grownTo.toFixed(2)} -> ${c.size.toFixed(2)}`);
 }
+});
 
+part('hunger', () => {
 // 24. hunger: a meal of one's own kind is worth less, and a starving grazer may eat a smaller one of its kind
 {
   const meal = (sameSpecies) => {
-    const P = new World(73, { escape: false, confusion: false, environment: false }, { empty: true });
+    const P = basin(73, { escape: false, confusion: false, environment: false }, { empty: true });
     const hg = randomGenome(P.rng);
     hg.w.fill(0);
     hg.w[outputBiasIndex(OUT.bite)] = 5;
@@ -486,7 +485,7 @@ for (const [L_IN, L_OUT, map, label] of [
   };
   const kin = meal(true), stranger = meal(false);
   check('a meal of its own kind is worth less', kin.ate && stranger.ate && kin.gain < stranger.gain * 0.75, `kin ${kin.gain.toFixed(1)}, stranger ${stranger.gain.toFixed(1)}`);
-  const P = new World(75, { escape: false, confusion: false, environment: false }, { empty: true });
+  const P = basin(75, { escape: false, confusion: false, environment: false }, { empty: true });
   const gg = randomGenome(P.rng);
   gg.w.fill(0);
   gg.w[outputBiasIndex(OUT.bite)] = 5;
@@ -498,11 +497,13 @@ for (const [L_IN, L_OUT, map, label] of [
   P.step();
   check('a starving grazer may eat a smaller one of its own kind', !b.alive);
 }
+});
 
+part('defences', () => {
 // 25. defences: puffed up, a prey is too big to swallow; pebbles can be carried
 {
   const strike = (puff) => {
-    const P = new World(77, { escape: false, confusion: false, environment: false, swarms: false }, { empty: true });
+    const P = basin(77, { escape: false, confusion: false, environment: false, swarms: false }, { empty: true });
     const hg = randomGenome(P.rng);
     hg.w.fill(0);
     hg.w[outputBiasIndex(OUT.bite)] = 5;
@@ -520,7 +521,7 @@ for (const [L_IN, L_OUT, map, label] of [
     return p.alive;
   };
   check('puffed up, a prey is too big for a slightly bigger hunter to swallow', strike(true) && !strike(false));
-  const Q = new World(81, { environment: false }, { empty: true });
+  const Q = basin(81, { environment: false }, { empty: true });
   Q.pebbles = [{ x: 410, y: 400, r: 5, held: 0 }];
   Q.pebblesDirty = true;
   const pgn = randomGenome(Q.rng);
@@ -534,11 +535,13 @@ for (const [L_IN, L_OUT, map, label] of [
   for (let i = 0; i < 3; i++) Q.step();
   check('a creature can pick up a pebble, carry it and put it down', carried && c.carrying === -1 && Q.pebbles[0].held === 0);
 }
+});
 
+part('keen eyes see a still creature in kelp that ordinary eyes miss', () => {
 // 26. keen eyes see a still creature in kelp that ordinary eyes miss
 {
   const look = (eyes) => {
-    const K = new World(83, { environment: false }, { empty: true });
+    const K = basin(83, { environment: false }, { empty: true });
     K.kelp = [{ x: 500, y: 500, r: 100 }];
     const mk = (diet, size, x, y, e) => {
       const g = randomGenome(K.rng);
@@ -555,16 +558,17 @@ for (const [L_IN, L_OUT, map, label] of [
   };
   check('keen eyes see a still creature in kelp that ordinary eyes miss', look(1) && !look(0));
 }
+});
 
+part('the ocean', () => {
 // 30. the ocean: an enclosed sea from the seed, with shores, crevices, currents, day and night, geysers and whale falls
 {
-  const OCEAN = { ocean: true, width: 4800, height: 2700 };
-  const O = new World(77, OCEAN, { empty: true });
-  const O2 = new World(77, OCEAN, { empty: true });
-  const O3 = new World(78, OCEAN, { empty: true });
+  const O = new World(77, {}, { empty: true });
+  const O2 = new World(77, {}, { empty: true });
+  const O3 = new World(78, {}, { empty: true });
   const sum = (t) => { let h = 0; for (let i = 0; i < t.depth.length; i += 97) h = (h * 31 + Math.round(t.depth[i] * 1000)) | 0; return h; };
   check('the same name grows the same sea, another name another', sum(O.terrain) === sum(O2.terrain) && sum(O.terrain) !== sum(O3.terrain));
-  check('the sea is bounded: nothing wraps', O.wrapDx(4000) === 4000 && O.wrapX(-50) === 1 && new World(5).wrapDx(2900) !== 2900);
+  check('the sea is bounded: nothing wraps', O.clampX(-50) === 1 && O.clampX(9999) === O.W - 1);
   let water = 0, land = 0;
   for (let i = 0; i < O.terrain.sdf.length; i += 7) (O.terrain.sdf[i] > 0 ? water++ : land++);
   check('mostly water, with coasts and islands', water / (water + land) > 0.65 && land / (water + land) > 0.1, `${Math.round((100 * water) / (water + land))}% water`);
@@ -612,7 +616,7 @@ for (const [L_IN, L_OUT, map, label] of [
   }
   check('currents are divergence-free (no sinks where plankton piles up)', n > 50 && div / n < (mag / n) * 0.02, `|div| ${(div / n).toExponential(1)} vs speed ${(mag / n).toFixed(3)}`);
   // a geyser erupts: it throws creatures outward and leaves nutrients
-  const G = new World(79, OCEAN);
+  const G = new World(79);
   const gy = G.geysers[0];
   gy.next = G.tick + 1;
   const g1 = randomGenome(G.rng);
@@ -622,7 +626,7 @@ for (const [L_IN, L_OUT, map, label] of [
   for (let i = 0; i < 40; i++) G.step();
   const d1 = near.alive ? Math.hypot(near.x - gy.x, near.y - gy.y) : Infinity;
   G.rebuildSources();
-  check('a geyser erupts: its blast throws creatures outward and nutrients pour out', d1 > d0 + 10 && !!gy.fed && G.sources.some((q) => q.kind === 3), `pushed ${(d1 - d0).toFixed(0)} px`);
+  check('a geyser erupts: its blast throws creatures outward and nutrients pour out', d1 > d0 + 10 && !!gy.fed && G.fields.feed[G.fields.index(gy.x, gy.y)] > G.fields.coast[G.fields.index(gy.x, gy.y)] * 1.5, `pushed ${(d1 - d0).toFixed(0)} px`);
   // a whale falls and feeds scavengers with meat
   G.nextWhale = G.tick;
   G.maybeWhaleFall();
@@ -634,7 +638,7 @@ for (const [L_IN, L_OUT, map, label] of [
   // an ocean world saves and restores, shores and all
   for (let i = 0; i < 200; i++) G.step();
   const back = World.deserialize(JSON.parse(JSON.stringify(G.serialize())));
-  check('an ocean world saves and restores (its sea, geysers and whale falls)', back.bounded && sum(back.terrain) === sum(G.terrain) && back.geysers.length === G.geysers.length && back.whales.length === G.whales.length && back.creatures.length === G.creatures.length);
+  check('an ocean world saves and restores (its sea, geysers and whale falls)', sum(back.terrain) === sum(G.terrain) && back.geysers.length === G.geysers.length && back.whales.length === G.whales.length && back.creatures.length === G.creatures.length);
   // the ocean senses start silent in a brain from before them
   const old = new Float32Array(66 * 10 + 11 * N_OUT).map((_, i) => (i % 7) - 3);
   const mw = migrateWeights(old);
@@ -647,33 +651,89 @@ for (const [L_IN, L_OUT, map, label] of [
   }
   check('brains from before the ocean and the bigger brain keep their behaviour (new senses and neurons start silent)', N_IN === 72 && N_HID === 16 && silent);
 }
+});
 
-// 31. feeding never switches off the sea's own plankton; what nobody eats decays; plagues weaken rather than kill
+part('the living water', () => {
+// 31. the living water
 {
-  // a world with plankton at its cap and nobody to eat it: a big pile of fed plankton must not stop growth
-  const F = new World(91, {}, { empty: true });
-  const cap = F.opts.maxFood * F.areaScale;
-  while (F.food.length < cap) F.spawnPellet();
-  for (let i = 0; i < 2000; i++) F.feed(1500, 900, 12);
-  const fedAt = F.tick;
-  const fedNow = F.fedCount;
-  // eat (remove) natural plankton by hand, as creatures would, and see whether it grows back
-  let removed = 0;
-  for (const f of F.food) if (!f.fed && f.alive && removed < 1000) { f.alive = false; removed++; }
-  for (let i = 0; i < 400; i++) F.step();
-  const regrown = F.food.filter((f) => f.alive && !f.fed && f.born > fedAt).length;
-  check('feeding never stops the sea\'s own plankton growing', fedNow > 20000 && regrown > 500, `${fedNow} fed pellets, ${regrown} natural ones grew back`);
-  const soon = F.food.filter((f) => f.alive && f.fed).length;
-  for (let i = 0; i < 6000; i++) F.step();
-  const later = F.food.filter((f) => f.alive && f.fed).length;
-  check('plankton sprinkled by the Feed tool decays if nothing eats it', soon > 20000 && later === 0 && F.fedCount === 0, `${soon} after 400 ticks, ${later} after 6400`);
-  // saves remember which plankton was sprinkled
-  for (let i = 0; i < 50; i++) F.feed(800, 500, 12);
-  const back = World.deserialize(JSON.parse(JSON.stringify(F.serialize())));
-  check('saves remember sprinkled plankton', back.fedCount === F.food.filter((f) => f.alive && f.fed).length && back.fedCount > 0, `${back.fedCount}`);
-  // a plague weakens: it drains about a third of a body's reserves over its course, not nearly all of them
-  check('a plague weakens rather than kills (and old saves get the gentler one)', F.opts.plagueDrain * 700 < 0.4 && World.deserialize({ ...JSON.parse(JSON.stringify(F.serialize())), opts: { ...F.opts, plagueDrain: 0.0013 } }).opts.plagueDrain < 0.001);
-}
+  // the budget balances: whatever the layers hold came from somewhere
+  const F = new World(91, CROWD);
+  const start = F.fields.totals().all - F.fields.gained + F.fields.lost;
+  for (let i = 0; i < 4000; i++) F.step();
+  F.feed(1500, 900, 40);
+  F.cull(1500, 900, 200);
+  const t = F.fields.totals();
+  check('the budget of the living water balances', Math.abs(t.all - F.fields.gained + F.fields.lost - start) / t.all < 1e-4 && t.P > 0 && t.A > 0 && t.D > 0 && t.N > 0, `plankton ${t.P.toFixed(0)}, algae ${t.A.toFixed(0)}, detritus ${t.D.toFixed(0)}, nutrients ${t.N.toFixed(0)}`);
 
-console.log(failed ? `\n${failed} check(s) failed` : '\nall feature checks passed');
-process.exit(failed ? 1 : 0);
+  // an overgrazed bed grows back however much food stands uneaten elsewhere
+  const R = new World(92, {}, { empty: true });
+  const f = R.fields;
+  for (let k = 0; k < f.n; k++) if (f.water[k]) (f.A[k] = f.capA[k]), (f.P[k] = 10);
+  let bed = 0;
+  for (let k = 0; k < f.n; k++) if (f.capA[k] > f.capA[bed]) bed = k;
+  f.A[bed] = 0;
+  for (let i = 0; i < 12000; i++) R.step();
+  check('an overgrazed bed grows back while the rest of the sea is full', f.A[bed] > f.capA[bed] * 0.3, `0 -> ${f.A[bed].toFixed(1)} of ${f.capA[bed].toFixed(1)}`);
+
+  // each mouth does best on its own food
+  const meal = (mouth, layer) => {
+    const M = basin(93, { environment: false, vents: 0 }, { empty: true });
+    for (const L of ['P', 'A', 'D']) M.fields[L].fill(L === layer ? 12 : 0);
+    const g = randomGenome(M.rng);
+    Object.assign(g, { mouth, diet: 0, size: 3.4 });
+    g.w.fill(0);
+    g.w[outputBiasIndex(OUT.thrust)] = 0.5;
+    const c = M.spawnCreature(g, { x: 800, y: 700, energy: 20 });
+    for (let i = 0; i < 60; i++) M.step();
+    return c.eaten;
+  };
+  const won = [['P', 0.1], ['A', 0.5], ['D', 0.9]].every(([layer, own]) => [0.1, 0.5, 0.9].every((m) => m === own || meal(m, layer) < meal(own, layer) * 0.5));
+  // a jack of two trades is worse at each than the specialists are
+  const between = meal(0.3, 'P') < meal(0.1, 'P') * 0.6 && meal(0.3, 'A') < meal(0.5, 'A') * 0.6;
+  check('each mouth does best on its own food; between two it is worse at both', won && between);
+
+  // plankton the water cannot hold dies back
+  const P = basin(94, {}, { empty: true });
+  const k = P.fields.index(1200, 700);
+  for (let i = 0; i < 200; i++) P.feed(1200, 700, 12);
+  const piled = P.fields.P[k];
+  for (let i = 0; i < 3000; i++) P.step();
+  check('sprinkled plankton nobody eats dies back', piled > 100 && P.fields.P[k] < 30, `${piled.toFixed(0)} -> ${P.fields.P[k].toFixed(1)}`);
+
+  // saves from other rules are refused, not misread
+  let refused = false;
+  try {
+    World.deserialize({ ...F.serialize(), v: 5 });
+  } catch {
+    refused = true;
+  }
+  check('saves from the old rules are refused', refused);
+  const g = randomGenome(mulberry32(6));
+  g.mouth = 0.83;
+  check('DNA carries the mouth', Math.abs(dnaToGenome(genomeToDNA(g, null)).genome.mouth - 0.83) < 1e-3);
+  check('a plague weakens rather than kills', F.opts.plagueDrain * 700 < 0.4);
+}
+});
+
+const only = process.argv.indexOf('--part');
+if (only > 0) {
+  parts[Number(process.argv[only + 1])].fn();
+  process.exit(failed ? 1 : 0);
+}
+const wanted = process.argv[2];
+const queue = parts.map((p, i) => i).filter((i) => !wanted || parts[i].name.includes(wanted));
+let bad = 0;
+const work = async () => {
+  for (let i; (i = queue.shift()) !== undefined; ) {
+    const p = spawn(process.execPath, [fileURLToPath(import.meta.url), '--part', i]);
+    let out = '';
+    p.stdout.on('data', (d) => (out += d));
+    p.stderr.on('data', (d) => (out += d));
+    const code = await new Promise((ok) => p.on('close', ok));
+    if (code) bad++;
+    console.log(`# ${parts[i].name}\n${out.trimEnd()}`);
+  }
+};
+await Promise.all(Array.from({ length: Math.min(8, Math.max(1, os.cpus().length >> 1)) }, work));
+console.log(bad ? `\n${bad} part(s) failed` : '\nall feature checks passed');
+process.exit(bad ? 1 : 0);

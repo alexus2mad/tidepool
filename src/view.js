@@ -16,8 +16,10 @@ export class WorldView {
     this.tick = 0;
     this.creatures = [];
     this.byId = new Map();
-    this.foodXY = new Float32Array(0);
-    this.foodCount = 0;
+    this.foodXY = new Float32Array(0); // meat and krill
+    this.foodStock = 0; // plankton and algae in the whole sea
+    this.fields = null; // { C, R, cell, px } the living water, 4 bytes a cell
+    this.fieldsVersion = 0;
     this.flashes = [];
     this.plumes = [];
     this.vents = [];
@@ -29,7 +31,6 @@ export class WorldView {
     this.leaves = [];
     this.pebbles = [];
     this.upwellings = [];
-    this.eruptions = [];
     this.envT = null;
     this.envCols = 48;
     this.envRows = 30;
@@ -45,10 +46,8 @@ export class WorldView {
     this.flags = {};
     this.opts = meta.opts || { seasonLength: 9000, seasons: 0.5, environment: true };
     this.seed = 0;
-    this.W = this.opts.width || 2400;
-    this.H = this.opts.height || 1500;
-    // the ocean (absent in the classic pool)
-    this.bounded = !!this.opts.ocean;
+    this.W = this.opts.width || 4800;
+    this.H = this.opts.height || 2700;
     this.terrain = null; // { W, H, C, R, cell, rgba, boulders, islands }
     this.terrainVersion = 0;
     this.flow = null; // { C, R, cell, u, v }
@@ -58,25 +57,6 @@ export class WorldView {
     this.whales = [];
   }
 
-  // the same small geometry helpers the World has
-  wrapDx(d) {
-    if (this.bounded) return d;
-    const W = this.W;
-    return d > W / 2 ? d - W : d < -W / 2 ? d + W : d;
-  }
-  wrapDy(d) {
-    if (this.bounded) return d;
-    const H = this.H;
-    return d > H / 2 ? d - H : d < -H / 2 ? d + H : d;
-  }
-  wrapX(x) {
-    if (this.bounded) return x < 0 ? 0 : x > this.W ? this.W : x;
-    return ((x % this.W) + this.W) % this.W;
-  }
-  wrapY(y) {
-    if (this.bounded) return y < 0 ? 0 : y > this.H ? this.H : y;
-    return ((y % this.H) + this.H) % this.H;
-  }
   // the sea floor under (x, y): depth (-0.6..1, below 0 is land), habitat, distance to rock
   terrainCell(x, y) {
     const t = this.terrain;
@@ -87,7 +67,8 @@ export class WorldView {
   }
   current(x, y) {
     const F = this.flow;
-    if (F) {
+    if (!F) return [0, 0];
+    {
       let fx = x / F.cell, fy = y / F.cell;
       fx = fx < 0 ? 0 : fx > F.C - 1.001 ? F.C - 1.001 : fx;
       fy = fy < 0 ? 0 : fy > F.R - 1.001 ? F.R - 1.001 : fy;
@@ -96,10 +77,6 @@ export class WorldView {
       const c = V[k] + (V[k + 1] - V[k]) * tx, d = V[k + F.C] + (V[k + F.C + 1] - V[k + F.C]) * tx;
       return [a + (b - a) * ty, c + (d - c) * ty];
     }
-    const t = this.tick * 0.0004;
-    const sx = (x / this.W) * TAU;
-    const sy = (y / this.H) * TAU;
-    return [0.22 * Math.sin(sy * 2 + t) + 0.12 * Math.cos(sx + sy - t * 1.3), 0.22 * Math.cos(sx * 2 - t * 0.7) + 0.12 * Math.sin(sx - sy + t)];
   }
   plumeStrength(p) {
     return p.peak * Math.sin(Math.PI * Math.min(1, p.age / p.life));
@@ -121,7 +98,7 @@ export class WorldView {
     let best = null;
     let bd = Infinity;
     for (const c of this.creatures) {
-      const d = Math.hypot(this.wrapDx(c.x - x), this.wrapDy(c.y - y)) - c.radius;
+      const d = Math.hypot(c.x - x, c.y - y) - c.radius;
       if (d < slop && d < bd) {
         bd = d;
         best = c;
@@ -145,7 +122,7 @@ export class WorldView {
     for (let i = 0, o = 0; i < n; i++, o += CR) {
       const id = cr[o];
       let c = this.byId.get(id);
-      if (!c) c = { id, genome: { diet: 0 }, cap: 1, alive: true };
+      if (!c) c = { id, genome: { diet: 0, mouth: 0.5 }, cap: 1, alive: true };
       c.x = cr[o + 1];
       c.y = cr[o + 2];
       c.angle = cr[o + 3];
@@ -173,6 +150,7 @@ export class WorldView {
       c.inGrass = (flags & 65536) !== 0;
       c.parasites = cr[o + 12];
       c.age = cr[o + 13];
+      if (!c.genome.w) c.genome.mouth = cr[o + 14];
       c.alive = true;
       list[i] = c;
       seen.set(id, c);
@@ -181,7 +159,10 @@ export class WorldView {
     this.byId = seen;
     this.creatures = list;
     this.foodXY = s.food; // (x, y, kind) triples
-    this.foodCount = s.food.length / 3;
+    if (s.fields) {
+      this.fields = s.fields;
+      this.fieldsVersion++;
+    }
     this.blooms = s.blooms || [];
     this.scents = s.scents || [];
     this.flashes = s.flashes;
@@ -201,7 +182,6 @@ export class WorldView {
       for (let i = 0; i < s.leaves.length; i += 3) this.leaves.push({ x: s.leaves[i], y: s.leaves[i + 1], r: s.leaves[i + 2] });
     }
     this.upwellings = s.upwellings || [];
-    this.eruptions = s.eruptions || [];
     if (s.pebbles) {
       this.pebbles = [];
       for (let i = 0; i < s.pebbles.length; i += 3) this.pebbles.push({ x: s.pebbles[i], y: s.pebbles[i + 1], r: s.pebbles[i + 2] });
@@ -254,7 +234,7 @@ export class WorldView {
     this.seed = m.seed;
     this.W = m.W;
     this.H = m.H;
-    this.bounded = !!(m.opts && m.opts.ocean);
+    this.foodStock = m.foodStock;
     this.envCols = m.envCols;
     this.envRows = m.envRows;
     const sp = new Map();

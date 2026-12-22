@@ -4,16 +4,19 @@
 // page, or on the page itself where workers are unavailable.
 import { World, SCENARIOS, dnaToGenome } from './sim.js?v=202612202317';
 import { saveRecord, loadRecord, storageAvailable } from './store.js?v=202612202317';
+import { F_CELL } from './fields.js?v=202612202317';
 import { hashString } from './rng.js?v=202612202317';
 
 // floats per creature in a snapshot:
-// id, x, y, angle, size, species, energy/cap, glow, thrust, phase, diet, flags (1 sick, 2 seeking), parasites, age
-export const CR = 14;
+// id, x, y, angle, size, species, energy/cap, glow, thrust, phase, diet, flags (1 sick, 2 seeking), parasites, age, mouth
+export const CR = 15;
 const TICKS_PER_SEC = 60; // 1x is the same speed on every display
 const SUMMARY_MS = 250; // species, history, events: a few times a second is plenty
+const FIELDS_MS = 500; // plankton and algae change slowly
 const SAVE_MS = 20000;
-const OCEAN_SLOT = 'ocean';
-const CLASSIC_SLOT = 'current';
+// Seas from before the living water ('ocean') and classic pools ('current') ran on
+// other rules. They stay in the browser's storage: never opened, never overwritten.
+const SLOT = 'sea2';
 
 export const seedFromName = (name) => (/^\d+$/.test(name) ? Number(name) >>> 0 : hashString(name));
 
@@ -85,25 +88,10 @@ export class SimHost {
           return this.command(m.op, m.args || {});
         case 'save':
           return await this.save();
-        case 'resumeClassic':
-          return await this.resumeClassic();
       }
     } catch (err) {
       this.fail(err);
     }
-  }
-
-  // back to the pool saved before the ocean (or the last classic pool)
-  async resumeClassic() {
-    if (!storageAvailable()) return;
-    const rec = await loadRecord(CLASSIC_SLOT);
-    if (!rec) return this.post({ type: 'warn', message: 'There is no classic pool saved in this browser.' });
-    await this.save(); // keep the ocean where it is
-    this.world = World.deserialize(rec.world);
-    this.seedName = rec.seedName;
-    this.afterWorldChange();
-    this.post({ type: 'ready', resumed: true, seedName: this.seedName, opts: this.world.opts, year: this.world.year(), pop: this.world.creatures.length, classicSave: this.classicSave });
-    this.start();
   }
 
   fail(err) {
@@ -111,27 +99,13 @@ export class SimHost {
     this.post({ type: 'error', message: String((err && err.message) || err), stack: err && err.stack });
   }
 
-  // Resume the saved pool unless the page asked for a different seed;
+  // Resume the saved sea unless the page asked for a different seed;
   // otherwise start a new world (named by the page).
-  // The ocean and the classic pool are saved in separate slots: a pool from
-  // before the ocean stays saved, and can be resumed from the world menu.
-  async init({ seedName, fallbackName, scenario, legacy }) {
+  async init({ seedName, fallbackName, scenario }) {
     let rec = null;
-    let migrated = false;
-    this.classicSave = null;
     if (storageAvailable()) {
       try {
-        rec = await loadRecord(OCEAN_SLOT);
-      } catch {}
-      try {
-        const old = await loadRecord(CLASSIC_SLOT);
-        if (old && old.world) this.classicSave = { seedName: old.seedName, tick: old.world.tick, savedAt: old.savedAt, pop: (old.world.creatures || []).length };
-      } catch {}
-    }
-    if (!rec && legacy) {
-      try {
-        rec = JSON.parse(legacy); // a pool saved by an older version, in localStorage
-        migrated = true;
+        rec = await loadRecord(SLOT);
       } catch {}
     }
     if (rec && (!seedName || seedName === rec.seedName)) {
@@ -139,12 +113,11 @@ export class SimHost {
         this.world = World.deserialize(rec.world);
         this.seedName = rec.seedName;
         this.afterWorldChange();
-        this.post({ type: 'ready', resumed: true, migrated, seedName: this.seedName, opts: this.world.opts, year: this.world.year(), pop: this.world.creatures.length, classicSave: this.classicSave });
-        if (migrated) this.save();
+        this.post({ type: 'ready', resumed: true, seedName: this.seedName, opts: this.world.opts, year: this.world.year(), pop: this.world.creatures.length });
         this.start();
         return;
       } catch (err) {
-        this.post({ type: 'warn', message: `Could not restore the saved pool (${err.message}).` });
+        this.post({ type: 'warn', message: `Could not restore the saved sea (${err.message}).` });
       }
     }
     this.newWorld(seedName || fallbackName || 'tide-1', scenario, {});
@@ -158,8 +131,7 @@ export class SimHost {
     this.world = w;
     this.seedName = seedName;
     this.afterWorldChange();
-    this.post({ type: 'ready', resumed: false, seedName, opts: w.opts, classicSave: this.classicSave, firstOcean: !!(w.opts.ocean && this.classicSave && !this.oceanSeen) });
-    if (w.opts.ocean) this.oceanSeen = true;
+    this.post({ type: 'ready', resumed: false, seedName, opts: w.opts });
     this.start();
     this.save();
   }
@@ -257,9 +229,7 @@ export class SimHost {
     if (!this.world || !storageAvailable() || this.saving) return;
     this.saving = true;
     try {
-      const slot = this.world.opts.ocean ? OCEAN_SLOT : CLASSIC_SLOT;
-      const r = await saveRecord({ seedName: this.seedName, savedAt: Date.now(), world: this.world.serialize() }, slot);
-      if (slot === CLASSIC_SLOT) this.classicSave = { seedName: this.seedName, tick: this.world.tick, savedAt: Date.now(), pop: this.world.creatures.length };
+      const r = await saveRecord({ seedName: this.seedName, savedAt: Date.now(), world: this.world.serialize() }, SLOT);
       this.post({ type: 'saved', ok: true, tick: this.world.tick, bytes: r.bytes, raw: r.raw });
     } catch (err) {
       this.post({ type: 'saved', ok: false, error: String((err && err.message) || err) });
@@ -291,17 +261,18 @@ export class SimHost {
       cr[o + 11] = (c.sick > 0 ? 1 : 0) | (c.seeking > 0 ? 2 : 0) | (c.covered ? 4 : 0) | (c.sprinting ? 8 : 0) | (Math.round((c.genome.poison ?? 0) * 7) << 4) | (Math.round((c.genome.armour ?? 0) * 7) << 7) | (c.nausea > 0 ? 1024 : 0) | (c.cover === 2 ? 2048 : 0) | (c.crowd > 1 ? 4096 : 0) | (c.puffed ? 8192 : 0) | (c.carrying >= 0 ? 16384 : 0) | (c.cover === 3 ? 32768 : 0) | (c.cover === 4 ? 65536 : 0);
       cr[o + 12] = c.parasites;
       cr[o + 13] = c.age;
+      cr[o + 14] = c.genome.mouth;
     }
     let fn = 0;
     for (const f of w.food) if (f.alive) fn++;
-    // plankton as (x, y, kind) triples: 1 = bloom plankton, 3 = spoiled (red tide), 4 = meat
+    // drifting meat and krill as (x, y, kind) triples: 2 = meat, 3 = krill
     const fd = new Float32Array(fn * 3);
     let k = 0;
     for (const f of w.food) {
       if (!f.alive) continue;
       fd[k++] = f.x;
       fd[k++] = f.y;
-      fd[k++] = (f.t === 1 ? 1 : 0) | (f.bad ? 2 : 0) | (f.t === 2 ? 4 : 0) | (f.t === 3 ? 8 : 0);
+      fd[k++] = f.t;
     }
     const snap = {
       type: 'snap',
@@ -314,25 +285,28 @@ export class SimHost {
       blooms: (w.blooms || []).map((b) => ({ x: b.x, y: b.y, r: b.r, s: w.bloomStrength(b), spoiled: b.spoiled, krill: b.krill })),
       scents: (w.scents || []).map((sc) => ({ x: sc.x, y: sc.y, age: w.tick - sc.t })),
       upwellings: (w.upwellings || []).map((u) => ({ x: u.x, y: u.y, r: u.r, s: w.upwellingStrength(u) })),
-      eruptions: (w.eruptions || []).map((e) => ({ x: e.x, y: e.y, r: e.r, age: e.age, s: w.eruptionStrength(e) })),
       pebbles: (w.pebbles || []).flatMap((p) => [Math.round(p.x), Math.round(p.y), p.r]),
     };
-    if (w.terrain) {
-      // the ocean: time of day, geysers, whale falls; the sea floor itself once per world; the currents now and then
-      snap.ocean = {
-        light: w.light,
-        day: w.dayPhase(),
-        geysers: w.geysers.map((g) => ({ x: g.x, y: g.y, s: w.geyserState(g), burst: g.burst, fed: g.fed ? g.fed.age : -1 })),
-        whales: w.whales.map((wh) => ({ x: wh.x, y: wh.y, a: wh.a, len: wh.len, age: wh.age, life: wh.life })),
-      };
-    }
+    // the sea: time of day, geysers, whale falls; the sea floor itself once per world; the living water and the currents now and then
+    snap.ocean = {
+      light: w.light,
+      day: w.dayPhase(),
+      geysers: w.geysers.map((g) => ({ x: g.x, y: g.y, s: w.geyserState(g), burst: g.burst, fed: g.fed ? g.fed.age : -1 })),
+      whales: w.whales.map((wh) => ({ x: wh.x, y: wh.y, a: wh.a, len: wh.len, age: wh.age, life: wh.life })),
+    };
     const transfer = [cr.buffer, fd.buffer];
-    if (w.terrain && this.sent.terrain !== w.terrain) {
+    if (this.sent.fieldsAt === undefined || performance.now() - this.sent.fieldsAt > FIELDS_MS) {
+      const F = w.fields;
+      snap.fields = { C: F.C, R: F.R, cell: F_CELL, px: F.pack() };
+      transfer.push(snap.fields.px.buffer);
+      this.sent.fieldsAt = performance.now();
+    }
+    if (this.sent.terrain !== w.terrain) {
       snap.terrain = packTerrain(w.terrain);
       transfer.push(snap.terrain.rgba.buffer);
       this.sent.terrain = w.terrain;
     }
-    if (w.flow && this.sent.flowTick !== Math.floor(w.tick / 150)) {
+    if (this.sent.flowTick !== Math.floor(w.tick / 150)) {
       snap.flow = { C: w.flow.C, R: w.flow.R, cell: 40, u: new Float32Array(w.flow.u), v: new Float32Array(w.flow.v) };
       transfer.push(snap.flow.u.buffer, snap.flow.v.buffer);
       this.sent.flowTick = Math.floor(w.tick / 150);
@@ -413,7 +387,7 @@ export class SimHost {
     };
     if (this.selGenome !== g) {
       this.selGenome = g;
-      d.genome = { w: Float32Array.from(g.w), size: g.size, sense: g.sense, diet: g.diet, osc: g.osc, sexual: g.sexual, imm: g.imm, tOpt: g.tOpt, tWidth: g.tWidth, tox: g.tox, learn: g.learn, poison: g.poison ?? 0, armour: g.armour ?? 0, grow: g.grow ?? 0.04, eyes: g.eyes ?? 0 };
+      d.genome = { w: Float32Array.from(g.w), size: g.size, sense: g.sense, diet: g.diet, osc: g.osc, sexual: g.sexual, imm: g.imm, tOpt: g.tOpt, tWidth: g.tWidth, tox: g.tox, learn: g.learn, poison: g.poison ?? 0, armour: g.armour ?? 0, grow: g.grow ?? 0.04, eyes: g.eyes ?? 0, mouth: g.mouth ?? 0.5, leak: g.leak ? Float32Array.from(g.leak) : null };
     }
     const now = performance.now();
     if (c.w !== g.w && (d.genome || now - this.selWAt > 400)) {
@@ -437,7 +411,7 @@ export class SimHost {
     for (const s of w.species.values()) {
       species.push({
         id: s.id, name: s.name, hue: s.hue, count: s.count, peak: s.peak, born: s.born, extinct: s.extinct, parent: s.parent,
-        diet: s.diet, invader: s.invader, plagueActive: s.plagueActive, plagues: s.plagues, tox: s.tox, tOpt: s.tOpt,
+        diet: s.diet, mouth: s.mouth, invader: s.invader, plagueActive: s.plagueActive, plagues: s.plagues, tox: s.tox, tOpt: s.tOpt,
         size: s.rep ? Math.round(s.rep.size * 100) / 100 : 3, eyes: s.rep ? Math.round((s.rep.eyes ?? 0) * 100) / 100 : 0, armour: s.rep ? Math.round((s.rep.armour ?? 0) * 100) / 100 : 0, poison: s.rep ? Math.round((s.rep.poison ?? 0) * 100) / 100 : 0,
       });
     }
@@ -458,6 +432,7 @@ export class SimHost {
       opts: w.opts,
       species,
       history,
+      foodStock: w.foodStock(),
       events,
       eventSeq: w.eventSeq,
       seed: w.seed,

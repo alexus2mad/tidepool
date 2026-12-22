@@ -3,7 +3,6 @@
 // and inside the simulation worker.
 const DB = 'tidepool';
 const STORE = 'saves';
-const KEY = 'current'; // the classic pool's slot (and every pool saved before the ocean)
 
 function openDb() {
   return new Promise((resolve, reject) => {
@@ -39,7 +38,7 @@ async function gunzip(data) {
 export const storageAvailable = () => typeof indexedDB !== 'undefined';
 
 // Save any JSON-able record. Returns { bytes, raw } (stored size, JSON size).
-export async function saveRecord(record, key = KEY) {
+export async function saveRecord(record, key) {
   const text = JSON.stringify(record);
   const data = await gzip(text);
   const db = await openDb();
@@ -51,7 +50,7 @@ export async function saveRecord(record, key = KEY) {
   return { bytes: typeof data === 'string' ? data.length : data.size, raw: text.length };
 }
 
-export async function loadRecord(key = KEY) {
+export async function loadRecord(key) {
   const db = await openDb();
   let data;
   try {
@@ -61,13 +60,4 @@ export async function loadRecord(key = KEY) {
   }
   if (!data) return null;
   return JSON.parse(await gunzip(data));
-}
-
-export async function clearRecord(key = KEY) {
-  const db = await openDb();
-  try {
-    await tx(db, 'readwrite', (s) => s.delete(key));
-  } finally {
-    db.close();
-  }
 }

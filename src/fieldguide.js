@@ -5,7 +5,7 @@
 import { drawPortrait } from './bodies.js?v=202612202317';
 import { HAB_NAMES } from './terrain.js?v=202612202317';
 
-const dietWord = (d) => (d > 0.6 ? 'predator' : d > 0.3 ? 'omnivore' : 'grazer');
+import { guildWord } from './sim.js?v=202612202317';
 
 export class FieldGuide {
   constructor(list, { onHover, onClick, onCount }) {
@@ -41,7 +41,7 @@ export class FieldGuide {
   // where each species lives: the commonest habitat under its members
   habitats(world) {
     const out = new Map();
-    if (!world.terrain) return out;
+    if (!world.terrain) return out; // (not sent yet)
     const tally = new Map();
     for (const c of world.creatures) {
       const t = world.terrainCell(c.x, c.y);
@@ -76,7 +76,7 @@ export class FieldGuide {
     const established = live.filter((s) => s.count >= 3);
     this.onCount(established.length, live.length);
     if (this.frozen) return;
-    const shown = established.filter((s) => this.filter === 'all' || dietWord(s.diet) === this.filter).slice(0, 30);
+    const shown = established.filter((s) => this.filter === 'all' || guildWord(s.diet, s.mouth) === this.filter).slice(0, 30);
     const habitat = this.habitats(world);
     const keep = new Set();
     let prev = null;
@@ -106,10 +106,10 @@ export class FieldGuide {
       const then = ser.length > 12 ? ser[ser.length - 12] : 0;
       const trend = then > 0 && s.count > then * 1.3 ? ' · <span class="trend-up">rising</span>' : then > 0 && s.count < then * 0.7 ? ' · <span class="trend-down">falling</span>' : '';
       const where = habitat.get(s.id);
-      const key = `${dietWord(s.diet)}|${where}|${trend}|${s.plagueActive}|${s.invader}`;
+      const key = `${guildWord(s.diet, s.mouth)}|${where}|${trend}|${s.plagueActive}|${s.invader}`;
       if (key !== p.key) {
         p.key = key;
-        p.meta.innerHTML = `${s.invader ? 'invader · ' : ''}${s.plagueActive ? '<span class="ill">plague</span> · ' : ''}${dietWord(s.diet)}${where ? ` · ${where}` : ''}${trend}`;
+        p.meta.innerHTML = `${s.invader ? 'invader · ' : ''}${s.plagueActive ? '<span class="ill">plague</span> · ' : ''}${guildWord(s.diet, s.mouth)}${where ? ` · ${where}` : ''}${trend}`;
       }
       sparkline(p.spark, ser, `hsl(${s.hue},62%,66%)`);
     }

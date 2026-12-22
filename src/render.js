@@ -1,8 +1,7 @@
 // Renderer. The sea floor and the water are drawn on the GPU (ocean-gl.js);
 // everything that lives and moves is drawn on a 2D canvas above it. The world
-// is drawn exactly once: the ocean has shores, and even the classic pool (a
-// torus) is shown as a single rectangle. Beyond the world is the dark margin
-// of the chart, with a grid reference along its edges.
+// is drawn exactly once, shores and all. Beyond it is the dark margin of the
+// chart, with a grid reference along its edges.
 import { OceanGL } from './ocean-gl.js?v=202612202317';
 import { Bodies } from './bodies.js?v=202612202317';
 
@@ -169,12 +168,8 @@ export class Renderer {
   follow(c) {
     if (!c) return;
     const w = this.world;
-    this.cam.x += w.wrapDx(c.x - this.cam.x) * 0.12;
-    this.cam.y += w.wrapDy(c.y - this.cam.y) * 0.12;
-    if (!w.bounded) {
-      this.cam.x = w.wrapX(this.cam.x);
-      this.cam.y = w.wrapY(this.cam.y);
-    }
+    this.cam.x += (c.x - this.cam.x) * 0.12;
+    this.cam.y += (c.y - this.cam.y) * 0.12;
     // while following, always zoom around the creature (screen centre)
     if (this.zoomTarget) {
       this.zoomTarget.sx = this.cx;
@@ -196,6 +191,7 @@ export class Renderer {
     let floorDrawn = false;
     if (this.gl) {
       if (w.terrain) this.gl.setTerrain(w.terrain);
+      if (w.fields) this.gl.setFields(w.fields);
       if (this.showTemp && w.envT) this.gl.setTemperature(w.envT, w.envCols, w.envRows, `${w.envVersion}:${w.seed}`);
       floorDrawn = this.gl.draw({
         camX: cam.x, camY: cam.y, zoom: cam.zoom, cx: this.cx, cy: this.cy, W: w.W, H: w.H, time,
@@ -372,22 +368,6 @@ export class Renderer {
       ctx.arc(sx, sy, r, 0, TAU);
       ctx.fill();
     }
-    // eruptions (the classic pool's volcanoes): a fierce glow at first, then warm water cooling
-    for (const e of w.eruptions || []) {
-      const sx = this.toScreenX(e.x);
-      const sy = this.toScreenY(e.y);
-      const heat = Math.exp(-e.age / 2500);
-      const r = e.r * (2.5 + 2 * Math.min(1, e.age / 2500)) * z;
-      if (!visible(sx, sy, r)) continue;
-      const eg = ctx.createRadialGradient(sx, sy, 0, sx, sy, r);
-      eg.addColorStop(0, `rgba(255,140,60,${0.08 + 0.5 * heat})`);
-      eg.addColorStop(0.3, `rgba(255,90,30,${0.05 + 0.22 * heat})`);
-      eg.addColorStop(1, 'rgba(150,60,20,0)');
-      ctx.fillStyle = eg;
-      ctx.beginPath();
-      ctx.arc(sx, sy, r, 0, TAU);
-      ctx.fill();
-    }
     ctx.globalCompositeOperation = 'source-over';
 
     if (ocean) {
@@ -396,23 +376,23 @@ export class Renderer {
       this.drawGeyserFloor(visible, time);
     }
 
-    // plankton ((x, y, kind) triples: kind 1 bloom, 3 red tide, 4 meat, 8 krill)
+    // drifting meat and krill ((x, y, kind) triples: 2 meat, 3 krill); plankton and algae are in the water itself
     const fs = Math.max(1, 1.45 * Math.min(z, 2.4));
     const fxy = w.foodXY;
     const nFood = fxy ? (fxy.length / 3) | 0 : 0;
-    const FOOD_COLORS = { 0: 'rgba(150,240,190,0.72)', 1: 'rgba(255,214,110,0.8)', 3: 'rgba(255,95,80,0.85)', 4: 'rgba(206,92,76,0.9)', 8: 'rgba(255,160,178,0.9)' };
+    const FOOD_COLORS = { 2: 'rgba(206,92,76,0.9)', 3: 'rgba(255,160,178,0.9)' };
     const paths = {};
     for (let i = 0; i < nFood; i++) {
       const kind = fxy[3 * i + 2];
       const sx = this.toScreenX(fxy[3 * i]);
       const sy = this.toScreenY(fxy[3 * i + 1]);
       if (!visible(sx, sy, 4)) continue;
-      const q = kind === 8 ? fs * 2 : fs;
+      const q = kind === 3 ? fs * 2 : fs;
       (paths[kind] || (paths[kind] = new Path2D())).rect(sx - q / 2, sy - q / 2, q, q);
     }
-    if (night > 0.3) ctx.globalCompositeOperation = 'lighter'; // plankton glows at night
+    if (night > 0.3) ctx.globalCompositeOperation = 'lighter'; // krill glow at night
     for (const kind in paths) {
-      ctx.fillStyle = FOOD_COLORS[kind] || FOOD_COLORS[0];
+      ctx.fillStyle = FOOD_COLORS[kind];
       ctx.fill(paths[kind]);
     }
     ctx.globalCompositeOperation = 'source-over';
@@ -1125,7 +1105,7 @@ export class Renderer {
       ctx.strokeStyle = color;
       ctx.beginPath();
       ctx.moveTo(sx, sy);
-      ctx.lineTo(sx + w.wrapDx(o.x - s.x) * z, sy + w.wrapDy(o.y - s.y) * z);
+      ctx.lineTo(sx + (o.x - s.x) * z, sy + (o.y - s.y) * z);
       ctx.stroke();
     };
     if (s.seeFood && s.seeFood.alive) line(s.seeFood, 'rgba(120,255,170,0.5)');

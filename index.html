@@ -63,17 +63,18 @@
       <div><dt>organisms</dt><dd id="sPop">0</dd></div>
       <div><dt>species</dt><dd id="sSpecies">0</dd></div>
       <div><dt>generations</dt><dd id="sGen">0</dd></div>
-      <div><dt>plankton</dt><dd id="sFood">0</dd></div>
+      <div><dt>plants</dt><dd id="sFood">0</dd></div>
       <div><dt>kills</dt><dd id="sKills">0</dd></div>
       <div><dt>tick</dt><dd id="sTick">0</dd></div>
     </dl>
-    <div class="dietbar" title="Grazers, omnivores and predators in the whole ocean">
+    <div class="dietbar" title="Plant eaters, omnivores and predators in the whole ocean">
       <div class="diet-bar"><i id="dHerb"></i><i id="dOmni"></i><i id="dCarn"></i></div>
-      <div class="diet-legend"><span class="h">grazers</span><span class="o">omnivores</span><span class="c">predators</span></div>
+      <div class="diet-legend"><span class="h">plant eaters</span><span class="o">omnivores</span><span class="c">predators</span></div>
     </div>
     <div class="filters" role="group" aria-label="Show species">
       <button data-filter="all" class="on">All</button>
-      <button data-filter="grazer">Grazers</button>
+      <button data-filter="filter feeder">Filterers</button>
+        <button data-filter="grazer">Grazers</button>
       <button data-filter="omnivore">Omnivores</button>
       <button data-filter="predator">Predators</button>
     </div>
@@ -166,7 +167,7 @@
       </section>
       <section>
         <h3>The water</h3>
-        <label class="slider">Plankton <input type="range" id="foodRate" min="0.5" max="8" step="0.1" value="4.7" /><output id="foodRateOut">4.7</output></label>
+        <label class="slider">Fertility <input type="range" id="fertility" min="0.2" max="2" step="0.1" value="1" /><output id="fertilityOut">1.0×</output></label>
         <label class="slider">Seasons <input type="range" id="seasons" min="0" max="1" step="0.05" value="0.5" /><output id="seasonsOut">50%</output></label>
         <label class="slider">Mutation <input type="range" id="mutation" min="0.1" max="3" step="0.1" value="1" /><output id="mutationOut">1.0×</output></label>
         <label class="toggle"><input type="checkbox" id="plagues" checked /> <span><b>Plagues on crowded species</b><small>a species that crowds the sea risks outbreaks, so none takes over for good</small></span></label>
@@ -182,10 +183,6 @@
       <section>
         <h3>A new world</h3>
         <div class="scenarios" id="scenarioMenu" role="menu"></div>
-        <div class="classic" id="classicRow" hidden>
-          <p class="note" id="classicNote"></p>
-          <button type="button" id="resumeClassic">Return to your classic pool</button>
-        </div>
       </section>
     </form>
   </dialog>
@@ -228,7 +225,7 @@
         <li><b>Drag</b> to pan, <b>scroll</b> or pinch to zoom, <b>double-click</b> to dive in. The minimap shows the whole sea: click it to look somewhere else.</li>
         <li><b>Click</b> a creature to follow it and watch its brain fire. When it dies, the camera follows its child.</li>
         <li>The <b>field guide</b> lists the living species. Hover one to see where it lives; click it to follow its eldest.</li>
-        <li><b>Feed</b> sprinkles plankton. <b>Meteor</b> strikes. <b>Reef</b> builds rock that nothing crosses (Shift-drag erases).</li>
+        <li><b>Feed</b> sprinkles plankton and the nutrients it grows from. <b>Meteor</b> strikes. <b>Reef</b> builds rock that nothing crosses (Shift-drag erases).</li>
         <li><b>Layers</b> show the temperature and the depth. <b>Follow the action</b> lets the camera chase the news.</li>
         <li>Below the sea: the <b>river</b> (populations), the <b>tree</b> (who descended from whom), <b>trait drift</b>, <b>instincts</b> (found by probing every brain with test situations) and the <b>chronicle</b>.</li>
         <li><kbd>Space</kbd> pause · <kbd>1</kbd>–<kbd>4</kbd> speed · <kbd>I</kbd> <kbd>F</kbd> <kbd>M</kbd> <kbd>R</kbd> tools · <kbd>T</kbd> temperature · <kbd>C</kbd> depth lines · <kbd>A</kbd> follow the action · <kbd>G</kbd> field guide · <kbd>H</kbd> history · <kbd>W</kbd> this world · <kbd>+</kbd> <kbd>−</kbd> <kbd>0</kbd> zoom · <kbd>Esc</kbd> stop following</li>

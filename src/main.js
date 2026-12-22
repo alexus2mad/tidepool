@@ -1,4 +1,4 @@
-import { genomeToDNA, dnaToGenome, dietWord, SCENARIOS } from './sim.js?v=202612202317';
+import { genomeToDNA, dnaToGenome, guildWord, SCENARIOS } from './sim.js?v=202612202317';
 import { Engine } from './view.js?v=202612202317';
 import { Renderer } from './render.js?v=202612202317';
 import { SpeciesRiver, TreeOfLife, TraitChart, InstinctChart, drawBrain, markAt } from './charts.js?v=202612202317';
@@ -16,7 +16,6 @@ window.addEventListener('scroll', () => {
   if (window.scrollX || window.scrollY) window.scrollTo(0, 0);
 });
 const canvas = $('world');
-const SAVE_KEY = 'tidepool.save.v2'; // pools saved by older versions, in localStorage
 const celsius = (t) => Math.round(2 + t * 38);
 
 // ---------------------------------------------------------------- world setup
@@ -37,11 +36,7 @@ const engine = new Engine({
   onError: (msg) => onEngineError(msg),
 });
 const world = engine.view;
-let legacySave = null;
-try {
-  legacySave = localStorage.getItem(SAVE_KEY);
-} catch {}
-engine.send({ type: 'init', seedName, fallbackName: randomSeedName(), scenario: params.get('scenario'), legacy: legacySave });
+engine.send({ type: 'init', seedName, fallbackName: randomSeedName(), scenario: params.get('scenario') });
 
 // on small screens the sea gets the screen: the field guide and the history start folded
 if (window.matchMedia('(max-width: 1000px)').matches) document.body.classList.add('guide-folded');
@@ -107,8 +102,8 @@ function syncUrl() {
 
 function syncSliders() {
   const o = world.opts;
-  $('foodRate').value = o.foodRate;
-  $('foodRateOut').textContent = Number(o.foodRate).toFixed(1);
+  $('fertility').value = o.fertility;
+  $('fertilityOut').textContent = Number(o.fertility).toFixed(1) + '×';
   $('seasons').value = o.seasons;
   $('seasonsOut').textContent = `${Math.round(o.seasons * 100)}%`;
   $('mutation').value = o.mutation;
@@ -121,7 +116,7 @@ function resetWorld(name, scenarioKey = world.opts.scenario || 'open') {
   // a scenario sets its own conditions; the open ocean keeps the viewer's sliders
   const keep =
     scenarioKey === 'open'
-      ? { foodRate: Number($('foodRate').value), seasons: Number($('seasons').value), mutation: Number($('mutation').value), plagues: $('plagues').checked }
+      ? { fertility: Number($('fertility').value), seasons: Number($('seasons').value), mutation: Number($('mutation').value), plagues: $('plagues').checked }
       : {};
   engine.send({ type: 'new', seedName, scenario: scenarioKey, keep });
   listHover = false; // never keep showing the old world's species
@@ -149,23 +144,7 @@ function onReady(m) {
     welcomed = true;
     setTimeout(() => toast(`Welcome back. Your sea kept evolving where you left it: year ${m.year}, ${m.pop} organisms.`), 400);
   }
-  classicSave = m.classicSave || null;
-  updateClassicRow();
-  if (m.firstOcean && !welcomed) {
-    welcomed = true;
-    setTimeout(() => toast('Welcome to the ocean. Your old pool is saved: open the world menu (top left) to return to it.'), 600);
-  }
   minimapDirty = true;
-}
-let classicSave = null;
-function updateClassicRow() {
-  const row = $('classicRow');
-  const isClassic = !world.opts.ocean;
-  row.hidden = !classicSave || isClassic;
-  if (classicSave) {
-    const when = classicSave.savedAt ? new Date(classicSave.savedAt).toLocaleDateString() : 'earlier';
-    $('classicNote').textContent = `Your classic pool "${classicSave.seedName}" (saved ${when}, ${(classicSave.pop || 0).toLocaleString()} organisms) is still here. The sea you leave is saved too.`;
-  }
 }
 
 const CAUSES = { eruption: 'was buried by an eruption', attacked: 'was killed in a fight', 'toxic prey': 'was poisoned by its prey', mobbed: 'was torn apart by a swarm', eaten: 'was eaten', 'old age': 'died of old age', meteor: 'was killed by the meteor', plague: 'died of the plague', poisoned: 'was poisoned', heat: 'died of the heat', cold: 'died of the cold' };
@@ -220,15 +199,8 @@ function saveNow() {
 }
 function onSaved(m) {
   if (m.ok) {
-    $('saved').textContent = `${world.opts.ocean ? 'sea' : 'pool'} saved · tick ${m.tick.toLocaleString()}`;
+    $('saved').textContent = `sea saved · tick ${m.tick.toLocaleString()}`;
     $('saved').title = `${Math.round(m.bytes / 1024)} KB stored (${Math.round(m.raw / 1024)} KB uncompressed)`;
-    if (legacySave) {
-      // the pool now lives in IndexedDB; free the old localStorage copy
-      try {
-        localStorage.removeItem(SAVE_KEY);
-      } catch {}
-      legacySave = null;
-    }
   } else $('saved').textContent = `could not save (${m.error})`;
 }
 document.addEventListener('visibilitychange', () => {
@@ -312,8 +284,8 @@ function applyTool(sx, sy, dragging) {
         engine.cmd('addRocks', { list: [[wx, wy, 16]] });
         applyTool.lastRock = [wx, wy];
       } else {
-        const dx = world.wrapDx(wx - last[0]);
-        const dy = world.wrapDy(wy - last[1]);
+        const dx = wx - last[0];
+        const dy = wy - last[1];
         const steps = Math.floor(Math.hypot(dx, dy) / 14);
         const list = [];
         for (let i = 1; i <= steps; i++) list.push([last[0] + (dx * i) / steps, last[1] + (dy * i) / steps, 16]);
@@ -488,7 +460,7 @@ const slider = (id, key, fmt) =>
     engine.cmd('setOpt', { key, value: Number(e.target.value) });
     $(id + 'Out').textContent = fmt(Number(e.target.value));
   });
-slider('foodRate', 'foodRate', (v) => v.toFixed(1));
+slider('fertility', 'fertility', (v) => v.toFixed(1) + '×');
 slider('seasons', 'seasons', (v) => `${Math.round(v * 100)}%`);
 slider('mutation', 'mutation', (v) => v.toFixed(1) + '×');
 
@@ -550,9 +522,8 @@ menu.addEventListener('click', (e) => {
   toast(`${SCENARIOS[b.dataset.scenario].name}: ${SCENARIOS[b.dataset.scenario].blurb}`);
 });
 function openWorld() {
-  const sc = world.opts.scenario || (world.opts.ocean ? 'open' : 'classic');
+  const sc = world.opts.scenario || 'open';
   menu.querySelectorAll('[data-scenario]').forEach((b) => b.classList.toggle('current', b.dataset.scenario === sc));
-  updateClassicRow();
   $('worldDialog').showModal();
 }
 $('worldName').addEventListener('click', openWorld);
@@ -569,12 +540,6 @@ $('seed').addEventListener('keydown', (e) => {
     e.preventDefault();
     startSeed();
   }
-});
-$('resumeClassic').addEventListener('click', () => {
-  $('worldDialog').close();
-  engine.send({ type: 'resumeClassic' });
-  select(null);
-  chartDirty = true;
 });
 $('about').addEventListener('click', () => $('aboutDialog').showModal());
 
@@ -723,7 +688,7 @@ chartCanvas.addEventListener('mousemove', (e) => {
     const status = sp.extinct === null ? `${sp.count} alive` : `extinct at t=${sp.extinct.toLocaleString()}`;
     const parent = sp.parent !== null ? world.species.get(sp.parent) : null;
     tip.innerHTML =
-      `<i style="color:hsl(${sp.hue},75%,70%)">${sp.name}</i> · ${dietWord(sp.diet)} · ${status} · peak ${sp.peak}` +
+      `<i style="color:hsl(${sp.hue},75%,70%)">${sp.name}</i> · ${guildWord(sp.diet, sp.mouth)} · ${status} · peak ${sp.peak}` +
       (parent ? ` · from <i>${parent.name}</i>` : '') +
       (sp.invader ? ' · 🧬 invader' : '');
     tip.style.left = `${Math.min(fr.width - 160, Math.max(160, e.clientX - fr.left))}px`;
@@ -754,7 +719,7 @@ function updateStats() {
   $('sTick').textContent = fmt(world.tick);
   $('sPop').textContent = fmt(world.creatures.length);
   $('sGen').textContent = fmt(world.stats.maxGen);
-  $('sFood').textContent = fmt(world.foodCount);
+  $('sFood').textContent = fmt(world.foodStock);
   $('sKills').textContent = fmt(world.stats.kills);
   updateAlmanac();
 
@@ -812,6 +777,8 @@ function updateRecords() {
   $('records').innerHTML = html || '<span class="none">Legends are still being written…</span>';
 }
 
+const mouthWords = (m) => (m < 0.23 ? 'filters plankton' : m < 0.37 ? 'filters, and scrapes a little' : m < 0.63 ? 'scrapes algae off the floor' : m < 0.77 ? 'scrapes, and sifts a little' : 'sifts detritus from the mud');
+
 let portraitFor = null;
 function updateInspector() {
   const c = selected;
@@ -822,7 +789,7 @@ function updateInspector() {
   $('iSwatch').style.background = `hsl(${hue},70%,58%)`;
   $('iSwatch').style.color = `hsl(${hue},70%,50%)`;
   $('iName').textContent = sp ? sp.name : '—';
-  $('iSub').textContent = `#${c.id} · generation ${c.gen} · ${dietWord(c.genome.diet)}` + (followNote ? ` · ${followNote}` : '');
+  $('iSub').textContent = `#${c.id} · generation ${c.gen} · ${guildWord(c.genome.diet, c.genome.mouth)}` + (followNote ? ` · ${followNote}` : '');
   $('iEnergy').style.width = `${Math.max(0, Math.min(100, (c.energy / c.cap) * 100))}%`;
   if (sp) {
     let depth = 0;
@@ -845,6 +812,7 @@ function updateInspector() {
     ['size', c.size < c.genome.size * 0.98 ? `${c.size.toFixed(1)}, growing to ${c.genome.size.toFixed(1)}` : c.size > c.genome.size * 1.02 ? `${c.size.toFixed(1)}, grown big on what it ate (adult at ${c.genome.size.toFixed(1)})` : c.size.toFixed(1)],
     ['nutrition', c.nutrition ? `${Math.round(c.nutrition)} (what it is worth eaten)` : '–'],
     ['diet', `${Math.round(c.genome.diet * 100)}% meat`],
+    ['mouth', mouthWords(c.genome.mouth ?? 0.5)],
     ['eyes', (c.genome.eyes ?? 0) > 0.05 ? `keen, ${Math.round(c.genome.eyes * 100)}%: sees into cover` : 'ordinary'],
     ['grows on', `${Math.round((c.genome.grow ?? 0.04) * 100)}% of what it eats, once grown`],
     ['defences', [(c.genome.poison ?? 0) > 0.05 ? `poison ${Math.round(c.genome.poison * 100)}%` : '', (c.genome.armour ?? 0) > 0.05 ? `armour ${Math.round(c.genome.armour * 100)}%` : ''].filter(Boolean).join(' · ') || 'none'],
@@ -854,7 +822,7 @@ function updateInspector() {
   ];
   const more = [
     ['sense', c.genome.sense.toFixed(0)],
-    ['meals', c.eaten + c.kills],
+    ['eaten', fmt(Math.round(c.eaten))],
     ['kills', c.kills],
     ['glow', `${Math.round(c.glow * 100)}%`],
     ['breeds', sexual < 0.05 ? 'alone (clones)' : sexual > 0.95 ? 'with a mate' : `with a mate ${Math.round(sexual * 100)}% of the time`],

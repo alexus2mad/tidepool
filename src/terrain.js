@@ -128,7 +128,8 @@ export class Terrain {
 
     // islands, away from the coasts and from each other
     const islands = [];
-    const nIsl = (opts.islands ?? 3) | 0;
+    // (basin: plain open water of one depth over sand, for tests)
+    const nIsl = opts.basin ? 0 : (opts.islands ?? 3) | 0;
     for (let tries = 0; islands.length < nIsl && tries < 400; tries++) {
       const x = pick(0.18, 0.82) * W, y = pick(0.22, 0.78) * H;
       if (islands.some((s) => Math.hypot(s.x - x, s.y - y) < 900)) continue;
@@ -155,7 +156,7 @@ export class Terrain {
     const tdist = edt(tmask, C, R);
     // an atoll: a ring of reef around a shallow lagoon, out in deep water
     let atoll = null;
-    for (let tries = 0; tries < 200 && (opts.atoll ?? true); tries++) {
+    for (let tries = 0; tries < 200 && !opts.basin && (opts.atoll ?? true); tries++) {
       const x = pick(0.2, 0.8) * W, y = pick(0.25, 0.75) * H;
       if (islands.some((s) => Math.hypot(s.x - x, s.y - y) < 700)) continue;
       atoll = { x, y, r: pick(150, 220) };
@@ -221,11 +222,13 @@ export class Terrain {
       }
     }
 
+    if (opts.basin) depth.fill(0.2);
+
     // boulder fields in shallow and middling water: solid rocks with gaps between them
     const boulders = (this.boulders = []);
     const solid = new Uint8Array(N);
     for (let i = 0; i < N; i++) solid[i] = depth[i] < 0 ? 1 : 0;
-    const nFields = (opts.boulderFields ?? 34) | 0;
+    const nFields = opts.basin ? 0 : (opts.boulderFields ?? 34) | 0;
     for (let tries = 0, made = 0; made < nFields && tries < 3000; tries++) {
       const x = pick(0.04, 0.96) * W, y = pick(0.04, 0.96) * H;
       const d = this.depthAtCell(x, y);
@@ -304,7 +307,8 @@ export class Terrain {
         const fx = i / K, ci = Math.min(Cc - 2, fx | 0), tx = fx - ci, fy = j / K, cj = Math.min(Rc - 2, fy | 0), ty = fy - cj, q = cj * Cc + ci;
         const lerp2 = (A) => { const a = A[q] + (A[q + 1] - A[q]) * tx, b = A[q + Cc] + (A[q + Cc + 1] - A[q + Cc]) * tx; return a + (b - a) * ty; };
         const warm = lerp2(warmC);
-        if (d < 0) h = HAB.LAND;
+        if (opts.basin) h = HAB.SAND;
+        else if (d < 0) h = HAB.LAND;
         else if (solid[k]) h = HAB.BOULDER;
         else if (d > 0.7) h = HAB.MUD;
         else if (sdf[k] < 22 && d > 0.12) h = HAB.ROCK;
