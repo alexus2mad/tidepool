@@ -78,6 +78,13 @@ export class WorldView {
       return [a + (b - a) * ty, c + (d - c) * ty];
     }
   }
+  // how much algae stands at (x, y), 0 (grazed bare) .. 1 ("full" per cell or more)
+  stand(x, y, full) {
+    const f = this.fields;
+    if (!f) return 1;
+    const i = Math.max(0, Math.min(f.C - 1, Math.floor(x / f.cell))), j = Math.max(0, Math.min(f.R - 1, Math.floor(y / f.cell)));
+    return Math.min(1, f.px[(j * f.C + i) * 4 + 1] / 4 / full);
+  }
   plumeStrength(p) {
     return p.peak * Math.sin(Math.PI * Math.min(1, p.age / p.life));
   }

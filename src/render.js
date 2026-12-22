@@ -592,7 +592,9 @@ export class Renderer {
         for (let k = 0; k < L.length; k += 4) {
           const sx = this.toScreenX(L[k]), sy = this.toScreenY(L[k + 1]);
           if (!visible(sx, sy, 20)) continue;
-          const ph = L[k + 2], len = L[k + 3] * z;
+          const st = w.stand(L[k], L[k + 1], 9);
+          if (st < 0.1) continue;
+          const ph = L[k + 2], len = L[k + 3] * z * (0.35 + 0.65 * st);
           for (let b = 0; b < 3; b++) {
             const a = lean + (b - 1) * 0.5 + Math.sin(time * 1.3 + ph + b) * 0.35;
             const p = b === 1 ? lite : dark;
@@ -910,11 +912,13 @@ export class Renderer {
       g.addColorStop(0, 'rgba(18,42,22,0.5)');
       g.addColorStop(0.8, 'rgba(16,38,20,0.3)');
       g.addColorStop(1, 'rgba(16,38,20,0)');
+      ctx.globalAlpha = w.stand(k.x, k.y, 12);
       ctx.fillStyle = g;
       ctx.beginPath();
       ctx.arc(sx, sy, r, 0, TAU);
       ctx.fill();
     }
+    ctx.globalAlpha = 1;
   }
   drawKelp(visible, time) {
     const { ctx, world: w } = this;
@@ -937,7 +941,9 @@ export class Renderer {
           const sway = Math.sin(t + b.ph) * 0.5;
           const a = b.a + sway;
           const x0 = sx + b.x * z, y0 = sy + b.y * z;
-          const l = b.len * z;
+          const st = w.stand(k.x + b.x, k.y + b.y, 12); // (grazed bare, no fronds stand)
+          if (st < 0.15) continue;
+          const l = b.len * z * (0.35 + 0.65 * st);
           ctx.moveTo(x0, y0);
           ctx.quadraticCurveTo(x0 + Math.cos(b.a) * l * 0.6, y0 + Math.sin(b.a) * l * 0.6, x0 + Math.cos(a) * l, y0 + Math.sin(a) * l);
         }
@@ -953,6 +959,7 @@ export class Renderer {
         const sy = this.toScreenY(k.y);
         if (!visible(sx, sy, (k.r + 30) * z)) continue;
         for (const b of this.kelpBlades(k)) {
+          if (w.stand(k.x + b.x, k.y + b.y, 12) < 0.9) continue; // only full-grown fronds have them
           const a = b.a + Math.sin(t + b.ph) * 0.5;
           const x = sx + b.x * z + Math.cos(a) * b.len * z, y = sy + b.y * z + Math.sin(a) * b.len * z;
           const r = 1.3 * z;

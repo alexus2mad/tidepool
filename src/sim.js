@@ -45,6 +45,11 @@ export const DEFAULTS = {
   restSaving: 0.5, // a meat-eater lying still saves up to this share of its upkeep, so it can wait out the gaps between meals
   evenMatch: true, // prey nearly the hunter's own size is hard to bring down (half of all dead hunters used to be eaten by slightly bigger ones)
   barrens: true, // kelp and seagrass hide a creature only while their algae stand; grazed bare, they hide nothing
+  preySense: true, // the sense of food covers all a creature can eat: a meat-eater's points at live prey too, so a new hunter's oldest instinct already hunts
+  leaps: 0.015, // chance per birth of a leap in diet or mouth: small steps alone rarely crossed the poor ground between two ways of life
+  refuge: true, // the last of a cell's food is hard to get at, so grazers cannot strip the sea bare and crash
+  seasonal: 0.45, // how much of the light the seasons swing (times the seasons slider)
+  bigFilter: 1, // how much a filter feeder's sweep gains from size
   meatExp: 1.6, // meat pays as diet^1.6: specialists gain far more from a kill than part-time hunters
   grazeExp: 1.6, // grazing efficiency = 1 - diet^1.6
   compat: 1.0, // partners closer than this (genetic distance) can breed
@@ -212,6 +217,7 @@ const MOUTHS = [0.1, 0.5, 0.9];
 const MOUTH_WIDTH = 0.16;
 const FILTER = 4, SCRAPE = 0.18, SIFT = 0.13; // how much each way of feeding takes in
 const FULL_P = 20, HALF_A = 8, HALF_D = 5; // where it levels off
+const SCARCE_P = 1, SCARCE_A = 3, SCARCE_D = 2; // below about this much in a cell, food is hard to get at
 const ASSIMILATE = 0.75; // the rest falls as detritus
 const VENT_FLOOR = 0.15; // a vent at the low point of its cycle still gives this share
 // The ocean
@@ -855,7 +861,7 @@ export class World {
   // the light plants grow by: more in summer, a little more by day (about 1)
   sun() {
     const day = 0.85 + 0.3 * (this.light - 0.5);
-    return Math.max(0, day * (1 + this.opts.seasons * 0.8 * this.seasonValue()));
+    return Math.max(0, day * (1 + this.opts.seasons * this.opts.seasonal * this.seasonValue()));
   }
   // plankton and algae in the whole sea
   foodStock() {
@@ -1019,6 +1025,11 @@ export class World {
     const g = mate
       ? mutate(crossover(p.genome, mate.genome, this.rng, this.opts.inherit), this.rng, rate)
       : mutate(p.genome, this.rng, rate);
+    if (this.opts.leaps > 0 && this.rng() < this.opts.leaps) {
+      // a leap: a whole new way of feeding at once (most fail; now and then one founds a guild)
+      if (this.rng() < 0.5) g.diet = this.rng();
+      else g.mouth = this.rng();
+    }
     const parentSp = this.species.get(p.species);
     let sp = parentSp;
     // a clone line that drifts far from its species founds a new one; sexual
@@ -1906,11 +1917,11 @@ export class World {
         X[k] = 1 - clean;
       }
     }
-    // gradients by central differences, wrapping around the torus
+    // gradients by central differences
     for (let j = 0; j < R; j++) {
-      const up = ((j - 1 + R) % R) * C, down = ((j + 1) % R) * C, row = j * C;
+      const up = Math.max(0, j - 1) * C, down = Math.min(R - 1, j + 1) * C, row = j * C;
       for (let i = 0; i < C; i++) {
-        const l = (i - 1 + C) % C, r = (i + 1) % C, k = row + i;
+        const l = Math.max(0, i - 1), r = Math.min(C - 1, i + 1), k = row + i;
         this.envTgx[k] = (T[row + r] - T[row + l]) * 0.5;
         this.envTgy[k] = (T[down + i] - T[up + i]) * 0.5;
         this.envXgx[k] = (X[row + r] - X[row + l]) * 0.5;
@@ -2061,6 +2072,7 @@ export class World {
     }
 
     // nearest peer, nearest threat (could eat me), nearest prey (I could eat)
+    const foodD2 = bi >= 0 ? best : s2;
     best = s2;
     let tbest = s2;
     let pbest = s2;
@@ -2208,6 +2220,13 @@ export class World {
       inp[14] = (qdy * ch - qdx * sh) / d;
       inp[15] = (qdx * ch + qdy * sh) / d;
       inp[16] = 1 - d / sense;
+      // to a meat-eater with room in its gut, live prey nearer than any scrap is food
+      if (this.opts.preySense && c.genome.diet > 0.3 && c.gut < c.cap * GUT_FULL && pbest < foodD2) {
+        inp[0] = inp[14];
+        inp[1] = inp[15];
+        inp[2] = inp[16];
+        inp[41] = -1;
+      }
     } else inp[14] = inp[15] = inp[16] = 0;
 
     inp[17] = (c.energy / c.cap) * 2 - 1;
@@ -2864,6 +2883,11 @@ export class World {
       const slow = 1 - 0.5 * Math.min(1, v / c.maxSpeed);
       const p = F.P[k], a = F.A[k], d = F.D[k];
       let ip = c.kP * v * p / (1 + p / FULL_P), ia = (c.kA * slow * a) / (a + HALF_A), id = (c.kD * slow * d) / (d + HALF_D);
+      if (this.opts.refuge) {
+        ip *= (1.3 * p) / (p + SCARCE_P);
+        ia *= (1.3 * a) / (a + SCARCE_A);
+        id *= (1.3 * d) / (d + SCARCE_D);
+      }
       if (ip > p * 0.3) ip = p * 0.3;
       if (ia > a * 0.3) ia = a * 0.3;
       if (id > d * 0.3) id = d * 0.3;
@@ -2942,11 +2966,11 @@ export class World {
     const at = (o) => Math.exp(-0.5 * ((g.mouth - o) / MOUTH_WIDTH) ** 2) * plant;
     const filter = at(MOUTHS[0]);
     // a filter feeder sweeps a strip as wide as its mouth; big ones gape wider
-    c.kP = ((FILTER * 2 * (s + 2)) / (F_CELL * F_CELL)) * Math.sqrt(s / 3.4) * filter;
+    c.kP = ((FILTER * 2 * (s + 2)) / (F_CELL * F_CELL)) * Math.pow(s / 3.4, this.opts.bigFilter) * filter;
     c.kA = SCRAPE * s * at(MOUTHS[1]);
     c.kD = SIFT * Math.pow(s, 1.25) * at(MOUTHS[2]);
     c.krill = Math.max(filter, g.diet);
-    c.wantsMeat = g.diet > 0.3;
+    c.wantsMeat = g.diet > 0.25;
     c.wantsKrill = s > 3 && c.krill > 0.35;
   }
 
