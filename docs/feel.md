@@ -63,3 +63,22 @@ Taste cannot be measured here, but smoothness can: per creature, how often it
 stands still for a frame while moving, how much its speed jitters between
 frames, frame pacing, and the cost of drawing. These are recorded before and
 after on the same sea.
+
+## What was measured
+
+The same mature sea (seed 4, about 700 moving creatures), 6 seconds per view, on
+an RTX 4070 Ti with a 165 Hz screen. "Before" is the old drawing without
+playback; "after" is playback, springs and the GPU scene.
+
+| | whole sea, before | after | zoom 3, before | after |
+|---|---|---|---|---|
+| frames a second | 55 | 165 | 55 | 164 |
+| frames where a moving creature stands still | 2.9% | 1.2% | 4% | 0.9% |
+| jitter of speed, frame to frame | 0.262 | 0.033 | 0.316 | 0.031 |
+| jitter of turning | 1.55 | 0.16 | 1.68 | 0.15 |
+| drawing work on the processor | 3.7 ms | 1.1 ms | 0.4 ms | 0.2 ms |
+
+Two cautions. Part of the lower jitter comes from the higher frame rate, whose
+steps are shorter. And the drawing times leave out the graphics card's own work:
+on a software renderer the scene steps down to its lowest detail by itself, but
+ordinary laptops and phones have not been measured.

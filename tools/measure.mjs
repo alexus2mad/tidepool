@@ -1,5 +1,5 @@
 // Ecology and cost over many seeds, in parallel, at low priority.
-// Usage: node tools/measure.mjs [--src dir] [--seeds 1,2,3] [--ticks 100000] [--jobs 10] [--opts '{"foodRate":5}'] [--out file.json] [--every 0]
+// Usage: node tools/measure.mjs [--src dir] [--seeds 1,2,3] [--ticks 100000] [--jobs 10] [--opts '{"leaps":0}'] [--out file.json] [--every 0]
 // --src points at another checkout's src folder, to compare builds on the same seeds.
 import os from 'node:os';
 import fs from 'node:fs';

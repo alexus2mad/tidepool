@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Alegreya:ital,wght@0,500;0,700;1,400;1,500&family=Alegreya+Sans:ital,wght@0,400;0,500;0,700;1,400&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=202612202317" />
+  <link rel="stylesheet" href="style.css?v=202612222028" />
 </head>
 <body>
   <canvas id="world" aria-label="The ocean"></canvas>
@@ -221,8 +221,8 @@
         <h2>What am I looking at?</h2>
         <button value="close" class="ctl icon tiny" aria-label="Close"><svg viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6" /></svg></button>
       </header>
-      <p>An enclosed sea, grown from its name: coasts and islands, coral reefs and seagrass meadows in the shallows, kelp forests on the cooler slopes, boulder fields whose crevices only small bodies fit into, and a deep basin cut by a trench where hot vents smoke. Geysers rumble and burst. Now and then a whale's carcass sinks to the floor and feeds scavengers for months. Currents run along the coasts; day turns to night, and summer to winter.</p>
-      <p>Every creature has a <b>genome</b>: its size, how far it senses, where it sits between grazer and predator, its defences, and the weights of a small recurrent <b>neural network</b> that steers it. Nobody programmed their behaviour. Life begins as a single cell by a vent that can only steer toward food; everything else evolves: grazing, hunting and ambushes, hiding in kelp and crevices, schooling, signalling, cannibalism in lean times, fights, mating.</p>
+      <p>An enclosed sea, grown from its name: coasts and islands, coral reefs and seagrass meadows in the shallows, kelp forests on the cooler slopes, boulder fields whose crevices only small bodies fit into, and a deep basin cut by a trench where hot vents smoke. Geysers rumble and burst. Now and then a whale's carcass sinks to the floor and feeds scavengers for months. Currents run along the coasts; day turns to night, and summer to winter. Plankton, algae and detritus grow from the same nutrients and return them, so what is overgrazed takes time to come back.</p>
+      <p>Every creature has a <b>genome</b>: its size, how far it senses, its mouth (made for filtering plankton, scraping algae or sifting the mud), how much meat it eats, its defences, and the weights of a small recurrent <b>neural network</b> that steers it. Nobody programmed their behaviour. Life begins as a single cell by a vent that can only steer toward food; everything else evolves: grazing, hunting and ambushes, hiding in kelp and crevices, schooling, signalling, cannibalism in lean times, fights, mating.</p>
       <p>Each moment a creature senses its surroundings (food, neighbours, threats and prey, kin, mates, warmth and toxins, cover, the smell of food and of blood, daylight, depth, the current) and its brain decides how to swim, whether to bite, glow, mate, give, clean, fight, puff up or carry a pebble. A well-fed creature splits in two, or spawns with a relative. Every child carries a few <b>mutations</b>. When a lineage drifts far enough it becomes a <b>new species</b>, with its own colour, body and name.</p>
       <h3>Controls</h3>
       <ul>
@@ -231,6 +231,7 @@
         <li>The <b>field guide</b> lists the living species. Hover one to see where it lives; click it to follow its eldest.</li>
         <li><b>Feed</b> sprinkles plankton and the nutrients it grows from. <b>Meteor</b> strikes. <b>Reef</b> builds rock that nothing crosses (Shift-drag erases).</li>
         <li><b>Layers</b> show the temperature and the depth. <b>Follow the action</b> lets the camera chase the news.</li>
+        <li><b>Watch</b> hides everything but the sea and wanders from creature to creature. <kbd>Esc</kbd> brings the controls back.</li>
         <li>Below the sea: the <b>river</b> (populations), the <b>tree</b> (who descended from whom), <b>trait drift</b>, <b>instincts</b> (found by probing every brain with test situations) and the <b>chronicle</b>.</li>
         <li><kbd>Space</kbd> pause · <kbd>1</kbd>–<kbd>4</kbd> speed · <kbd>I</kbd> <kbd>F</kbd> <kbd>M</kbd> <kbd>R</kbd> tools · <kbd>T</kbd> temperature · <kbd>C</kbd> depth lines · <kbd>A</kbd> follow the action · <kbd>V</kbd> just watch · <kbd>G</kbd> field guide · <kbd>H</kbd> history · <kbd>W</kbd> this world · <kbd>+</kbd> <kbd>−</kbd> <kbd>0</kbd> zoom · <kbd>Esc</kbd> stop following</li>
         <li>Your sea saves itself in this browser. Its <b>name</b> makes it reproducible: share the address and a friend gets the same sea.</li>
@@ -238,6 +239,6 @@
       <div class="dlg-actions"><button class="on" value="close">Dive in</button></div>
     </form>
   </dialog>
-  <script type="module" src="src/main.js?v=202612202317"></script>
+  <script type="module" src="src/main.js?v=202612222028"></script>
 </body>
 </html>

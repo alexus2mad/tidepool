@@ -2,11 +2,11 @@
 // name, what it eats, where it lives, whether it is rising or falling, and a
 // line of its recent numbers. Plates are kept and updated in place (their
 // portraits are drawn once), and reordered as the species rise and fall.
-import { portrait } from './scene-gl.js?v=202612202317';
-import { tint } from './color.js?v=202612202317';
-import { HAB_NAMES } from './terrain.js?v=202612202317';
+import { portrait } from './scene-gl.js?v=202612222028';
+import { tint } from './color.js?v=202612222028';
+import { HAB_NAMES } from './terrain.js?v=202612222028';
 
-import { guildWord } from './sim.js?v=202612202317';
+import { guildWord } from './sim.js?v=202612222028';
 
 export class FieldGuide {
   constructor(list, { onHover, onClick, onCount }) {
@@ -136,7 +136,7 @@ export class FieldGuide {
         const was = before.get(id);
         if (was === undefined) {
           if (before.size) p.li.animate([{ opacity: 0, transform: 'translateX(-10px)' }, { opacity: 1, transform: 'none' }], { duration: 420, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' });
-        } else if (was !== p.li.offsetTop) p.li.animate([{ transform: `translateY(${was - p.li.offsetTop}px)` }, { transform: 'none' }], { duration: 520, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)', composite: 'add' });
+        } else if (was !== p.li.offsetTop) p.li.animate([{ transform: `translateY(${was - p.li.offsetTop}px)`, opacity: 1 }, { opacity: 0.15, offset: 0.3 }, { transform: 'none', opacity: 1 }], { duration: 520, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' });
       }
     }
     const tiny = live.length - established.length;

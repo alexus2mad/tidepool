@@ -132,7 +132,9 @@ void main() {
       if (cs > 0.003) {
         // two sheets of light at different scales, so the tiling never shows.
         // From far away only a broad, faint dapple is left.
-        float c1 = texture(uCaus, wp / 210.0, 1.0).r, c2 = texture(uCaus, wp.yx / 337.0 + 0.37, 1.0).r;
+        // (from close by a softer copy is used, or its pixels would show)
+        float soft = 1.0 + 1.5 * smoothstep(1.5, 4.0, uCam.z);
+        float c1 = texture(uCaus, wp / 210.0, soft).r, c2 = texture(uCaus, wp.yx / 337.0 + 0.37, soft).r;
         float far = texture(uCaus, wp / 1300.0 + 0.2).r;
         float net = mix(clamp(far - 0.7, 0.0, 1.2) * 0.16, clamp(c1 * 0.62 + c2 * 0.38 - 0.62, 0.0, 2.2) * 0.52, close);
         col += (col * vec3(0.85, 1.0, 0.92) + vec3(0.05, 0.09, 0.08)) * net * 0.85 * cs;
