@@ -37,9 +37,14 @@ export const DEFAULTS = {
   environment: true, // temperature and toxic plumes
   plumes: 6, // toxic seeps drifting through the pool
   climate: 0, // shifts the whole pool warmer (+) or colder (-), in 0..1 temperature units
+  thinkEvery: 2, // each creature senses and decides every second tick (half of them at a time), and acts on it in between
   learning: true, // creatures whose 'learn' gene allows it adapt their brains during life (false = control)
   blooms: 5, // rich patches drifting in open water, away from the vents (one is a krill swarm)
   redTides: false, // blooms sometimes spoil into toxic red tides (the Red tides scenario; tested: learning did not evolve faster with them, and they made some worlds die out)
+  gut: true, // meat is digested over time: a big kill is not wasted, and a full gut stops the killing
+  restSaving: 0.5, // a meat-eater lying still saves up to this share of its upkeep, so it can wait out the gaps between meals
+  evenMatch: true, // prey nearly the hunter's own size is hard to bring down (half of all dead hunters used to be eaten by slightly bigger ones)
+  barrens: true, // kelp and seagrass hide a creature only while their algae stand; grazed bare, they hide nothing
   meatExp: 1.6, // meat pays as diet^1.6: specialists gain far more from a kill than part-time hunters
   grazeExp: 1.6, // grazing efficiency = 1 - diet^1.6
   compat: 1.0, // partners closer than this (genetic distance) can breed
@@ -140,6 +145,10 @@ const WOUND = 0.12; // share of capacity a wounded prey loses
 // Alarm scent (Schreckstoff): left where a creature was wounded or killed.
 const SCENT_TTL = 150;
 const SCENT_RANGE = 110;
+const GUT_ROOM = 1.2; // a gut holds this many times what the body's reserves do
+const DIGEST = 0.003; // of its capacity per tick
+const GUT_FULL = 0.35; // with more than this (of capacity) in its gut, a hunter does not strike
+const STAND_KELP = 12, STAND_GRASS = 9; // algae per cell at which a bed hides as well as it can
 const MEAT_ROT = 2500; // ticks before a carcass's meat rots away
 const TORPOR_LEVEL = 0.25; // below this share of capacity, upkeep slows...
 const TORPOR_SAVING = 0.35; // ...by this much, and swimming is sluggish
@@ -921,10 +930,12 @@ export class World {
       physSize: size,
       gDiet: 0, // its diet at its present age (the young graze)
       kP: 0, kA: 0, kD: 0, krill: 0, // how much it takes in of plankton, algae and detritus
+      gut: opts.gut ?? 0, // meat swallowed, not yet digested
+      stand: 1,
       wantsMeat: false,
       wantsKrill: false,
       cover: 0, covered: false, bushIdx: -1, crowd: 0, cdx: 0, cdy: 0, cd: Infinity, vis: 1, vis2: 1,
-      pushX: 0, pushY: 0, pebIdx: -1, pebD: Infinity, mateD2: 0, seeMate: null,
+      pushX: 0, pushY: 0, upX: 0, upY: 0, pebIdx: -1, pebD: Infinity, mateD2: 0, seeMate: null,
       carryOn: false, attack: false, attackCool: 0, nausea: 0, baseLife: 0,
       envG: new Float32Array(4),
       smellG: new Float32Array(3),
@@ -1203,23 +1214,33 @@ export class World {
     this.creatureGrid.build(cs);
 
     // how visible each creature is this tick: cover and stillness hide it
-    const stealth = this.opts.stealth !== false;
+    const every = Math.max(1, this.opts.thinkEvery | 0);
+    const stealth = this.opts.stealth !== false, barrens = this.opts.barrens, F = this.fields;
     const nb = this.bushes.length;
     const load = this.bushLoad && this.bushLoad.length === nb ? this.bushLoad.fill(0) : (this.bushLoad = new Float32Array(nb));
     for (let i = 0; i < cs.length; i++) {
       const c = cs[i];
-      c.cover = this.coverAt(c.x, c.y);
-      if (c.cover === 0) {
-        // between the rocks, or (for a small body) down in the seagrass
-        if (T.enclAt(c.x, c.y) >= CREVICE_ENCL) c.cover = 3;
-        else if (c.size < SEAGRASS_MAX && T.habAt(c.x, c.y) === HAB.SEAGRASS) c.cover = 4;
+      // (looked up on the ticks it thinks: a body moves only a few px in between)
+      if (c.fresh || (this.tick + c.id) % every === 0 || c.bushIdx >= nb) {
+        c.cover = this.coverAt(c.x, c.y);
+        if (c.cover === 0) {
+          // between the rocks, or (for a small body) down in the seagrass
+          if (T.enclAt(c.x, c.y) >= CREVICE_ENCL) c.cover = 3;
+          else if (c.size < SEAGRASS_MAX && T.habAt(c.x, c.y) === HAB.SEAGRASS) c.cover = 4;
+        }
+        // kelp and seagrass hide only while their algae stand
+        c.stand = 1;
+        if (barrens && (c.cover === 1 || c.cover === 4)) {
+          c.stand = Math.min(1, F.A[F.index(c.x, c.y)] / (c.cover === 1 ? STAND_KELP : STAND_GRASS));
+          if (c.stand < 0.15) c.cover = 0;
+        }
+        c.covered = c.cover > 0;
+        c.bushIdx = c.cover === 2 ? this.coverBush : -1;
+        c.cdx = this.coverDx;
+        c.cdy = this.coverDy;
+        c.cd = this.coverD;
       }
-      c.covered = c.cover > 0;
-      c.bushIdx = c.cover === 2 ? this.coverBush : -1;
       if (c.bushIdx >= 0) load[c.bushIdx] += c.radius * c.radius;
-      c.cdx = this.coverDx;
-      c.cdy = this.coverDy;
-      c.cd = this.coverD;
     }
     for (let i = 0; i < cs.length; i++) {
       const c = cs[i];
@@ -1236,7 +1257,7 @@ export class World {
           c.pain += hurt;
         }
       }
-      let vis = c.cover === 2 ? bushHide : c.cover === 1 ? KELP_HIDE : c.cover === 3 ? CREVICE_HIDE : c.cover === 4 ? SEAGRASS_HIDE : 1;
+      let vis = c.cover === 2 ? bushHide : c.cover === 1 ? 1 - (1 - KELP_HIDE) * c.stand : c.cover === 3 ? CREVICE_HIDE : c.cover === 4 ? 1 - (1 - SEAGRASS_HIDE) * c.stand : 1;
       if (stealth) {
         const sp = Math.sqrt(c.vx * c.vx + c.vy * c.vy) / (c.maxSpeed * 0.35);
         vis *= STILL_HIDE + (1 - STILL_HIDE) * (sp > 1 ? 1 : sp);
@@ -1245,7 +1266,13 @@ export class World {
       c.vis2 = vis * vis;
     }
     if (this.scents.length) this.gridScents();
-    for (let i = 0; i < cs.length; i++) if (cs[i].alive) this.senseAndThink(cs[i], i);
+    // (half the creatures at a time; a body acts on its last decision in between)
+    for (let i = 0; i < cs.length; i++) {
+      const c = cs[i];
+      if (!c.alive) continue;
+      if (c.fresh || (this.tick + c.id) % every === 0) this.senseAndThink(c, i, every);
+      else c.pushX = c.pushY = 0;
+    }
     for (let i = 0; i < cs.length; i++) if (cs[i].alive) this.act(cs[i], i);
 
     // reproduction & death
@@ -1954,7 +1981,8 @@ export class World {
     cs.length = j;
   }
 
-  senseAndThink(c, idx) {
+  // every: how many ticks its decision has to last (rates per tick are scaled to match)
+  senseAndThink(c, idx, every = 1) {
     const inp = c.input;
     const sense = c.genome.sense;
     const s2 = sense * sense;
@@ -2099,7 +2127,7 @@ export class World {
               const r = c.radius + o.radius + 4;
               if (d2 < r * r) {
                 const risk = IMM_RISK[immMismatch(o.genome.imm, c.pStrain)] * (o.species === mySp ? 1 : 0.25);
-                if (this.rng() < this.opts.parasiteTransmit * para * risk) this.infect(o, c.pStrain);
+                if (this.rng() < this.opts.parasiteTransmit * para * risk * every) this.infect(o, c.pStrain);
               }
             }
             if (seen && d2 < best) {
@@ -2111,7 +2139,7 @@ export class World {
             // disease spreads between touching members of the same species
             if (spreading && !foreign && o.sick === 0 && o.immune <= 0) {
               const r = c.radius + o.radius + 8;
-              if (d2 < r * r && this.rng() < this.opts.plagueTransmit * this.susceptibility(o)) o.sick = PLAGUE_DURATION;
+              if (d2 < r * r && this.rng() < this.opts.plagueTransmit * this.susceptibility(o) * every) o.sick = PLAGUE_DURATION;
             }
             if (!foreign) {
               kinN++;
@@ -2286,7 +2314,11 @@ export class World {
       const fk = fm > 1e-6 ? Math.min(1, fm / 0.5) / fm : 0;
       inp[68] = (fy * ch - fx * sh) * fk;
       inp[69] = (fx * ch + fy * sh) * fk;
-      const gx = Tr.depthAt(x - 30, y) - Tr.depthAt(x + 30, y), gy = Tr.depthAt(x, y - 30) - Tr.depthAt(x, y + 30);
+      if (((this.tick + c.id) & 3) === 0 || c.fresh) {
+        c.upX = Tr.depthAt(x - 30, y) - Tr.depthAt(x + 30, y);
+        c.upY = Tr.depthAt(x, y - 30) - Tr.depthAt(x, y + 30);
+      }
+      const gx = c.upX, gy = c.upY;
       const gm = Math.sqrt(gx * gx + gy * gy);
       if (gm > 1e-4) {
         inp[70] = (gy * ch - gx * sh) / gm;
@@ -2382,10 +2414,10 @@ export class World {
       inp[44] = (adx * ch + ady * sh) / d;
     } else inp[43] = inp[44] = 0;
 
-    if (this.opts.learning && c.genome.learn > 0.005) this.learn(c);
-    c.hurt = Math.max(Math.min(1, c.pain / (0.04 * c.cap)), (c.hurt || 0) * 0.92);
-    c.intake += (c.gain - c.intake) * 0.02; // what it eats, on average (energy per tick)
-    c.fed += (c.energy / c.cap - c.fed) * 0.005; // how well fed it has been, lately
+    if (this.opts.learning && c.genome.learn > 0.005) this.learn(c, every);
+    c.hurt = Math.max(Math.min(1, c.pain / every / (0.04 * c.cap)), (c.hurt || 0) * Math.pow(0.92, every));
+    c.intake += (c.gain / every - c.intake) * 0.02 * every; // what it eats, on average (energy per tick)
+    c.fed += (c.energy / c.cap - c.fed) * 0.005 * every; // how well fed it has been, lately
     c.gain = 0;
     c.pain = 0;
     c.fresh = false;
@@ -2394,14 +2426,14 @@ export class World {
       // remember which decision connections were just active
       // explore: wobble the turn and thrust, and remember which connections carried the wobble
       const tr = c.trace, hid = c.hid, out = c.out;
-      const sd = EXPLORE * c.genome.learn;
+      const sd = EXPLORE * c.genome.learn, decay = Math.pow(TRACE_DECAY, every);
       let k = 0;
       for (const o of LEARN_OUTS) {
         const xi = GAUSS_TABLE[(this.rng() * 1024) | 0] * sd;
         out[o] = clamp(out[o] + xi, -1, 1);
-        tr[k] = tr[k] * TRACE_DECAY + xi; // the bias
+        tr[k] = tr[k] * decay + xi; // the bias
         k++;
-        for (let h = 0; h < N_HID; h++, k++) tr[k] = tr[k] * TRACE_DECAY + xi * hid[h];
+        for (let h = 0; h < N_HID; h++, k++) tr[k] = tr[k] * decay + xi * hid[h];
       }
     }
     const out = c.out;
@@ -2424,22 +2456,23 @@ export class World {
   // Reward-modulated Hebbian learning on the decision layer: what just
   // happened (food minus pain) strengthens or weakens the connections that
   // were recently active, and learned changes slowly fade back to instinct.
-  learn(c) {
+  learn(c, every = 1) {
     if (c.w === c.genome.w) {
       c.w = new Float32Array(c.genome.w);
       c.trace = new Float32Array(PLASTIC.length);
       return;
     }
-    const reward = clamp((c.gain - PAIN_WEIGHT * c.pain) / (0.03 * c.cap), -1, 1);
+    const reward = clamp((c.gain - PAIN_WEIGHT * c.pain) / every / (0.03 * c.cap), -1, 1);
     // learn from surprises: outcomes better or worse than this creature usually gets
     const surprise = reward - c.rAvg;
-    c.rAvg += (reward - c.rAvg) * 0.01;
+    c.rAvg += (reward - c.rAvg) * 0.01 * every;
     const w = c.w, innate = c.genome.w, tr = c.trace;
-    const eta = LEARN_RATE * c.genome.learn * surprise;
+    const eta = LEARN_RATE * c.genome.learn * surprise * every;
+    const forget = FORGET * every;
     for (let k = 0; k < PLASTIC.length; k++) {
       const i = PLASTIC[k];
       let v = w[i] + eta * tr[k];
-      v += (innate[i] - v) * FORGET;
+      v += (innate[i] - v) * forget;
       w[i] = v > 4 ? 4 : v < -4 ? -4 : v;
     }
   }
@@ -2484,7 +2517,7 @@ export class World {
 
   act(c, idx) {
     const { W, H, terrain: T } = this;
-    const had = c.energy - c.gain;
+    const had = c.energy + c.gut - c.gain;
     c.angle += c.turn;
     if (c.angle > Math.PI) c.angle -= TAU;
     else if (c.angle < -Math.PI) c.angle += TAU;
@@ -2586,7 +2619,12 @@ export class World {
     const swim = c.thrust * c.thrust * boost * boost * c.size * 0.012 * (this.opts.coop && this.opts.drafting !== false && c.draft ? 1 - DRAFT_SAVING : 1);
     // a starving creature slows its metabolism (torpor)
     const torpid = this.opts.torpor !== false && c.energy < c.cap * TORPOR_LEVEL;
-    c.energy -= c.basal * (torpid ? 1 - TORPOR_SAVING : 1) + swim + Math.abs(c.turn) * 0.02 + c.glow * 0.006;
+    let upkeep = c.basal * (torpid ? 1 - TORPOR_SAVING : 1);
+    if (c.gDiet > 0.3 && this.opts.restSaving > 0) {
+      const v = Math.sqrt(c.vx * c.vx + c.vy * c.vy) / (c.maxSpeed * 0.35);
+      if (v < 1) upkeep *= 1 - this.opts.restSaving * c.gDiet * (1 - v);
+    }
+    c.energy -= upkeep + swim + Math.abs(c.turn) * 0.02 + c.glow * 0.006;
     if (this.opts.growth) this.grow(c);
     if (this.opts.shrink !== false && c.energy < c.cap * 0.1) this.shrink(c);
     // discomfort: water outside the comfort band, and toxins (less so if resistant)
@@ -2624,7 +2662,14 @@ export class World {
     this.eat(c);
 
     // what its body burned goes back to the water as nutrients
-    const burned = had + c.gain - c.energy;
+    if (c.gut > 0) {
+      const d = Math.min(c.gut, DIGEST * c.cap, c.cap - c.energy);
+      if (d > 0) {
+        c.gut = c.gut - d < 1e-6 ? 0 : c.gut - d;
+        c.energy += d;
+      }
+    }
+    const burned = had + c.gain - c.energy - c.gut;
     if (burned > 0) {
       const k = this.fields.index(c.x, c.y);
       if (this.fields.water[k]) {
@@ -2637,10 +2682,10 @@ export class World {
     // doesn't kill (no surplus killing)
     const coop = this.opts.coop;
     if (c.strikeCool > 0) c.strikeCool--;
-    else if ((diet > 0.3 || (this.opts.cannibalism !== false && c.energy < c.cap * CANNIBAL_HUNGER)) && c.bite && c.energy < c.cap * this.opts.satiety) {
+    else if ((diet > 0.3 || (this.opts.cannibalism !== false && c.energy < c.cap * CANNIBAL_HUNGER)) && c.bite && c.energy < c.cap * this.opts.satiety && c.gut < c.cap * GUT_FULL) {
       const cs = this.creatures;
       this.creatureGrid.query(c.x, c.y, c.radius + 10, (j) => {
-        if (j === idx || !c.alive || c.strikeCool > 0) return;
+        if (j === idx || !c.alive || c.strikeCool > 0 || c.gut >= c.cap * GUT_FULL) return;
         const o = cs[j];
         if (!o.alive) return;
         // its own kind: only hunger forces a creature to eat one (then whether it
@@ -2669,7 +2714,7 @@ export class World {
         if (this.opts.escape !== false) {
           const d = Math.sqrt(dx * dx + dy * dy) || 1;
           const closing = ((c.vx - o.vx) * dx + (c.vy - o.vy) * dy) / d;
-          if (this.rng() > clamp((this.opts.strikeBase ?? STRIKE_BASE) + (1.1 * closing) / Math.max(0.5, c.maxSpeed), 0.15, 0.95) * (1 - ARMOUR_DODGE * this.armourOf(o)) * (o.cover === 2 ? BUSH_STRIKE : 1)) {
+          if (this.rng() > clamp((this.opts.strikeBase ?? STRIKE_BASE) + (1.1 * closing) / Math.max(0.5, c.maxSpeed), 0.15, 0.95) * (1 - ARMOUR_DODGE * this.armourOf(o)) * (o.cover === 2 ? BUSH_STRIKE : 1) * (this.opts.evenMatch ? clamp(0.3 + (c.size / o.look - 1.05) * 1.6, 0.3, 1) : 1)) {
             if (o.sprinting) this.outran(c, o);
             this.wound(c, o);
             return;
@@ -2703,8 +2748,8 @@ export class World {
             this.log(`🩸 <b>A milestone:</b> <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> eat one of their own kind, the first cannibalism.`, 'milestone', { hue: sp.hue, sp: sp.id });
           }
         }
-        c.energy = Math.min(c.cap, c.energy + gain);
-        c.gain += gain;
+        this.swallow(c, gain);
+        this.fields.add('D', o.x, o.y, (this.nutrition(o) - gain) * 0.5); // the scraps
         // toxins built up in the prey's body poison whoever eats it
         const toxic = o.burden * POISON + this.poisonOf(o) * VENOM;
         if (toxic > 0.01) {
@@ -2851,11 +2896,17 @@ export class World {
         // hunters and filter feeders with a mouth big enough to handle it
         const diet = c.genome.diet;
         const got = f.t === 3 ? f.e * clamp((c.size - 2.5) / 3, 0.15, 1) * Math.max(0.3, c.krill) : f.e * (0.25 + 1.5 * Math.pow(diet, this.opts.meatExp ?? 1));
-        c.energy = Math.min(c.cap, c.energy + got);
-        c.gain += got;
+        this.swallow(c, got);
         F.add('D', c.x, c.y, Math.max(0, f.e - got));
       }
     }
+  }
+
+  // Meat goes into the gut, and from there into the body over time.
+  swallow(c, e) {
+    c.gain += e;
+    if (this.opts.gut) c.gut = Math.min(c.cap * GUT_ROOM, c.gut + e);
+    else c.energy = Math.min(c.cap, c.energy + e);
   }
 
   // plankton in a spoiled bloom is toxic, and looks like any other
@@ -3019,8 +3070,7 @@ export class World {
     o.energy -= dmg;
     o.pain += dmg;
     const got = dmg * Math.pow(diet, this.opts.meatExp ?? 1) * this.opts.meatGain;
-    c.energy = Math.min(c.cap, c.energy + got);
-    c.gain += got;
+    this.swallow(c, got);
     this.sting(c, o, dmg);
     this.stats.bites = (this.stats.bites || 0) + 1;
     if (this.opts.alarm !== false) this.addScent(o);
@@ -3725,7 +3775,7 @@ export class World {
         g: encodeGenome(c.genome),
         id: c.id, size: r4(c.size), x: r1(c.x), y: r1(c.y), angle: r4(c.angle), energy: r4(c.energy), age: c.age, lifespan: r1(c.lifespan), baseLife: r1(c.baseLife ?? c.lifespan), sick: c.sick, immune: c.immune,
         gen: c.gen, species: c.species, parentId: c.parentId, children: c.children, kills: c.kills, eaten: c.eaten,
-        seeking: c.seeking, moodFor: c.moodFor, burden: r4(c.burden), learned: c.w !== c.genome.w ? f32ToB64(Float32Array.from(PLASTIC, (i) => c.w[i])) : null, trace: c.trace ? f32ToB64(c.trace) : null, parasites: r4(c.parasites), pStrain: c.pStrain, sexSign: c.sexSign, mateId: c.mateId,
+        seeking: c.seeking, moodFor: c.moodFor, burden: r4(c.burden), gut: r4(c.gut), learned: c.w !== c.genome.w ? f32ToB64(Float32Array.from(PLASTIC, (i) => c.w[i])) : null, trace: c.trace ? f32ToB64(c.trace) : null, parasites: r4(c.parasites), pStrain: c.pStrain, sexSign: c.sexSign, mateId: c.mateId,
       })),
     };
   }

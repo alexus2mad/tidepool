@@ -230,6 +230,7 @@ part('hiding', () => {
   const trial = (kelp, moving, dist) => {
     const H = basin(41, { environment: false }, { empty: true });
     if (kelp) H.kelp = [{ x: 500, y: 500, r: 100 }];
+    H.fields.A.fill(kelp === 'bare' ? 0 : 20);
     const mk = (diet, size, x, y) => {
       const g = randomGenome(H.rng);
       g.diet = diet;
@@ -243,6 +244,7 @@ part('hiding', () => {
     H.step();
     return hunter.seePrey === prey;
   };
+  check('grazed bare, kelp hides nothing', trial('bare', true, 120) && !trial(true, true, 120));
   check('a still creature in kelp is hidden from strangers', !trial(true, false, 120) && trial(true, false, 20) && trial(false, true, 120));
 }
 });
@@ -292,7 +294,7 @@ part('poison', () => {
     const p = P.spawnCreature(pg, { x: 404, y: 400 });
     const e0 = h.energy;
     P.step();
-    return { ate: !p.alive, gain: h.energy - e0 };
+    return { ate: !p.alive, gain: h.energy + h.gut - e0 };
   };
   const clean = meal(0), toxic = meal(1);
   check('poisonous prey hurt whoever eats them', clean.ate && toxic.ate && toxic.gain < 0 && clean.gain > 10, `clean meal ${clean.gain.toFixed(1)}, poisonous meal ${toxic.gain.toFixed(1)}`);
@@ -481,7 +483,7 @@ part('hunger', () => {
     const p = P.spawnCreature(pg, { x: 405, y: 400, energy: 20, ...(sameSpecies ? { species: P.species.get(h.species) } : {}) });
     const e0 = h.energy;
     P.step();
-    return { ate: !p.alive, gain: h.energy - e0 };
+    return { ate: !p.alive, gain: h.energy + h.gut - e0 };
   };
   const kin = meal(true), stranger = meal(false);
   check('a meal of its own kind is worth less', kin.ate && stranger.ate && kin.gain < stranger.gain * 0.75, `kin ${kin.gain.toFixed(1)}, stranger ${stranger.gain.toFixed(1)}`);
@@ -543,6 +545,7 @@ part('keen eyes see a still creature in kelp that ordinary eyes miss', () => {
   const look = (eyes) => {
     const K = basin(83, { environment: false }, { empty: true });
     K.kelp = [{ x: 500, y: 500, r: 100 }];
+    K.fields.A.fill(20);
     const mk = (diet, size, x, y, e) => {
       const g = randomGenome(K.rng);
       g.diet = diet;
@@ -691,6 +694,22 @@ part('the living water', () => {
   // a jack of two trades is worse at each than the specialists are
   const between = meal(0.3, 'P') < meal(0.1, 'P') * 0.6 && meal(0.3, 'A') < meal(0.5, 'A') * 0.6;
   check('each mouth does best on its own food; between two it is worse at both', won && between);
+
+  // a gut digests over time, and a full one stops the killing
+  {
+    const H = basin(95, { escape: false, environment: false }, { empty: true });
+    const hg = randomGenome(H.rng);
+    hg.w.fill(0);
+    hg.w[outputBiasIndex(OUT.bite)] = 5;
+    Object.assign(hg, { diet: 1, size: 6 });
+    const pg = { ...randomGenome(H.rng), diet: 0, size: 4 };
+    const h = H.spawnCreature(hg, { x: 400, y: 400, energy: 60 });
+    const a = H.spawnCreature(pg, { x: 404, y: 400 }), b = H.spawnCreature(pg, { x: 396, y: 400 });
+    for (let i = 0; i < 3; i++) H.step();
+    const full = h.gut, e1 = h.energy, spared = a.alive !== b.alive;
+    for (let i = 0; i < 10; i++) H.step();
+    check('a gut digests a meal over time; a full one stops the killing', full > 20 && spared && h.gut < full - 3 && h.gut > 0 && h.energy > e1 + 3, `gut ${full.toFixed(0)} -> ${h.gut.toFixed(0)}, reserves ${e1.toFixed(0)} -> ${h.energy.toFixed(0)}`);
+  }
 
   // plankton the water cannot hold dies back
   const P = basin(94, {}, { empty: true });
