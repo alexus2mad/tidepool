@@ -77,13 +77,6 @@ const charts = {
   traits: new TraitChart($('river')),
   instincts: new InstinctChart($('river')),
 };
-const VIEW_HINTS = {
-  river: 'every band is a species, thickness is population',
-  tree: 'who descended from whom: lines run from birth to extinction',
-  traits: 'population averages over time · shaded = winter · click the legend to toggle lines',
-  instincts: 'share of the population with each instinct, found by probing brains · click the legend to toggle lines',
-  chronicle: 'the written history of this world · click an entry to follow that species',
-};
 const sound = new Soundscape();
 
 let view = 'river';
@@ -146,6 +139,15 @@ try {
 } catch {
   // storage unavailable: like any other visit
 }
+if (firstVisit) {
+  // a newcomer sees the sea, one creature and one thing to do; the choice is kept until they open a panel
+  document.body.classList.add('guide-folded', 'dock-folded');
+  $('guideTab').hidden = false;
+  try {
+    localStorage.setItem('tidepool.guideFolded', '1');
+    localStorage.setItem('tidepool.dockFolded', '1');
+  } catch {}
+}
 function onReady(m) {
   seedName = m.seedName;
   $('seed').value = seedName;
@@ -161,7 +163,7 @@ function onReady(m) {
   cameraOnLife = !m.resumed; // a new world: open on the first cell
   if (m.resumed && !welcomed) {
     welcomed = true;
-    setTimeout(() => toast(`Welcome back. Your sea kept evolving where you left it: year ${m.year}, ${m.pop} organisms.`), 400);
+    setTimeout(() => toast(`Welcome back. Year ${m.year}, ${m.pop} creatures.`), 400);
   }
   minimapDirty = true;
 }
@@ -177,7 +179,7 @@ function onSnap(m, sel) {
     renderer.cam.x = c.x;
     renderer.cam.y = c.y;
     renderer.cam.zoom = renderer.clamp(Math.max(defaultZoom(), firstVisit ? 4 : 2.2));
-    if (firstVisit) select(c, 'the first of them all'); // a newcomer starts out swimming along with it
+    if (firstVisit) select(c, 'the first of all'); // a newcomer starts out swimming along with it
     firstVisit = false;
   }
   if (pendingFollow !== null && m.sum && world.species.has(pendingFollow)) {
@@ -317,7 +319,7 @@ function setDirector(on, quiet = false) {
   $('director').checked = on;
   directorSeq = world.eventSeq;
   directorAt = 0;
-  if (on && !quiet) toast('Following the action: the camera goes wherever the news is.');
+  if (on && !quiet) toast('Following the action');
 }
 // Hunts are worth being there for: when a hunter closes in, follow it until
 // its meal is over or its prey has got away.
@@ -539,7 +541,6 @@ function setView(v) {
   chronicleKey = null;
   document.querySelectorAll('[data-view]').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
   slideMarks();
-  $('viewHint').textContent = VIEW_HINTS[v];
   document.body.classList.toggle('tall-chart', v !== 'river');
   chartDirty = true;
   // the panels animate to their new size; re-measure once they settle
@@ -619,7 +620,6 @@ $('tempMap').addEventListener('change', (e) => {
 $('plagues').addEventListener('change', (e) => {
   world.opts.plagues = e.target.checked;
   engine.cmd('setOpt', { key: 'plagues', value: e.target.checked });
-  toast(e.target.checked ? 'Plagues on: crowded, dominant species risk outbreaks.' : 'Plagues off.');
 });
 
 // snapshot: download the current view as a PNG
@@ -648,12 +648,12 @@ $('splitOcean').addEventListener('click', () => {
   engine.cmd('splitOcean');
   renderer.fit();
   $('worldDialog').close();
-  toast('Two walls now divide the sea. Run it fast and watch the parts diverge in the tree of life.');
+  toast('Two walls now divide the sea.');
 });
 $('clearReefs').addEventListener('click', () => {
   if (!world.rocks.length) return toast('There are no reefs to clear.');
   engine.cmd('clearRocks');
-  toast('The reefs crumble. The waters mix again.');
+  toast('The reefs are gone.');
 });
 
 // New world: pick a scenario
@@ -667,7 +667,7 @@ menu.addEventListener('click', (e) => {
   $('worldDialog').close();
   resetWorld(randomSeedName(), b.dataset.scenario);
   renderer.fit();
-  toast(`${SCENARIOS[b.dataset.scenario].name}: ${SCENARIOS[b.dataset.scenario].blurb}`);
+  toast(SCENARIOS[b.dataset.scenario].name);
 });
 function openWorld() {
   const sc = world.opts.scenario || 'open';
@@ -771,7 +771,7 @@ $('mMenu').addEventListener('click', (e) => {
   setMenu(false);
   if (b.dataset.pick) {
     select(null);
-    toast({ feed: 'Draw on the water to sprinkle plankton.', meteor: 'Tap where the meteor should fall.', reef: 'Draw on the water to build rock.' }[b.dataset.pick]);
+    toast({ feed: 'Draw on the water', meteor: 'Tap where it should fall', reef: 'Draw on the water' }[b.dataset.pick]);
     return setTool(b.dataset.pick);
   }
   ({ history: () => setDock(true), layers: () => setLayers(true), watch: () => setWatch(true), world: () => $('worldName').click() }[b.dataset.go] || (() => $(b.dataset.go).click()))();
@@ -1074,7 +1074,7 @@ function updateInspector() {
   $('iSwatch').style.background = tint(hue);
   $('iSwatch').style.color = tint(hue, 0.66);
   $('iName').textContent = sp ? sp.name : '—';
-  $('iSub').textContent = `#${c.id} · generation ${c.gen} · ${guildWord(c.genome.diet, c.genome.mouth)}` + (followNote ? ` · ${followNote}` : '');
+  $('iSub').textContent = `${guildWord(c.genome.diet, c.genome.mouth)} · generation ${c.gen}` + (followNote ? ` · ${followNote}` : '');
   $('iEnergy').style.width = `${Math.max(0, Math.min(100, (c.energy / c.cap) * 100))}%`;
   if (sp) {
     let depth = 0;
@@ -1098,18 +1098,22 @@ function updateInspector() {
   phone.updateCard(c, sp, mood);
   // the essentials stay in view; the rest folds away, so the live brain fits on screen
   const vitals = [
-    ['size', c.size < c.genome.size * 0.98 ? `${c.size.toFixed(1)}, growing to ${c.genome.size.toFixed(1)}` : c.size > c.genome.size * 1.02 ? `${c.size.toFixed(1)}, grown big on what it ate (adult at ${c.genome.size.toFixed(1)})` : c.size.toFixed(1)],
-    ['nutrition', c.nutrition ? `${Math.round(c.nutrition)} (what it is worth eaten)` : '–'],
+    ['size', c.size < c.genome.size * 0.98 ? `${c.size.toFixed(1)}, growing to ${c.genome.size.toFixed(1)}` : c.size.toFixed(1)],
     ['diet', `${Math.round(c.genome.diet * 100)}% meat`],
+    ['age', `${fmt(c.age)} of ${fmt(Math.round(c.lifespan))}`],
+    ['children', c.children],
+  ];
+  // (said only when there is something to say)
+  const defences = [(c.genome.poison ?? 0) > 0.05 ? `poison ${Math.round(c.genome.poison * 100)}%` : '', (c.genome.armour ?? 0) > 0.05 ? `armour ${Math.round(c.genome.armour * 100)}%` : ''].filter(Boolean).join(' · ');
+  if (defences) vitals.push(['defences', defences]);
+  if (c.sick > 0 || c.immune > 0) vitals.push(['health', c.sick > 0 ? `sick ${c.sick}` : 'immune']);
+  const more = [
+    ['number', `#${c.id}`],
+    ['adult size', c.genome.size.toFixed(1)],
     ['mouth', mouthWords(c.genome.mouth ?? 0.5)],
     ['eyes', (c.genome.eyes ?? 0) > 0.05 ? `keen, ${Math.round(c.genome.eyes * 100)}%: sees into cover` : 'ordinary'],
+    ['worth eaten', c.nutrition ? Math.round(c.nutrition) : '–'],
     ['grows on', `${Math.round((c.genome.grow ?? 0.04) * 100)}% of what it eats, once grown`],
-    ['defences', [(c.genome.poison ?? 0) > 0.05 ? `poison ${Math.round(c.genome.poison * 100)}%` : '', (c.genome.armour ?? 0) > 0.05 ? `armour ${Math.round(c.genome.armour * 100)}%` : ''].filter(Boolean).join(' · ') || 'none'],
-    ['age', `${fmt(c.age)}/${fmt(Math.round(c.lifespan))}` + (c.baseLife && c.lifespan > c.baseLife * 1.05 ? ' · eats well, lives longer' : '')],
-    ['children', c.children],
-    ['health', c.sick > 0 ? `sick ${c.sick}` : c.immune > 0 ? 'immune' : 'healthy'],
-  ];
-  const more = [
     ['sense', c.genome.sense.toFixed(0)],
     ['eaten', fmt(Math.round(c.eaten))],
     ['kills', c.kills],
@@ -1121,8 +1125,8 @@ function updateInspector() {
     ['likes', `${celsius(c.genome.tOpt - c.genome.tWidth)}–${celsius(c.genome.tOpt + c.genome.tWidth)}°C`],
     ['toxins', `${Math.round(c.toxHere * 100)}% here · resists ${Math.round(c.genome.tox * 100)}%`],
     ['in its body', c.burden > 0.03 ? `${Math.round(c.burden * 100)}% toxic` : 'clean'],
-    ['learns', c.genome.learn < 0.02 ? 'no: pure instinct' : `${Math.round(c.genome.learn * 100)}% · rewired ${Math.round(world.learnedShift(c) * 100)}%`],
-    ['memory', (() => { const n = c.genome.leak ? Array.from(c.genome.leak).filter((v) => v > 0.3).length : 0; return n ? `${n} slow neuron${n > 1 ? 's' : ''}: holds on to what it sensed a moment ago` : 'none: lives in the moment'; })()],
+    ['learns', c.genome.learn < 0.02 ? 'no' : `${Math.round(c.genome.learn * 100)}% · rewired ${Math.round(world.learnedShift(c) * 100)}%`],
+    ['memory', (() => { const n = c.genome.leak ? Array.from(c.genome.leak).filter((v) => v > 0.3).length : 0; return n ? `${n} slow neuron${n > 1 ? 's' : ''}` : 'none'; })()],
   ];
   const dl = (rows) => rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
   $('iTraits').innerHTML = dl(vitals);
@@ -1153,7 +1157,7 @@ function renderInstincts(c) {
             `${v < 0 ? ins.anti : ins.label}<i style="width:${Math.round(Math.abs(v) * 100)}%"></i></span>`,
         )
         .join('')
-    : '<span class="none">No clear instincts: this brain mostly acts on noise.</span>';
+    : '<span class="none">none yet</span>';
 }
 
 function updateEvents() {
@@ -1375,62 +1379,51 @@ requestAnimationFrame(frame);
 // ---------------------------------------------------------------- coach
 // A short guided tour for first-time visitors. Each step advances when the
 // visitor does the thing it suggests, or when they press Next.
-const COACH = [
-  {
-    phone: 'Every creature here is steered by a tiny neural network, and all of them evolved from one cell. You are swimming with the first. <b>Tap any creature</b>, or a species in the strip below, to follow that one.',
-    text: 'Every creature in this sea is steered by a tiny neural network. Life began as a single cell by a vent; everything since has evolved. You are swimming along with the first of them. <b>Click any creature</b> to follow that one instead.',
-    minMs: 4000,
-  },
-  {
-    phone: '<b>Swipe its card sideways</b> for another of its kind, or <b>tap it</b> to look inside its brain.',
-    text: 'That is its brain thinking, live. The chips under its stats are <b>instincts</b> found by testing its brain. Nobody programmed them.',
-    minMs: 9000,
-  },
-  {
-    phone: 'Evolution takes time. Tap <b>1×</b> at the top right to go faster and watch new species rise and die out.',
-    text: 'Evolution takes time. Try <b>16×</b> or <b>max</b> speed and watch new species rise, spread and die out.',
-    done: () => speed >= 16,
-  },
-  {
-    phone: 'The menu at the top left holds the <b>history of life</b>, the map layers, and ways to meddle: feed, build a reef, drop a meteor.',
-    text: 'The strip below is the history of life. Open the <b>Tree of life</b> to see who descended from whom.',
-    done: () => view === 'tree',
-  },
-  {
-    phone: 'Pinch to zoom, or tap the corners at the top left to see the whole sea. Your sea saves itself.',
-    text: 'Zoom out to see the whole sea: islands, reefs, kelp, geysers, a deep trench. The <b>field guide</b> on the left lists who lives where. Press <b>?</b> for the full story; your sea saves itself.',
-    minMs: 12000,
-  },
+// Three things to do, one line each. A step ends when it is done, or with Next;
+// Skip ends them all. The control it speaks of glows softly.
+const TOUR = [
+  { text: 'Everything in this sea evolves from one cell. <b>Scroll</b> to zoom out.', phone: 'Everything in this sea evolves from one cell. <b>Pinch</b> to zoom out.', at: '.zoom', phoneAt: '#mFit', done: () => zoomedByHand },
+  { text: 'Evolution takes time. <b>Speed it up.</b>', at: '.seg.speed', phoneAt: '#mSpeed', done: () => speed >= 4 },
+  { text: '<b>Click a creature</b> to follow it.', phone: '<b>Tap a creature</b>, or a species below, to follow it.', phoneAt: '#mStrip', done: () => selected && choice > tourChoice },
 ];
-let coachStep = -1;
-let coachShownAt = 0;
-function coachShow(i) {
-  coachStep = i;
+let tourStep = -1;
+let tourChoice = 0; // the viewer's choices before this step
+let zoomedByHand = false;
+let tourNext = 0;
+canvas.addEventListener('wheel', () => (zoomedByHand = true), { passive: true });
+canvas.addEventListener('pointermove', () => pinched && (zoomedByHand = true));
+for (const id of ['zoomIn', 'zoomOut', 'zoomFit', 'mFit']) $(id).addEventListener('click', () => (zoomedByHand = true));
+document.addEventListener('keydown', (e) => '+=-0'.includes(e.key) && (zoomedByHand = true));
+function tourShow(i) {
+  clearTimeout(tourNext);
+  tourNext = 0;
+  tourStep = i;
   try {
     localStorage.setItem('tidepool.coach', String(i));
   } catch {}
-  if (i >= COACH.length) {
-    $('coach').hidden = true;
-    return;
-  }
-  coachShownAt = performance.now();
-  $('coachStep').textContent = `${i + 1} / ${COACH.length}`;
-  $('coachText').innerHTML = (PHONE.matches && COACH[i].phone) || COACH[i].text;
-  $('coachNext').textContent = i === COACH.length - 1 ? 'Done' : 'Next';
-  $('coach').hidden = false;
+  document.querySelector('.tour-at')?.classList.remove('tour-at');
+  const st = TOUR[i];
+  $('coach').hidden = !st;
+  if (!st) return;
+  zoomedByHand = false;
+  tourChoice = choice;
+  $('coachStep').textContent = `${i + 1} / ${TOUR.length}`;
+  $('coachText').innerHTML = (PHONE.matches && st.phone) || st.text;
+  $('coachNext').textContent = i === TOUR.length - 1 ? 'Done' : 'Next';
+  $('coachSkip').hidden = i === TOUR.length - 1;
+  const at = PHONE.matches ? st.phoneAt : st.at;
+  if (at) document.querySelector(at).classList.add('tour-at');
 }
-function coachTick() {
-  if (coachStep < 0 || coachStep >= COACH.length) return;
-  const st = COACH[coachStep];
-  if (st.done && st.done()) setTimeout(() => coachStep >= 0 && COACH[coachStep] === st && coachShow(coachStep + 1), 900);
-  else if (st.minMs && performance.now() - coachShownAt > st.minMs * 3) coachShow(coachStep + 1);
-}
-$('coachNext').addEventListener('click', () => coachShow(coachStep + 1));
-$('coachSkip').addEventListener('click', () => coachShow(COACH.length));
-setInterval(coachTick, 500);
+setInterval(() => {
+  const st = TOUR[tourStep];
+  if (st && !tourNext && st.done()) tourNext = setTimeout(() => tourShow(tourStep + 1), 900);
+}, 300);
+$('coachNext').addEventListener('click', () => tourShow(tourStep + 1));
+$('coachSkip').addEventListener('click', () => tourShow(TOUR.length));
+$('replayTour').addEventListener('click', () => tourShow(0));
 try {
   const saved = localStorage.getItem('tidepool.coach');
   const veteran = localStorage.getItem('tidepool.seenAbout'); // visited before the tour existed
-  if (saved === null && !veteran) setTimeout(() => coachShow(0), 1200);
-  else if (saved !== null && +saved < COACH.length) setTimeout(() => coachShow(+saved), 1200);
+  if (saved === null && !veteran) setTimeout(() => tourShow(0), 1200);
+  else if (saved !== null && +saved < TOUR.length) setTimeout(() => tourShow(+saved), 1200);
 } catch {}

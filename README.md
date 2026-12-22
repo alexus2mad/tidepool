@@ -197,7 +197,7 @@ src/
   worker.js   hosts the simulation in a Web Worker
   view.js     the page's mirror of the world, and the engine that talks to the host
   store.js    IndexedDB + gzip saves
-  main.js     input, frame loop, panels, layers, the world sheet, chronicle, tour
+  main.js     input, frame loop, panels, layers, the world sheet, chronicle, tutorial
 test/
   headless.mjs  long-run ecology check
   features.mjs  feature and persistence tests, in parallel (or one part by name)

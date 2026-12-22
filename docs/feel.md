@@ -81,6 +81,14 @@ stands still for a frame while moving, how much its speed jitters between
 frames, frame pacing, and the cost of drawing. These are recorded before and
 after on the same sea.
 
+## Words
+
+- **On screen: names, numbers and controls.** What needs explaining is a tooltip, or
+  folded under *More* and *How it works*. A fact is shown when there is something to say.
+- **The tutorial is three things to do**, one line each: zoom out, speed up, follow.
+  A step ends when it is done; *Skip* ends them all; the help can show it again.
+- **A newcomer starts with the panels folded:** the sea, one creature, one thing to do.
+
 ## On a phone
 
 - **The sea is the screen.** Two rows at the bottom (species, and the one you

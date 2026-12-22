@@ -598,51 +598,51 @@ export function physiology(g, size = g.size, kleiber = true) {
 // on a brand-new world (before the first tick).
 export const OCEAN = {}; // (the defaults are the ocean; kept for tools that compare builds)
 export const SCENARIOS = {
-  open: { name: 'Open ocean', blurb: 'An enclosed sea of islands, reefs, meadows and a deep trench. Life begins as a single cell by a vent, then spreads, diversifies and fights over it.', opts: {} },
+  open: { name: 'Open ocean', blurb: 'One cell by a vent. Everything else evolves.', opts: {} },
   soup: {
     name: 'Primordial soup',
-    blurb: 'The old start: hundreds of random organisms at once, each the seed of its own lineage.',
+    blurb: 'Hundreds of random organisms at once.',
     opts: { origin: 'soup', initialPop: 380 },
   },
   divided: {
     name: 'Divided ocean',
-    blurb: 'Two reef walls split the sea. Watch isolated parts become different worlds.',
+    blurb: 'Two walls split the sea into separate worlds.',
     opts: {},
     setup: (w) => w.splitOcean(),
   },
   archipelago: {
     name: 'Archipelago',
-    blurb: 'Seven islands ringed by reefs, with narrow straits between them: semi-isolated populations, like island chains.',
+    blurb: 'Seven islands with narrow straits between.',
     opts: { islands: 7 },
   },
   volcanic: {
     name: 'Volcanic vents',
-    blurb: 'Hot vents, restless geysers and many toxic seeps. Harsh water breeds mutants, specialists and refuges.',
+    blurb: 'Hot, toxic water breeds mutants and specialists.',
     opts: { vents: 7, plumes: 10, geysers: 7, climate: 0.05 },
   },
   ice: {
     name: 'Ice age',
-    blurb: 'Cold water everywhere but around the vents. Life crowds the warmth, or learns to bear the cold.',
+    blurb: 'Cold everywhere but around the vents.',
     opts: { climate: -0.2 },
   },
   redtides: {
     name: 'Red tides',
-    blurb: 'Plankton blooms sometimes spoil into toxic red tides. Bloom food looks the same either way: can learners tell good from bad?',
+    blurb: 'Plankton blooms that sometimes turn toxic.',
     opts: { redTides: true },
   },
   lean: {
     name: 'Lean times',
-    blurb: 'Scarce plankton and harsh winters. Only the efficient survive.',
+    blurb: 'Scarce food and harsh winters.',
     opts: { fertility: 0.45, seasons: 0.9 },
   },
   hothouse: {
     name: 'Hothouse',
-    blurb: 'Rich water and fast mutation: an explosive radiation of new species.',
+    blurb: 'Rich water and fast mutation.',
     opts: { fertility: 1.4, mutation: 2 },
   },
   still: {
     name: 'Still waters',
-    blurb: 'No seasons, no plagues. See who takes over when nothing checks a winner.',
+    blurb: 'No seasons, no plagues.',
     opts: { seasons: 0, plagues: false },
   },
 };
