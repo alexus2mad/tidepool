@@ -129,9 +129,6 @@ const SCHOOL_R2 = 36 * 36; // kin this close count as "schooling" with you
 const CONFUSION = 0.6; // each schooling neighbour cuts a predator's strike chance: 1 / (1 + 0.6 n)
 const MISS_COOLDOWN = 25; // ticks a predator needs after a missed strike
 const DRAFT_SAVING = 0.5; // share of swimming cost saved in a relative's wake
-const PACK_REACH = 22; // packmates this close to the prey join the attack
-const PACK_MAX_PREY = 1.4; // a pack can take prey up to this many times a member's size
-const PACK_MASS = 2; // ...if together the pack outweighs it this many times (tested: looser packs halved species diversity)
 // Endemic parasites: each strain is adapted to one immune type and adapts to
 // the hosts it infects, so common types carry the heaviest burden.
 const PARASITE_CLEAR = 1 / 2500; // chance per tick that a host clears its infection
@@ -209,8 +206,6 @@ const VENT_W = 0.5; // all vents together, at full activity
 // (tested: giving the vents half of all plankton again, as before the events, changed nothing at 100k ticks)
 const VENT_FLOOR = 0.15; // a vent at the low point of its cycle still gives this share
 const UPWELL_W = 0.18; // each upwelling, at its peak (tested: 0.25 piled a fifth of all plankton into one patch)
-const ERUPT_W = 0.4; // an eruption at its peak
-const ERUPT_BLAST = 55; // radius of the deadly blast (scaled by the eruption's power)
 // The ocean
 const LIGHT_DEPTH = 2.2; // sunlight fades with depth as exp(-LIGHT_DEPTH * depth)
 const MEADOW_W = 0.12; // plankton growing in the seagrass meadows, all together
@@ -727,8 +722,6 @@ export class World {
     this.kelp = []; // kelp forests {x, y, r}
     this.bushes = []; // dense thickets {x, y, r, age, life}
     this.upwellings = []; // {x, y, r, peak}: rich water wells up once a year
-    this.eruptions = []; // {x, y, r, age, life, power}
-    this.nextEruption = 0;
     this.coverVersion = 0;
     this.leaves = []; // every bush leaf {x, y, r}: solid
     this.leafCells = new Map();
@@ -740,21 +733,14 @@ export class World {
     this.smellMap = null;
     this.envPhase = [0, 0, 0];
     // the ocean: a seascape worked out from the seed, never saved
-    this.bounded = !!this.opts.ocean;
-    this.terrain = null;
-    this.flow = null;
     this.geysers = [];
     this.whales = [];
     this.nextWhale = 0;
-    this.light = 1;
-    this.areaScale = 1;
-    if (this.opts.ocean) {
-      this.terrain = new Terrain(this.seed, this.W, this.H, this.opts);
-      this.flow = new Flow(this.terrain, this.opts);
-      this.flow.update(0);
-      this.areaScale = this.waterArea() / (3000 * 1900); // plankton scales with the water there is
-      this.light = this.daylight();
-    }
+    this.terrain = new Terrain(this.seed, this.W, this.H, this.opts);
+    this.flow = new Flow(this.terrain, this.opts);
+    this.flow.update(0);
+    this.areaScale = this.waterArea() / (3000 * 1900); // plankton scales with the water there is
+    this.light = this.daylight();
     if (empty) return;
     for (let i = 0; i < this.opts.vents; i++) {
       this.vents.push({
@@ -766,30 +752,28 @@ export class World {
         ph: i === 0 ? Math.PI / 2 : this.rng() * TAU, // (the first vent, where life begins, starts at its peak)
       });
       // in the ocean the vents line the trench
-      const spots = this.terrain && this.terrain.ventSpots;
-      if (spots && spots.length) {
+      const spots = this.terrain.ventSpots;
+      if (spots.length) {
         const v = this.vents[this.vents.length - 1];
         v.x = spots[i % spots.length].x;
         v.y = spots[i % spots.length].y;
       }
     }
-    if (this.terrain) {
-      for (const g of this.terrain.geyserSpots.slice(0, this.opts.geysers | 0)) {
-        const per = Math.round(2600 + this.rng() * 2600);
-        this.geysers.push({ x: g.x, y: g.y, per, next: Math.round(1500 + this.rng() * per), burst: -1 });
-      }
-      this.nextWhale = Math.round(WHALE_EVERY * (0.5 + this.rng()));
+    for (const g of this.terrain.geyserSpots.slice(0, this.opts.geysers | 0)) {
+      const per = Math.round(2600 + this.rng() * 2600);
+      this.geysers.push({ x: g.x, y: g.y, per, next: Math.round(1500 + this.rng() * per), burst: -1 });
     }
+    this.nextWhale = Math.round(WHALE_EVERY * (0.5 + this.rng()));
     this.seedEnvironment(this.rng);
     for (let i = 0; i < (this.opts.kelp | 0); i++) this.kelp.push(this.newKelp(this.rng));
     for (let i = 0; i < (this.opts.upwellings | 0); i++) this.upwellings.push(this.newUpwelling(this.rng, i));
     for (let i = 0; i < (this.opts.bushes | 0); i++) this.bushes.push(this.newBush(this.rng, true));
     this.rebuildLeaves();
     for (let i = 0; i < (this.opts.pebbles | 0); i++) this.pebbles.push(this.newPebble(this.rng));
-    this.nextEruption = 6000 + this.rng() * (this.opts.eruptEvery ?? 12000);
+    this.rng();
     this.blooms = [];
     for (let i = 0; i < (this.opts.blooms | 0); i++) this.blooms.push(this.newBloom(this.rng, true, i === 0 && this.opts.krill !== false));
-    const area = this.terrain ? (this.areaScale * 3000 * 1900) / (2400 * 1500) : (this.W * this.H) / (2400 * 1500);
+    const area = (this.areaScale * 3000 * 1900) / (2400 * 1500);
     for (let i = 0; i < Math.round(900 * area); i++) this.spawnPellet();
     this.rebuildSmell();
     if (this.opts.origin === 'cell') {
@@ -811,7 +795,7 @@ export class World {
       const n = Math.max(1, this.opts.originCells | 0);
       for (let i = 0; i < n; i++) {
         const g = i === 0 ? cloneGenome(this.firstCell) : mutate(this.firstCell, this.rng, 1);
-        this.spawnCreature(g, { x: this.wrapX(v.x + gauss(this.rng) * 15), y: this.wrapY(v.y + gauss(this.rng) * 15), energy: physiology(g).cap * 0.6 });
+        this.spawnCreature(g, { x: this.clampX(v.x + gauss(this.rng) * 15), y: this.clampY(v.y + gauss(this.rng) * 15), energy: physiology(g).cap * 0.6 });
       }
       this.log(
         n === 1
@@ -821,7 +805,7 @@ export class World {
       );
     } else {
       for (let i = 0; i < this.opts.initialPop; i++) this.spawnCreature(randomGenome(this.rng), this.ventSpot());
-      this.log(`${this.terrain ? 'Life floods a new sea' : 'A new tidepool forms'}. ${this.creatures.length} random organisms drift in the water, each the seed of its own lineage.`, 'info');
+      this.log(`Life floods a new sea. ${this.creatures.length} random organisms drift in the water, each the seed of its own lineage.`, 'info');
     }
   }
 
@@ -830,44 +814,24 @@ export class World {
     if (this.events.length > 400) this.events.shift();
   }
 
-  // Positions and offsets. The classic pool is a torus (it wraps around); the
-  // ocean has shores, so nothing wraps.
-  wrapDx(d) {
-    if (this.bounded) return d;
-    const W = this.W;
-    return d > W / 2 ? d - W : d < -W / 2 ? d + W : d;
+  // the sea has shores: positions stay inside its rim
+  clampX(x) {
+    return x < 1 ? 1 : x > this.W - 1 ? this.W - 1 : x;
   }
-  wrapDy(d) {
-    if (this.bounded) return d;
-    const H = this.H;
-    return d > H / 2 ? d - H : d < -H / 2 ? d + H : d;
-  }
-  wrapX(x) {
-    if (this.bounded) return x < 1 ? 1 : x > this.W - 1 ? this.W - 1 : x;
-    return ((x % this.W) + this.W) % this.W;
-  }
-  wrapY(y) {
-    if (this.bounded) return y < 1 ? 1 : y > this.H - 1 ? this.H - 1 : y;
-    return ((y % this.H) + this.H) % this.H;
-  }
-
-  // what the chronicle calls this world
-  get place() {
-    return this.terrain ? 'sea' : 'pool';
+  clampY(y) {
+    return y < 1 ? 1 : y > this.H - 1 ? this.H - 1 : y;
   }
 
   // ---- the ocean
   // how much water there is (px^2)
   waterArea() {
     const T = this.terrain;
-    if (!T) return this.W * this.H;
     let n = 0;
     for (let i = 0; i < T.sdf.length; i++) if (T.sdf[i] > 0) n++;
     return n * T.cell * T.cell;
   }
   // daylight now, 0 (night) .. 1 (day): dawn at the start of each day, dusk halfway
   daylight() {
-    if (!this.terrain) return 1;
     const p = (this.tick % this.opts.dayLength) / this.opts.dayLength;
     const s = Math.sin(p * TAU);
     const t = clamp((s + 0.22) / 0.5, 0, 1);
@@ -875,43 +839,19 @@ export class World {
   }
   // the time of day, 0..1 (0 dawn, 0.25 noon, 0.5 dusk, 0.75 midnight)
   dayPhase() {
-    return this.terrain ? (this.tick % this.opts.dayLength) / this.opts.dayLength : 0.25;
+    return (this.tick % this.opts.dayLength) / this.opts.dayLength;
   }
   // how well eyes see strangers here and now (1 in daylight near the surface)
   sightAt(x, y) {
-    if (!this.terrain) return 1;
     const ns = this.opts.nightSight ?? 0.45;
     return ns + (1 - ns) * this.light * (1 - 0.55 * this.terrain.depthAt(x, y));
   }
 
-  // Ocean current: smooth, slowly evolving vector field built from sinusoids.
-  // (Tested: approximating it from a cached lattice, even bilinearly with ~1%
-  // error, measurably destabilised the ecology, so it stays exact.)
+  // the current at (x, y), into cx, cy
   currentAt(x, y) {
-    if (this.flow) {
-      this.flow.at(x, y);
-      this.cx = this.flow.fx;
-      this.cy = this.flow.fy;
-      return;
-    }
-    const t = this.tick * 0.0004;
-    const sx = (x / this.W) * TAU;
-    const sy = (y / this.H) * TAU;
-    this.cx = 0.22 * Math.sin(sy * 2 + t) + 0.12 * Math.cos(sx + sy - t * 1.3);
-    this.cy = 0.22 * Math.cos(sx * 2 - t * 0.7) + 0.12 * Math.sin(sx - sy + t);
-  }
-  current(x, y) {
-    if (this.flow) {
-      this.flow.at(x, y);
-      return [this.flow.fx, this.flow.fy];
-    }
-    const t = this.tick * 0.0004;
-    const sx = (x / this.W) * TAU;
-    const sy = (y / this.H) * TAU;
-    return [
-      0.22 * Math.sin(sy * 2 + t) + 0.12 * Math.cos(sx + sy - t * 1.3),
-      0.22 * Math.cos(sx * 2 - t * 0.7) + 0.12 * Math.sin(sx - sy + t),
-    ];
+    this.flow.at(x, y);
+    this.cx = this.flow.fx;
+    this.cy = this.flow.fy;
   }
 
   // Seasons: -1 (deep winter) .. +1 (high summer). Year starts in spring.
@@ -929,7 +869,7 @@ export class World {
     return Math.floor(this.tick / this.opts.seasonLength) + 1;
   }
   effectiveFoodRate() {
-    const day = this.terrain ? 0.85 + 0.3 * (this.light - 0.5) : 1; // a little more by day
+    const day = 0.85 + 0.3 * (this.light - 0.5); // a little more by day
     return Math.max(0, this.opts.foodRate * this.areaScale * day * (1 + this.opts.seasons * 0.8 * this.seasonValue()));
   }
 
@@ -940,7 +880,7 @@ export class World {
     const v = this.vents[Math.floor(this.rng() * this.vents.length)];
     const rr = v.r * Math.abs(gauss(this.rng)) * 0.7;
     const aa = this.rng() * TAU;
-    return { x: this.wrapX(v.x + Math.cos(aa) * rr), y: this.wrapY(v.y + Math.sin(aa) * rr) };
+    return { x: this.clampX(v.x + Math.cos(aa) * rr), y: this.clampY(v.y + Math.sin(aa) * rr) };
   }
 
   spawnPellet(x, y, e = PELLET_ENERGY, kind = 0) {
@@ -1001,7 +941,7 @@ export class World {
           const aa = this.rng() * TAU;
           x = b.x + Math.cos(aa) * rr;
           y = b.y + Math.sin(aa) * rr;
-          if (!this.leaves.length || !this.insideLeaf(this.wrapX(x), this.wrapY(y), 1)) break;
+          if (!this.leaves.length || !this.insideLeaf(this.clampX(x), this.clampY(y), 1)) break;
         }
         sheltered = 1; // the foliage shelters it from the current
       } else if (s && s.kind === 4) {
@@ -1015,7 +955,7 @@ export class World {
         if (!p) return;
         x = p.x;
         y = p.y;
-      } else if (this.terrain) {
+      } else {
         // a little grows anywhere in the water, most of it where the light is
         const T = this.terrain;
         let ok = false;
@@ -1025,14 +965,11 @@ export class World {
           ok = T.sdfAt(x, y) > 2 && this.rng() < 0.2 + 0.8 * Math.exp(-LIGHT_DEPTH * T.depthAt(x, y));
         }
         if (!ok) return;
-      } else {
-        x = this.rng() * this.W;
-        y = this.rng() * this.H;
       }
     }
-    x = this.wrapX(x);
-    y = this.wrapY(y);
-    if (this.terrain && this.terrain.sdfAt(x, y) < 2) return; // nothing grows in rock
+    x = this.clampX(x);
+    y = this.clampY(y);
+    if (this.terrain.sdfAt(x, y) < 2) return; // nothing grows in rock
     if (this.rocks.length && this.insideRock(x, y, 1)) return; // nothing grows inside rock
     if (this.leaves.length && this.insideLeaf(x, y, 1)) return; // or inside a leaf
     this.food.push(sheltered ? { x, y, e, alive: true, t, bad, born: this.tick, sh: 1 } : { x, y, e, alive: true, t, bad, born: this.tick });
@@ -1070,8 +1007,8 @@ export class World {
     const ph = physiology(genome, size, this.opts.kleiber !== false);
     const c = {
       id: this.nextId++,
-      x: opts.x ?? (this.terrain ? (this._spot = this.terrain.waterSpot(this.rng, 0.02, 0.7, 20)).x : this.rng() * this.W),
-      y: opts.y ?? (this.terrain && opts.x === undefined ? this._spot.y : this.rng() * this.H),
+      x: opts.x ?? (this._spot = this.terrain.waterSpot(this.rng, 0.02, 0.7, 20)).x,
+      y: opts.y ?? this._spot.y,
       angle: opts.angle ?? this.rng() * TAU,
       vx: 0,
       vy: 0,
@@ -1196,8 +1133,8 @@ export class World {
     const child = this.spawnCreature(g, {
       species: sp,
       size: childSize,
-      x: this.wrapX(p.x + Math.cos(back) * p.radius * 2),
-      y: this.wrapY(p.y + Math.sin(back) * p.radius * 2),
+      x: this.clampX(p.x + Math.cos(back) * p.radius * 2),
+      y: this.clampY(p.y + Math.sin(back) * p.radius * 2),
       energy: childEnergy,
       gen: Math.max(p.gen, mate ? mate.gen : 0) + 1,
       // antibodies pass to the young for a while (tested: without it, a second outbreak right after the first could wipe out a species)
@@ -1209,8 +1146,8 @@ export class World {
   }
 
   withinReach(a, b) {
-    const dx = this.wrapDx(b.x - a.x);
-    const dy = this.wrapDy(b.y - a.y);
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
     const r = a.radius + b.radius + SPAWN_REACH;
     return dx * dx + dy * dy < r * r;
   }
@@ -1226,7 +1163,7 @@ export class World {
       this.flags.firstMating = true;
       const sp = this.species.get(a.species);
       this.mark('milestone', sp.hue, 'first mating');
-      this.log(`💞 <b>A milestone:</b> two <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> mate, the first sexual reproduction in the ${this.place}. Their young mix both parents' genes.`, 'milestone', { hue: sp.hue, sp: sp.id });
+      this.log(`💞 <b>A milestone:</b> two <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> mate, the first sexual reproduction in the sea. Their young mix both parents' genes.`, 'milestone', { hue: sp.hue, sp: sp.id });
     }
     return true;
   }
@@ -1291,26 +1228,21 @@ export class World {
 
   // ------------------------------------------------------------ main step
   step() {
-    const { W, H, rng } = this;
+    const { rng } = this;
     this.tick++;
     const T = this.terrain;
-    if (T) this.light = this.daylight();
+    this.light = this.daylight();
 
     // vents wander (in the ocean, only along deep water)
     for (const v of this.vents) {
       v.a += gauss(rng) * 0.02;
-      if (T) {
-        const nx = v.x + Math.cos(v.a) * 0.12, ny = v.y + Math.sin(v.a) * 0.12;
-        if (T.depthAt(nx, ny) > 0.5 && T.sdfAt(nx, ny) > 40) {
-          v.x = nx;
-          v.y = ny;
-        } else v.a += Math.PI * 0.6;
-        continue;
-      }
-      v.x = (v.x + Math.cos(v.a) * 0.12 + W) % W;
-      v.y = (v.y + Math.sin(v.a) * 0.12 + H) % H;
+      const nx = v.x + Math.cos(v.a) * 0.12, ny = v.y + Math.sin(v.a) * 0.12;
+      if (T.depthAt(nx, ny) > 0.5 && T.sdfAt(nx, ny) > 40) {
+        v.x = nx;
+        v.y = ny;
+      } else v.a += Math.PI * 0.6;
     }
-    if (T && this.tick % 150 === 0) this.flow.update(this.tick);
+    if (this.tick % 150 === 0) this.flow.update(this.tick);
     for (const wh of this.whales) {
       if (wh.age < wh.life && rng() < WHALE_MEAT * (1 - wh.age / wh.life)) {
         const a = rng() * TAU, rr = Math.abs(gauss(rng)) * wh.len * 0.35;
@@ -1352,16 +1284,10 @@ export class World {
       }
       if (f.sh) continue; // plankton in a bush stays put
       this.currentAt(f.x, f.y);
-      if (T) {
-        f.x += this.cx * 1.2;
-        f.y += this.cy * 1.2;
-        if (T.sdfAt(f.x, f.y) < 1) f.alive = false; // washed up on the rocks
-        else if (this.rocks.length) this.collideRocks(f, 1);
-        continue;
-      }
-      f.x = (f.x + this.cx * 1.2 + W) % W;
-      f.y = (f.y + this.cy * 1.2 + H) % H;
-      if (this.rocks.length) this.collideRocks(f, 1); // (tiny plankton drifts through foliage)
+      f.x += this.cx * 1.2;
+      f.y += this.cy * 1.2;
+      if (T.sdfAt(f.x, f.y) < 1) f.alive = false; // washed up on the rocks
+      else if (this.rocks.length) this.collideRocks(f, 1); // (it drifts through foliage)
     }
 
     // rebuild spatial grids
@@ -1370,14 +1296,13 @@ export class World {
     this.creatureGrid.build(cs);
 
     // how visible each creature is this tick: cover and stillness hide it
-    const coverOn = this.kelp.length > 0 || this.bushes.length > 0 || !!T;
     const stealth = this.opts.stealth !== false;
     const nb = this.bushes.length;
     const load = this.bushLoad && this.bushLoad.length === nb ? this.bushLoad.fill(0) : (this.bushLoad = new Float32Array(nb));
     for (let i = 0; i < cs.length; i++) {
       const c = cs[i];
-      c.cover = coverOn ? this.coverAt(c.x, c.y) : 0;
-      if (T && c.cover === 0) {
+      c.cover = this.coverAt(c.x, c.y);
+      if (c.cover === 0) {
         // between the rocks, or (for a small body) down in the seagrass
         if (T.enclAt(c.x, c.y) >= CREVICE_ENCL) c.cover = 3;
         else if (c.size < SEAGRASS_MAX && T.habAt(c.x, c.y) === HAB.SEAGRASS) c.cover = 4;
@@ -1385,11 +1310,9 @@ export class World {
       c.covered = c.cover > 0;
       c.bushIdx = c.cover === 2 ? this.coverBush : -1;
       if (c.bushIdx >= 0) load[c.bushIdx] += c.radius * c.radius;
-      if (coverOn) {
-        c.cdx = this.coverDx;
-        c.cdy = this.coverDy;
-        c.cd = this.coverD;
-      }
+      c.cdx = this.coverDx;
+      c.cdy = this.coverDy;
+      c.cd = this.coverD;
     }
     for (let i = 0; i < cs.length; i++) {
       const c = cs[i];
@@ -1497,16 +1420,11 @@ export class World {
     const v = this.vents[0];
     let x = 0, y = 0;
     for (let tries = 0; tries < 30; tries++) {
-      if (this.terrain) {
-        // cold seeps and brine pools lie in deep water
-        const p = this.terrain.waterSpot(rng, 0.55, 1.01, 60);
-        x = p.x;
-        y = p.y;
-      } else {
-        x = rng() * this.W;
-        y = rng() * this.H;
-      }
-      if (!initial || !v || Math.hypot(this.wrapDx(x - v.x), this.wrapDy(y - v.y)) > 450) break;
+      // cold seeps and brine pools lie in deep water
+      const p = this.terrain.waterSpot(rng, 0.55, 1.01, 60);
+      x = p.x;
+      y = p.y;
+      if (!initial || !v || Math.hypot(x - v.x, (y - v.y)) > 450) break;
     }
     const r = brine ? 70 + rng() * 60 : 90 + rng() * 130;
     const peak = brine ? 0.75 + rng() * 0.25 : 0.55 + rng() * 0.45;
@@ -1519,24 +1437,14 @@ export class World {
   // but not whether it has spoiled, and that changes within a lifetime, so
   // only learning from experience can track it.
   newBloom(rng, initial, krill = false) {
-    if (this.terrain) {
-      // out in open water, away from the vents
-      let p = null;
-      for (let tries = 0; tries < 30; tries++) {
-        p = this.terrain.waterSpot(rng, 0.12, 0.75, 160);
-        if (this.vents.every((v) => Math.hypot(p.x - v.x, p.y - v.y) > 380)) break;
-      }
-      const life = 8000 + rng() * 12000;
-      return { x: p.x, y: p.y, r: 110 + rng() * 90, life, age: initial ? rng() * life * 0.5 : 0, spoiled: false, krill };
-    }
-    let x = 0, y = 0;
+    // out in open water, away from the vents
+    let p = null;
     for (let tries = 0; tries < 30; tries++) {
-      x = rng() * this.W;
-      y = rng() * this.H;
-      if (this.vents.every((v) => Math.hypot(this.wrapDx(x - v.x), this.wrapDy(y - v.y)) > 320)) break;
+      p = this.terrain.waterSpot(rng, 0.12, 0.75, 160);
+      if (this.vents.every((v) => Math.hypot(p.x - v.x, p.y - v.y) > 380)) break;
     }
     const life = 8000 + rng() * 12000;
-    return { x, y, r: 110 + rng() * 90, life, age: initial ? rng() * life * 0.5 : 0, spoiled: false, krill };
+    return { x: p.x, y: p.y, r: 110 + rng() * 90, life, age: initial ? rng() * life * 0.5 : 0, spoiled: false, krill };
   }
 
   // Where plankton grows now, and how much: each source with a cumulative
@@ -1557,13 +1465,12 @@ export class World {
     const nb = Math.max(1, this.blooms.length);
     for (const b of this.blooms) add(1, b, ((this.opts.bloomShare ?? 0.3) / nb) * 1.5 * this.bloomStrength(b));
     for (const u of this.upwellings) add(2, u, (this.opts.upwellShare ?? UPWELL_W) * this.upwellingStrength(u));
-    for (const e of this.eruptions) add(3, e, ERUPT_W * e.power * this.eruptionStrength(e));
     const nk = Math.max(1, this.kelp.length);
     for (const k of this.kelp) add(4, k, (this.opts.kelpShare ?? 0.05) / nk);
     let area = 0;
     for (const b of this.bushes) area += b.r * b.r;
     if (area > 0) for (const b of this.bushes) add(5, b, ((this.opts.bushFood ?? BUSH_FOOD_W) * b.r * b.r) / area);
-    if (this.terrain && this.terrain.lists[HAB.SEAGRASS].length) add(6, null, this.opts.meadowShare ?? MEADOW_W);
+    if (this.terrain.lists[HAB.SEAGRASS].length) add(6, null, this.opts.meadowShare ?? MEADOW_W);
     for (const g of this.geysers) if (g.fed) add(3, g.fed, GEYSER_W * this.eruptionStrength(g.fed));
     this.sources = src;
   }
@@ -1578,22 +1485,9 @@ export class World {
   // A region of open ocean where rich water wells up at one time of year.
   newUpwelling(rng, i) {
     const n0 = Math.max(1, this.opts.upwellings | 0);
-    if (this.terrain) {
-      // on the steep slopes where deep water meets the shelf
-      const spots = this.terrain.upwellSpots;
-      const p = spots[i] || this.terrain.waterSpot(rng, 0.25, 0.5, 120);
-      return { x: Math.round(p.x), y: Math.round(p.y), r: Math.round(150 + rng() * 80), peak: (i / n0 + rng() * 0.1) % 1 };
-    }
-    let x = 0, y = 0;
-    for (let tries = 0; tries < 40; tries++) {
-      x = rng() * this.W;
-      y = rng() * this.H;
-      const fromVents = this.vents.every((v) => Math.hypot(this.wrapDx(x - v.x), this.wrapDy(y - v.y)) > v.r + 250);
-      const fromOthers = this.upwellings.every((u) => Math.hypot(this.wrapDx(x - u.x), this.wrapDy(y - u.y)) > 600);
-      if (fromVents && fromOthers) break;
-    }
-    const n = Math.max(1, this.opts.upwellings | 0);
-    return { x: Math.round(x), y: Math.round(y), r: Math.round(150 + rng() * 80), peak: (i / n + rng() * 0.1) % 1 };
+    // on the steep slopes where deep water meets the shelf
+    const p = this.terrain.upwellSpots[i] || this.terrain.waterSpot(rng, 0.25, 0.5, 120);
+    return { x: Math.round(p.x), y: Math.round(p.y), r: Math.round(150 + rng() * 80), peak: (i / n0 + rng() * 0.1) % 1 };
   }
 
   // how strongly an upwelling flows now (0..1): once a year, at its own season
@@ -1609,26 +1503,10 @@ export class World {
 
   // A dense bush: small, mostly near where plankton grows, some anywhere.
   newBush(rng, initial) {
-    if (this.terrain) {
-      // in the ocean the thickets are coral heads, on the reefs
-      const p = this.terrain.spotIn(HAB.REEF, rng) || this.terrain.waterSpot(rng, 0.03, 0.3, 40);
-      const life = 40000 + rng() * 50000;
-      return { x: Math.round(p.x), y: Math.round(p.y), r: Math.round(26 + rng() * 30), life: Math.round(life), age: initial ? Math.round(rng() * life) : 0 };
-    }
-    const anchors = [...this.vents, ...this.upwellings];
-    let x, y;
-    if (anchors.length && rng() < 0.75) {
-      const a = anchors[Math.floor(rng() * anchors.length)];
-      const d = a.r + 30 + rng() * 140;
-      const t = rng() * TAU;
-      x = a.x + Math.cos(t) * d;
-      y = a.y + Math.sin(t) * d;
-    } else {
-      x = rng() * this.W;
-      y = rng() * this.H;
-    }
+    // the thickets are coral heads, on the reefs
+    const p = this.terrain.spotIn(HAB.REEF, rng) || this.terrain.waterSpot(rng, 0.03, 0.3, 40);
     const life = 40000 + rng() * 50000;
-    return { x: Math.round(this.wrapX(x)), y: Math.round(this.wrapY(y)), r: Math.round(28 + rng() * 32), life: Math.round(life), age: initial ? Math.round(rng() * life) : 0 };
+    return { x: Math.round(p.x), y: Math.round(p.y), r: Math.round(26 + rng() * 30), life: Math.round(life), age: initial ? Math.round(rng() * life) : 0 };
   }
 
   // What cover is at (x, y): 0 none, 1 kelp, 2 a bush. Also leaves coverDx/coverDy
@@ -1639,7 +1517,7 @@ export class World {
     const near = this.coverCells[Math.min(this.coverRows - 1, Math.floor(y / COVER_CELL)) * this.coverCols + Math.min(this.coverCols - 1, Math.floor(x / COVER_CELL))];
     let kind = 0, best = Infinity;
     for (const k of near.kelp) {
-      const dx = this.wrapDx(k.x - x), dy = this.wrapDy(k.y - y);
+      const dx = k.x - x, dy = k.y - y;
       const d = Math.sqrt(dx * dx + dy * dy);
       if (d < k.r && kind === 0) kind = 1;
       if (d - k.r < best) {
@@ -1651,7 +1529,7 @@ export class World {
     this.coverBush = -1;
     for (const i of near.bushes) {
       const b = this.bushes[i];
-      const dx = this.wrapDx(b.x - x), dy = this.wrapDy(b.y - y);
+      const dx = b.x - x, dy = b.y - y;
       const d = Math.sqrt(dx * dx + dy * dy);
       if (d < b.r && kind !== 2) {
         kind = 2;
@@ -1707,7 +1585,7 @@ export class World {
         const y = oy + (rnd() - 0.5) * 1.5;
         const lim = b.r - lr * 0.5;
         if (x * x + y * y > lim * lim) continue;
-        leaves.push({ x: this.wrapX(b.x + x), y: this.wrapY(b.y + y), r: lr });
+        leaves.push({ x: this.clampX(b.x + x), y: this.clampY(b.y + y), r: lr });
       }
     }
     this.leafCache.set(b, leaves);
@@ -1745,8 +1623,8 @@ export class World {
     if (!list) return false;
     for (const i of list) {
       const l = this.leaves[i];
-      const dx = this.wrapDx(x - l.x);
-      const dy = this.wrapDy(y - l.y);
+      const dx = x - l.x;
+      const dy = y - l.y;
       if (dx * dx + dy * dy < (l.r + pad) * (l.r + pad)) return true;
     }
     return false;
@@ -1758,14 +1636,14 @@ export class World {
     let hit = false;
     for (const i of list) {
       const l = this.leaves[i];
-      const dx = this.wrapDx(o.x - l.x);
-      const dy = this.wrapDy(o.y - l.y);
+      const dx = o.x - l.x;
+      const dy = o.y - l.y;
       const min = l.r + radius;
       const d2 = dx * dx + dy * dy;
       if (d2 < min * min) {
         const d = Math.sqrt(d2) || 0.01;
-        o.x = this.wrapX(l.x + (dx / d) * min);
-        o.y = this.wrapY(l.y + (dy / d) * min);
+        o.x = this.clampX(l.x + (dx / d) * min);
+        o.y = this.clampY(l.y + (dy / d) * min);
         hit = true;
       }
     }
@@ -1776,17 +1654,11 @@ export class World {
   // bushes wither and new ones sprout near food, and the plankton sources and
   // the smell of food are brought up to date.
   advanceWorld() {
-    if (this.terrain) this.maybeWhaleFall();
-    else this.maybeErupt();
+    this.maybeWhaleFall();
     for (let i = this.whales.length - 1; i >= 0; i--) {
       const wh = this.whales[i];
       wh.age += ENV_EVERY;
       if (wh.age > wh.life + 60000) this.whales.splice(i, 1); // the bones last a while longer
-    }
-    for (let i = this.eruptions.length - 1; i >= 0; i--) {
-      const e = this.eruptions[i];
-      e.age += ENV_EVERY;
-      if (e.age > e.life) this.eruptions.splice(i, 1);
     }
     for (let i = 0; i < this.bushes.length; i++) {
       const b = this.bushes[i];
@@ -1799,31 +1671,6 @@ export class World {
     if (this.leavesFor !== this.coverVersion) this.rebuildLeaves();
     this.rebuildSources();
     this.rebuildSmell();
-  }
-
-  // Now and then a volcano erupts somewhere: the blast kills what is at its
-  // centre, the water there turns hot and toxic for a while, and nutrients
-  // pour out around it and slowly fade.
-  maybeErupt() {
-    if (this.opts.eruptions === false || this.tick < this.nextEruption) return;
-    this.nextEruption = this.tick + (this.opts.eruptEvery ?? 12000) * (0.5 + this.rng());
-    if (this.eruptions.length >= 2 || this.creatures.length < 30) return;
-    const power = 0.7 + this.rng() * 0.6;
-    const e = { x: Math.round(this.rng() * this.W), y: Math.round(this.rng() * this.H), r: Math.round(ERUPT_BLAST * power), age: 0, life: Math.round(6000 + this.rng() * 4000), power };
-    this.eruptions.push(e);
-    let killed = 0;
-    for (const c of this.creatures) {
-      if (c.alive && Math.hypot(this.wrapDx(c.x - e.x), this.wrapDy(c.y - e.y)) < e.r + c.radius) {
-        this.die(c, 'eruption');
-        killed++;
-      }
-    }
-    for (const f of this.food) if (f.alive && Math.hypot(this.wrapDx(f.x - e.x), this.wrapDy(f.y - e.y)) < e.r) f.alive = false;
-    this.compact();
-    this.stats.eruptions = (this.stats.eruptions || 0) + 1;
-    this.mark('eruption', 18, killed ? `eruption: ${killed} killed` : 'eruption');
-    this.log(`🌋 <b>A volcano erupts</b> in the ${this.region(e.x, e.y)}${killed ? `, killing ${killed} creature${killed > 1 ? 's' : ''} in the blast` : ''}. Nutrients pour out around it.`, 'eruption');
-    if (this.opts.environment) this.rebuildEnvMaps();
   }
 
   // Geysers: each sleeps through its own period, rumbles, then erupts. The blast
@@ -2022,54 +1869,14 @@ export class World {
     }
   }
 
-  // A kelp forest: a still patch of cover, away from the vents.
+  // A kelp forest, on the cool, rocky middle depths
   newKelp(rng) {
-    if (this.terrain) {
-      // kelp forests on the cool, rocky middle depths
-      let p = null;
-      for (let tries = 0; tries < 20; tries++) {
-        p = this.terrain.spotIn(HAB.KELP, rng) || this.terrain.waterSpot(rng, 0.25, 0.55, 60);
-        if (this.kelp.every((k) => Math.hypot(p.x - k.x, p.y - k.y) > 260)) break;
-      }
-      return { x: Math.round(p.x), y: Math.round(p.y), r: Math.round(80 + rng() * 70) };
+    let p = null;
+    for (let tries = 0; tries < 20; tries++) {
+      p = this.terrain.spotIn(HAB.KELP, rng) || this.terrain.waterSpot(rng, 0.25, 0.55, 60);
+      if (this.kelp.every((k) => Math.hypot(p.x - k.x, p.y - k.y) > 260)) break;
     }
-    let x = 0, y = 0;
-    for (let tries = 0; tries < 30; tries++) {
-      x = rng() * this.W;
-      y = rng() * this.H;
-      if (this.vents.every((v) => Math.hypot(this.wrapDx(x - v.x), this.wrapDy(y - v.y)) > v.r + 160)) break;
-    }
-    return { x: Math.round(x), y: Math.round(y), r: Math.round(80 + rng() * 80) };
-  }
-
-  // Is (x, y) inside kelp? Also leaves kelpDx/kelpDy (toward the nearest
-  // patch's centre) and kelpD (distance to its edge) for the senses.
-  inKelp(x, y) {
-    let inside = false;
-    let best = Infinity;
-    for (const k of this.kelp) {
-      const dx = this.wrapDx(k.x - x);
-      const dy = this.wrapDy(k.y - y);
-      const d2 = dx * dx + dy * dy;
-      if (d2 < k.r * k.r) inside = true;
-      const edge = Math.sqrt(d2) - k.r;
-      if (edge < best) {
-        best = edge;
-        this.kelpDx = dx;
-        this.kelpDy = dy;
-        this.kelpD = edge;
-      }
-    }
-    return inside;
-  }
-
-  pickBloom() {
-    let total = 0;
-    for (const b of this.blooms) total += this.bloomStrength(b);
-    if (total < 0.05) return null;
-    let r = this.rng() * total;
-    for (const b of this.blooms) if ((r -= this.bloomStrength(b)) <= 0) return b;
-    return this.blooms[this.blooms.length - 1];
+    return { x: Math.round(p.x), y: Math.round(p.y), r: Math.round(80 + rng() * 70) };
   }
 
   bloomStrength(b) {
@@ -2080,16 +1887,11 @@ export class World {
     for (let i = 0; i < this.blooms.length; i++) {
       const b = this.blooms[i];
       this.currentAt(b.x, b.y);
-      if (this.terrain) {
-        // it drifts with the current, but not up onto the shore
-        const nx = this.wrapX(b.x + this.cx * 1.2 * ENV_EVERY), ny = this.wrapY(b.y + this.cy * 1.2 * ENV_EVERY);
-        if (this.terrain.sdfAt(nx, ny) > 60) {
-          b.x = nx;
-          b.y = ny;
-        }
-      } else {
-        b.x = this.wrapX(b.x + this.cx * 1.2 * ENV_EVERY);
-        b.y = this.wrapY(b.y + this.cy * 1.2 * ENV_EVERY);
+      // it drifts with the current, but not up onto the shore
+      const nx = this.clampX(b.x + this.cx * 1.2 * ENV_EVERY), ny = this.clampY(b.y + this.cy * 1.2 * ENV_EVERY);
+      if (this.terrain.sdfAt(nx, ny) > 60) {
+        b.x = nx;
+        b.y = ny;
       }
       b.age += ENV_EVERY;
       // spoiled about a fifth of the time: fresh for ~12k ticks, a red tide for ~3k
@@ -2114,8 +1916,8 @@ export class World {
       const p = this.plumes[i];
       p.a += gauss(this.rng) * 0.15;
       const v = p.brine ? 0 : 0.02;
-      const nx = this.wrapX(p.x + Math.cos(p.a) * v * ENV_EVERY), ny = this.wrapY(p.y + Math.sin(p.a) * v * ENV_EVERY);
-      if (!this.terrain || this.terrain.depthAt(nx, ny) > 0.45) {
+      const nx = this.clampX(p.x + Math.cos(p.a) * v * ENV_EVERY), ny = this.clampY(p.y + Math.sin(p.a) * v * ENV_EVERY);
+      if (this.terrain.depthAt(nx, ny) > 0.45) {
         p.x = nx;
         p.y = ny;
       }
@@ -2129,36 +1931,32 @@ export class World {
     this.envVersion = (this.envVersion || 0) + 1;
     const { W, H, envCols: C, envRows: R, envT: T, envX: X } = this;
     const ph = this.envPhase;
-    const base = 0.45 + (this.opts.climate || 0) + (this.opts.seasons ? 0.1 * this.seasonValue() : 0);
     const plumes = this.plumes.map((p) => ({ x: p.x, y: p.y, s: this.plumeStrength(p), k: 1 / (2 * p.r * p.r) })).filter((p) => p.s > 0.01);
     const vents = this.vents.map((v) => ({ x: v.x, y: v.y, k: 1 / (2 * (v.r * 1.3) ** 2) }));
-    const erupts = [...(this.eruptions || []), ...this.geysers.filter((g) => g.fed).map((g) => g.fed)].map((e) => ({ x: e.x, y: e.y, h: 0.45 * Math.exp(-e.age / 2500), t: 0.85 * Math.exp(-e.age / 3500), k: 1 / (2 * (e.r * 1.6) ** 2) }));
+    const erupts = this.geysers.filter((g) => g.fed).map((g) => g.fed).map((e) => ({ x: e.x, y: e.y, h: 0.45 * Math.exp(-e.age / 2500), t: 0.85 * Math.exp(-e.age / 3500), k: 1 / (2 * (e.r * 1.6) ** 2) }));
     for (let j = 0; j < R; j++) {
       const y = (j + 0.5) * ENV_CELL;
       for (let i = 0; i < C; i++) {
         const x = (i + 0.5) * ENV_CELL;
-        let t;
-        if (this.terrain) {
-          const d = this.terrain.depthAt(x, y);
-          const sea = this.opts.seasons ? 0.12 * this.seasonValue() * (1 - d) : 0;
-          t = 0.5 + (this.opts.climate || 0) + sea + 0.2 * (y / H - 0.5) - 0.26 * (d - 0.35) + 0.05 * Math.sin((TAU * x) / W + ph[0]) * Math.cos((TAU * y) / H + ph[1]);
-        } else t = base + 0.2 * Math.sin((TAU * x) / W + ph[0]) * Math.cos((TAU * y) / H + ph[1]) + 0.08 * Math.sin(TAU * 2 * (x / W + y / H) + ph[2]);
+        const d = this.terrain.depthAt(x, y);
+        const sea = this.opts.seasons ? 0.12 * this.seasonValue() * (1 - d) : 0;
+        let t = 0.5 + (this.opts.climate || 0) + sea + 0.2 * (y / H - 0.5) - 0.26 * (d - 0.35) + 0.05 * Math.sin((TAU * x) / W + ph[0]) * Math.cos((TAU * y) / H + ph[1]);
         for (const v of vents) {
-          const dx = this.wrapDx(x - v.x);
-          const dy = this.wrapDy(y - v.y);
+          const dx = x - v.x;
+          const dy = y - v.y;
           t += 0.3 * Math.exp(-(dx * dx + dy * dy) * v.k); // vents are hot
         }
         let clean = 1;
         for (const e of erupts) {
-          const dx = this.wrapDx(x - e.x);
-          const dy = this.wrapDy(y - e.y);
+          const dx = x - e.x;
+          const dy = y - e.y;
           const g = Math.exp(-(dx * dx + dy * dy) * e.k);
           t += e.h * g;
           clean *= 1 - e.t * g;
         }
         for (const p of plumes) {
-          const dx = this.wrapDx(x - p.x);
-          const dy = this.wrapDy(y - p.y);
+          const dx = x - p.x;
+          const dy = y - p.y;
           clean *= 1 - p.s * Math.exp(-(dx * dx + dy * dy) * p.k);
         }
         const k = j * C + i;
@@ -2221,7 +2019,7 @@ export class World {
     const v = this.vents[Math.floor(this.rng() * this.vents.length)] || { x: this.W / 2, y: this.H / 2 };
     const sp = this.newSpecies(g, parent, this.rng() * 360);
     for (let i = 0; i < 3; i++) {
-      this.spawnCreature(mutate(g, this.rng, 0.5), { species: sp, x: this.wrapX(v.x + gauss(this.rng) * 15), y: this.wrapY(v.y + gauss(this.rng) * 15), energy: physiology(g).cap * 0.6 });
+      this.spawnCreature(mutate(g, this.rng, 0.5), { species: sp, x: this.clampX(v.x + gauss(this.rng) * 15), y: this.clampY(v.y + gauss(this.rng) * 15), energy: physiology(g).cap * 0.6 });
     }
     this.stats.spawns += 3;
     this.mark('crash', 0, 'life rekindled');
@@ -2253,7 +2051,6 @@ export class World {
     const cs = this.creatures;
     const x = c.x;
     const y = c.y;
-    const W = this.W, H = this.H, hW = this.bounded ? Infinity : W / 2, hH = this.bounded ? Infinity : H / 2;
     // Relative bearing of a stimulus at offset (dx, dy), without trig: rotate
     // the offset into the creature's frame using its heading's sin and cos.
     const ch = c.hx;
@@ -2269,34 +2066,19 @@ export class World {
     // was about a quarter of all simulation time)
     const fg = this.foodGrid;
     const gCols = fg.cols, gRows = fg.rows;
-    const gcx = Math.floor(x / CELL), gcy = Math.floor(y / CELL);
-    // only the cells the sense circle touches (in the classic pool, a square that wraps)
-    let ox0, ox1, oy0, oy1;
-    if (this.bounded) {
-      ox0 = Math.max(0, Math.floor((x - sense) / CELL)) - gcx;
-      ox1 = Math.min(gCols - 1, Math.floor((x + sense) / CELL)) - gcx;
-      oy0 = Math.max(0, Math.floor((y - sense) / CELL)) - gcy;
-      oy1 = Math.min(gRows - 1, Math.floor((y + sense) / CELL)) - gcy;
-    } else {
-      ox1 = oy1 = Math.min(Math.ceil(sense / CELL), (Math.min(gCols, gRows) / 2) | 0);
-      ox0 = oy0 = -ox1;
-    }
+    // only the cells the sense circle touches
+    const gx0 = Math.max(0, Math.floor((x - sense) / CELL)), gx1 = Math.min(gCols - 1, Math.floor((x + sense) / CELL));
+    const gy0 = Math.max(0, Math.floor((y - sense) / CELL)), gy1 = Math.min(gRows - 1, Math.floor((y + sense) / CELL));
     {
       const start = fg.start, items = fg.items;
-      for (let oy = oy0; oy <= oy1; oy++) {
-        const row = (((gcy + oy) % gRows) + gRows) % gRows;
-        for (let ox = ox0; ox <= ox1; ox++) {
-          const cell = row * gCols + ((((gcx + ox) % gCols) + gCols) % gCols);
+      for (let gy = gy0; gy <= gy1; gy++) {
+        for (let cell = gy * gCols + gx0, last = gy * gCols + gx1; cell <= last; cell++) {
           for (let k = start[cell], e = start[cell + 1]; k < e; k++) {
             const j = items[k];
             const f = food[j];
             if (!f.alive) continue;
-            let dx = f.x - x;
-            if (dx > hW) dx -= W;
-            else if (dx < -hW) dx += W;
-            let dy = f.y - y;
-            if (dy > hH) dy -= H;
-            else if (dy < -hH) dy += H;
+            const dx = f.x - x;
+            const dy = f.y - y;
             const d2 = dx * dx + dy * dy;
             if (d2 < s2) {
               dense++;
@@ -2346,26 +2128,20 @@ export class World {
     const para = c.parasites;
     const collide = this.opts.collisions !== false;
     const keen = this.opts.eyesGene !== false ? (c.genome.eyes ?? 0) * EYES_GAIN : 0;
-    const dark = this.terrain ? this.sightAt(x, y) : 1; // (1 in daylight)
+    const dark = this.sightAt(x, y); // (1 in daylight)
     let pushX = 0, pushY = 0;
     const cg = this.creatureGrid;
     {
       const start = cg.start, items = cg.items;
-      for (let oy = oy0; oy <= oy1; oy++) {
-        const row = (((gcy + oy) % gRows) + gRows) % gRows;
-        for (let ox = ox0; ox <= ox1; ox++) {
-          const cell = row * gCols + ((((gcx + ox) % gCols) + gCols) % gCols);
+      for (let gy = gy0; gy <= gy1; gy++) {
+        for (let cell = gy * gCols + gx0, last = gy * gCols + gx1; cell <= last; cell++) {
           for (let k = start[cell], e = start[cell + 1]; k < e; k++) {
             const j = items[k];
             if (j === idx) continue;
             const o = cs[j];
             if (!o.alive) continue;
-            let dx = o.x - x;
-            if (dx > hW) dx -= W;
-            else if (dx < -hW) dx += W;
-            let dy = o.y - y;
-            if (dy > hH) dy -= H;
-            else if (dy < -hH) dy += H;
+            const dx = o.x - x;
+            const dy = o.y - y;
             const d2 = dx * dx + dy * dy;
             if (d2 >= s2) continue;
             const foreign = o.species !== mySp;
@@ -2547,12 +2323,8 @@ export class World {
         const sc = this.scents[q];
         const own = sc.sp === mySp;
         if (!own && !blood) continue;
-        let dx = sc.x - x;
-        if (dx > hW) dx -= W;
-        else if (dx < -hW) dx += W;
-        let dy = sc.y - y;
-        if (dy > hH) dy -= H;
-        else if (dy < -hH) dy += H;
+        const dx = sc.x - x;
+        const dy = sc.y - y;
         const d2 = dx * dx + dy * dy;
         if (d2 >= R2) continue;
         const str = (1 - Math.sqrt(d2) / SCENT_RANGE) * (1 - (this.tick - sc.t) / SCENT_TTL);
@@ -2576,7 +2348,7 @@ export class World {
       inp[65] = (bdx2 * ch + bdy2 * sh) / d;
     } else inp[64] = inp[65] = 0;
     // the ocean: daylight, depth, the current (against my heading) and the way up the slope
-    if (this.terrain) {
+    {
       const Tr = this.terrain;
       inp[66] = this.light * 2 - 1;
       inp[67] = Tr.depthAt(x, y);
@@ -2591,7 +2363,7 @@ export class World {
         inp[70] = (gy * ch - gx * sh) / gm;
         inp[71] = (gx * ch + gy * sh) / gm;
       } else inp[70] = inp[71] = 0;
-    } else inp[66] = inp[67] = inp[68] = inp[69] = inp[70] = inp[71] = 0;
+    }
     if (c.cdx !== undefined && (this.kelp.length || this.bushes.length)) {
       inp[45] = c.covered ? 1 : 0;
       const kd = Math.sqrt(c.cdx * c.cdx + c.cdy * c.cdy) || 1e-6;
@@ -2622,7 +2394,7 @@ export class World {
     // from about 2.6% to 1%)
     let touch = false;
     if (peer) {
-      const tdx2 = this.wrapDx(peer.x - x), tdy2 = this.wrapDy(peer.y - y), tr = c.radius + peer.radius + 6;
+      const tdx2 = peer.x - x, tdy2 = peer.y - y, tr = c.radius + peer.radius + 6;
       touch = tdx2 * tdx2 + tdy2 * tdy2 < tr * tr;
     }
     if (touch) {
@@ -2639,7 +2411,7 @@ export class World {
         for (const list of this.pebbleLists(x, y)) {
           for (const i of list) {
             const p = this.pebbles[i];
-            const dx = this.wrapDx(p.x - x), dy = this.wrapDy(p.y - y);
+            const dx = p.x - x, dy = p.y - y;
             const d2 = dx * dx + dy * dy;
             if (d2 < pb) {
               pb = d2;
@@ -2650,7 +2422,7 @@ export class World {
       }
       const p = c.pebIdx >= 0 ? this.pebbles[c.pebIdx] : null;
       if (p && !p.held) {
-        const dx = this.wrapDx(p.x - x), dy = this.wrapDy(p.y - y);
+        const dx = p.x - x, dy = p.y - y;
         const d = Math.sqrt(dx * dx + dy * dy) || 1e-6;
         c.pebD = d;
         inp[59] = (dy * ch - dx * sh) / d;
@@ -2781,7 +2553,7 @@ export class World {
   }
 
   act(c, idx) {
-    const { W, H } = this;
+    const { W, H, terrain: T } = this;
     c.angle += c.turn;
     if (c.angle > Math.PI) c.angle -= TAU;
     else if (c.angle < -Math.PI) c.angle += TAU;
@@ -2805,27 +2577,21 @@ export class World {
     c.vx = (c.vx + hx * acc) * 0.9;
     c.vy = (c.vy + hy * acc) * 0.9;
     this.currentAt(c.x, c.y);
-    if (this.terrain) {
-      const T = this.terrain;
-      let nx = c.x + c.vx + this.cx * 0.5 + (c.pushX || 0), ny = c.y + c.vy + this.cy * 0.5 + (c.pushY || 0);
-      const d = T.sdfAt(nx, ny), r = c.radius;
-      if (d < r) {
-        // pushed back out of the rock, sliding along it
-        T.sdfGrad(nx, ny);
-        nx += T.gx * (r - d);
-        ny += T.gy * (r - d);
-        const vn = c.vx * T.gx + c.vy * T.gy;
-        if (vn < 0) {
-          c.vx -= vn * T.gx;
-          c.vy -= vn * T.gy;
-        }
+    let nx = c.x + c.vx + this.cx * 0.5 + (c.pushX || 0), ny = c.y + c.vy + this.cy * 0.5 + (c.pushY || 0);
+    const d = T.sdfAt(nx, ny), r = c.radius;
+    if (d < r) {
+      // pushed back out of the rock, sliding along it
+      T.sdfGrad(nx, ny);
+      nx += T.gx * (r - d);
+      ny += T.gy * (r - d);
+      const vn = c.vx * T.gx + c.vy * T.gy;
+      if (vn < 0) {
+        c.vx -= vn * T.gx;
+        c.vy -= vn * T.gy;
       }
-      c.x = nx < 1 ? 1 : nx > W - 1 ? W - 1 : nx;
-      c.y = ny < 1 ? 1 : ny > H - 1 ? H - 1 : ny;
-    } else {
-      c.x = (c.x + c.vx + this.cx * 0.5 + (c.pushX || 0) + W) % W;
-      c.y = (c.y + c.vy + this.cy * 0.5 + (c.pushY || 0) + H) % H;
     }
+    c.x = nx < 1 ? 1 : nx > W - 1 ? W - 1 : nx;
+    c.y = ny < 1 ? 1 : ny > H - 1 ? H - 1 : ny;
     // (only a creature whose nearest pebble is within reach of the next few ticks checks for bumps)
     if (this.pebbles.length && c.pebD < c.radius + 10 + c.maxSpeed * 8 && this.collidePebbles(c, c.radius) && this.opts.bumpDrag) {
       c.vx *= 0.7;
@@ -2837,8 +2603,8 @@ export class World {
         const p = this.pebbles[c.carrying];
         if (!c.carryOn || !p) this.dropPebble(c);
         else {
-          p.x = this.wrapX(c.x + c.hx * (c.radius + p.r + 0.5));
-          p.y = this.wrapY(c.y + c.hy * (c.radius + p.r + 0.5));
+          p.x = this.clampX(c.x + c.hx * (c.radius + p.r + 0.5));
+          p.y = this.clampY(c.y + c.hy * (c.radius + p.r + 0.5));
           c.energy -= PEBBLE_CARRY_COST * c.cap;
         }
       } else if (c.carryOn && c.size >= 2.4 && c.pebD < c.radius + 12) {
@@ -2846,7 +2612,7 @@ export class World {
         for (const list of this.pebbleLists(c.x, c.y)) {
           for (const i of list) {
             const p = this.pebbles[i];
-            const dx = this.wrapDx(p.x - c.x), dy = this.wrapDy(p.y - c.y);
+            const dx = p.x - c.x, dy = p.y - c.y;
             const r = c.radius + p.r + 2;
             if (dx * dx + dy * dy < r * r) {
               take = i;
@@ -2943,8 +2709,8 @@ export class World {
           for (let k = start[cell], e = start[cell + 1]; k < e; k++) {
         const f = food[items[k]];
         if (!f.alive || (gDiet >= 0.92 && f.t !== 2)) continue;
-        const dx = this.wrapDx(f.x - c.x);
-        const dy = this.wrapDy(f.y - c.y);
+        const dx = f.x - c.x;
+        const dy = f.y - c.y;
         if (dx * dx + dy * dy < reach2) {
           f.alive = false;
           c.eaten++;
@@ -2991,20 +2757,15 @@ export class World {
         // (tested: when any hunter could eat its kind, hunters were mostly eaten by their own kind, 270 of
         // 341 in one world, and 4% of creatures ate meat; with this rule, 14%)
         const kin = o.species === c.species;
-        const kinRule = this.opts.oldSocial || this.opts.kinHunger !== false;
+        const kinRule = this.opts.kinHunger !== false;
         if (kin && kinRule && !(this.opts.cannibalism !== false && c.energy < c.cap * CANNIBAL_HUNGER)) return;
         const big = o.look * 1.05 > c.size; // (puffed up, it is too big to swallow)
         if (diet <= 0.3 && !(kin && !big)) return; // a starving grazer can only eat a smaller member of its own kind
-        const swarms = this.opts.swarms !== false;
         if (big && kin && kinRule) return; // (cannibals only take smaller kin)
-        if (big && !swarms && (!coop || this.opts.packs === false || o.size > c.size * PACK_MAX_PREY)) return; // too big, even for a pack
-        const dx = this.wrapDx(o.x - c.x);
-        const dy = this.wrapDy(o.y - c.y);
+        const dx = o.x - c.x;
+        const dy = o.y - c.y;
         const r = c.radius + o.radius + 2; // touching (bodies push apart, so allow a hair's gap)
         if (dx * dx + dy * dy >= r * r) return;
-        // without swarm bites, prey too big for one predator can still fall to a pack
-        const pack = big && !swarms ? this.packAround(c, o) : null;
-        if (big && !swarms && !pack) return;
         // a tight school confuses the attacker
         if (coop && this.opts.confusion !== false && o.kinClose > 0 && this.rng() * (1 + CONFUSION * o.kinClose) > 1) {
           c.strikeCool = MISS_COOLDOWN;
@@ -3051,35 +2812,16 @@ export class World {
             this.log(`🩸 <b>A milestone:</b> <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> eat one of their own kind, the first cannibalism.`, 'milestone', { hue: sp.hue, sp: sp.id });
           }
         }
-        if (pack) {
-          for (const m of pack) {
-            m.energy = Math.min(m.cap, m.energy + gain / pack.length);
-            m.gain += gain / pack.length;
-          }
-          this.stats.packKills = (this.stats.packKills || 0) + 1;
-          if (!this.flags.firstPack) {
-            this.flags.firstPack = true;
-            const sp = this.species.get(c.species);
-            this.mark('milestone', sp.hue, 'first pack hunt');
-            this.log(`🐺 <b>A milestone:</b> ${pack.length} <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> bring down prey bigger than any one of them, the first pack hunt.`, 'milestone', { hue: sp.hue, sp: sp.id });
-          }
-        } else {
-          c.energy = Math.min(c.cap, c.energy + gain);
-          c.gain += gain;
-        }
+        c.energy = Math.min(c.cap, c.energy + gain);
+        c.gain += gain;
         // toxins built up in the prey's body poison whoever eats it
         const toxic = o.burden * POISON + this.poisonOf(o) * VENOM;
         if (toxic > 0.01) {
           const dose = toxic * o.cap;
-          const eaters = pack || [c];
-          let worst = 0;
-          for (const m of eaters) {
-            const hurt = (dose / eaters.length) * (1 - m.genome.tox);
-            m.energy -= hurt;
-            m.pain += hurt;
-            if (hurt > 1) m.nausea = NAUSEA;
-            if (hurt > worst) worst = hurt;
-          }
+          const worst = dose * (1 - c.genome.tox);
+          c.energy -= worst;
+          c.pain += worst;
+          if (worst > 1) c.nausea = NAUSEA;
           if (worst > 8 && this.poisonOf(o) > 0.3 && !this.flags.firstVenom) {
             this.flags.firstVenom = true;
             const sp = this.species.get(o.species);
@@ -3107,8 +2849,8 @@ export class World {
     else if (c.attack && this.opts.attacks !== false) {
       const o = c.seePeer;
       if (o && o.alive) {
-        const dx = this.wrapDx(o.x - c.x);
-        const dy = this.wrapDy(o.y - c.y);
+        const dx = o.x - c.x;
+        const dy = o.y - c.y;
         const r = c.radius + o.radius + 3;
         if (dx * dx + dy * dy < r * r) this.fight(c, o);
       }
@@ -3119,8 +2861,8 @@ export class World {
     if (c.clean > 0.5 && this.opts.cleaning !== false && c.alive) {
       const o = c.seePeer;
       if (o && o.alive && o.parasites > 0.02) {
-        const dx = this.wrapDx(o.x - c.x);
-        const dy = this.wrapDy(o.y - c.y);
+        const dx = o.x - c.x;
+        const dy = o.y - c.y;
         const r = c.radius + o.radius + 4;
         if (dx * dx + dy * dy < r * r) {
           const take = Math.min(o.parasites, CLEAN_RATE);
@@ -3134,7 +2876,7 @@ export class World {
             this.flags.firstCleaner = true;
             const sp = this.species.get(c.species);
             this.mark('milestone', sp.hue, 'first cleaners');
-            this.log(`🧽 <b>A milestone:</b> <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> pick parasites off others and eat them, the first cleaners in the ${this.place}.`, 'milestone', { hue: sp.hue, sp: sp.id });
+            this.log(`🧽 <b>A milestone:</b> <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> pick parasites off others and eat them, the first cleaners in the sea.`, 'milestone', { hue: sp.hue, sp: sp.id });
           }
         }
       }
@@ -3142,12 +2884,11 @@ export class World {
 
     // sharing: a creature that chooses to give feeds whoever it touches, kin or
     // not, hungry or not (the brain decides; food given to the full is wasted).
-    // The old rules (only hungry kin) are the oldSocial option.
     if (coop && this.opts.sharing !== false && c.give > 0.5 && c.energy > c.cap * 0.4 && c.alive) {
       const o = c.seePeer;
-      if (o && o.alive && (!this.opts.oldSocial || (o.species === c.species && o.energy < o.cap * 0.4))) {
-        const dx = this.wrapDx(o.x - c.x);
-        const dy = this.wrapDy(o.y - c.y);
+      if (o && o.alive) {
+        const dx = o.x - c.x;
+        const dy = o.y - c.y;
         const r = c.radius + o.radius + 4;
         if (dx * dx + dy * dy < r * r) {
           const amt = Math.min(c.cap * 0.015, c.energy - c.cap * 0.4);
@@ -3169,7 +2910,7 @@ export class World {
             this.flags.firstShare = true;
             const sp = this.species.get(c.species);
             this.mark('milestone', sp.hue, 'food sharing');
-            this.log(`🤝 <b>A milestone:</b> <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> feed others, the first sharing in the ${this.place}.`, 'milestone', { hue: sp.hue, sp: sp.id });
+            this.log(`🤝 <b>A milestone:</b> <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> feed others, the first sharing in the sea.`, 'milestone', { hue: sp.hue, sp: sp.id });
           }
         }
       }
@@ -3237,15 +2978,10 @@ export class World {
   newPebble(rng) {
     let x = 0, y = 0;
     for (let tries = 0; tries < 20; tries++) {
-      if (this.terrain) {
-        // shells and stones on the shallow floor
-        const p = this.terrain.waterSpot(rng, 0.02, 0.4, 10);
-        x = p.x;
-        y = p.y;
-      } else {
-        x = rng() * this.W;
-        y = rng() * this.H;
-      }
+      // shells and stones on the shallow floor
+      const p = this.terrain.waterSpot(rng, 0.02, 0.4, 10);
+      x = p.x;
+      y = p.y;
       if (!(this.leaves.length && this.insideLeaf(x, y, 6)) && !(this.rocks.length && this.insideRock(x, y, 6))) break;
     }
     return { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, r: Math.round((4 + rng() * 2) * 10) / 10, held: 0 };
@@ -3285,14 +3021,14 @@ export class World {
     let hit = false;
     for (const list of this.pebbleLists(o.x, o.y)) for (const i of list) {
       const p = this.pebbles[i];
-      const dx = this.wrapDx(o.x - p.x);
-      const dy = this.wrapDy(o.y - p.y);
+      const dx = o.x - p.x;
+      const dy = o.y - p.y;
       const min = p.r + radius;
       const d2 = dx * dx + dy * dy;
       if (d2 < min * min) {
         const d = Math.sqrt(d2) || 0.01;
-        o.x = this.wrapX(p.x + (dx / d) * min);
-        o.y = this.wrapY(p.y + (dy / d) * min);
+        o.x = this.clampX(p.x + (dx / d) * min);
+        o.y = this.clampY(p.y + (dy / d) * min);
         hit = true;
       }
     }
@@ -3408,26 +3144,6 @@ export class World {
     }
   }
 
-  // Packmates (same species, meat-eaters) close to the prey join an attack
-  // when together they outweigh it.
-  packAround(c, o) {
-    const pack = [];
-    let mass = 0;
-    const cs = this.creatures;
-    this.creatureGrid.query(o.x, o.y, o.radius + PACK_REACH + 9, (j) => {
-      const m = cs[j];
-      if (!m.alive || m.species !== c.species || m.genome.diet <= 0.3) return;
-      const dx = this.wrapDx(m.x - o.x);
-      const dy = this.wrapDy(m.y - o.y);
-      const r = o.radius + m.radius + PACK_REACH;
-      if (dx * dx + dy * dy < r * r) {
-        pack.push(m);
-        mass += m.size;
-      }
-    });
-    return pack.length >= 2 && mass > o.size * PACK_MASS ? pack : null;
-  }
-
   mark(kind, hue, text) {
     this.marks.push({ tick: this.tick, kind, hue, text });
     if (this.marks.length > 300) this.marks.shift();
@@ -3458,7 +3174,7 @@ export class World {
     top.plagueDeaths = 0;
     top.plagues = (top.plagues || 0) + 1;
     this.mark('plague', top.hue, `plague: ${top.name}`);
-    this.log(`🦠 A plague breaks out among <b style="color:hsl(${top.hue},75%,68%)">${top.name}</b>, which makes up ${Math.round(share * 100)}% of the ${this.place}.`, 'plague', { hue: top.hue, sp: top.id });
+    this.log(`🦠 A plague breaks out among <b style="color:hsl(${top.hue},75%,68%)">${top.name}</b>, which makes up ${Math.round(share * 100)}% of the sea.`, 'plague', { hue: top.hue, sp: top.id });
   }
 
   detectCrash() {
@@ -3472,7 +3188,7 @@ export class World {
     if (peak >= 120 && now.pop < peak * 0.5 && now.tick - (this.flags.lastCrash || -1e9) > 5000) {
       this.flags.lastCrash = now.tick;
       this.mark('crash', 0, `crash ${peak}→${now.pop}`);
-      this.log(`📉 Population crash: the ${this.place} fell from ${peak} to ${now.pop} organisms.`, 'death');
+      this.log(`📉 Population crash: the sea fell from ${peak} to ${now.pop} organisms.`, 'death');
     }
   }
 
@@ -3537,7 +3253,7 @@ export class World {
       if (!sp.century && sp.count >= 100) {
         sp.century = true;
         this.mark('milestone', sp.hue, `${sp.name} reaches 100`);
-        this.log(`👑 <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> dominates the ${this.place} with 100 individuals.`, 'birth', { hue: sp.hue, sp: sp.id });
+        this.log(`👑 <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> dominates the sea with 100 individuals.`, 'birth', { hue: sp.hue, sp: sp.id });
       }
       if (!sp.announced && sp.count >= 15) {
         sp.announced = true;
@@ -3546,7 +3262,7 @@ export class World {
         if (dietWord(sp.diet) === 'predator' && !this.flags.firstPredator) {
           this.flags.firstPredator = true;
           this.mark('milestone', sp.hue, 'first predators');
-          this.log(`🦈 <b>A milestone:</b> the ${this.place}'s first true predators have evolved.`, 'milestone', { hue: sp.hue, sp: sp.id });
+          this.log(`🦈 <b>A milestone:</b> the sea's first true predators have evolved.`, 'milestone', { hue: sp.hue, sp: sp.id });
         }
         this.log(
           `<b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b>, ${/^[aeiou]/.test(kind) ? 'an' : 'a'} ${kind}, is thriving` +
@@ -3831,7 +3547,7 @@ export class World {
     let best = null;
     let bd = Infinity;
     for (const c of this.creatures) {
-      const d = Math.hypot(this.wrapDx(c.x - x), this.wrapDy(c.y - y)) - c.radius;
+      const d = Math.hypot(c.x - x, (c.y - y)) - c.radius;
       if (d < slop && d < bd) {
         bd = d;
         best = c;
@@ -3887,8 +3603,8 @@ export class World {
     if (!list) return false;
     for (const i of list) {
       const r = this.rocks[i];
-      const dx = this.wrapDx(x - r.x);
-      const dy = this.wrapDy(y - r.y);
+      const dx = x - r.x;
+      const dy = y - r.y;
       if (dx * dx + dy * dy < (r.r + pad) * (r.r + pad)) return true;
     }
     return false;
@@ -3900,25 +3616,25 @@ export class World {
     let hit = false;
     for (const i of list) {
       const r = this.rocks[i];
-      const dx = this.wrapDx(o.x - r.x);
-      const dy = this.wrapDy(o.y - r.y);
+      const dx = o.x - r.x;
+      const dy = o.y - r.y;
       const min = r.r + radius;
       const d2 = dx * dx + dy * dy;
       if (d2 < min * min) {
         const d = Math.sqrt(d2) || 0.01;
-        o.x = this.wrapX(r.x + (dx / d) * min);
-        o.y = this.wrapY(r.y + (dy / d) * min);
+        o.x = this.clampX(r.x + (dx / d) * min);
+        o.y = this.clampY(r.y + (dy / d) * min);
         hit = true;
       }
     }
     return hit;
   }
   addRock(x, y, r = 16) {
-    x = this.wrapX(x);
-    y = this.wrapY(y);
+    x = this.clampX(x);
+    y = this.clampY(y);
     // don't stack rocks on top of each other
     for (const k of this.rocks) {
-      if (Math.hypot(this.wrapDx(k.x - x), this.wrapDy(k.y - y)) < Math.min(k.r, r) * 0.7) return false;
+      if (Math.hypot(k.x - x, (k.y - y)) < Math.min(k.r, r) * 0.7) return false;
     }
     if (this.rocks.length >= 1500) return false;
     this.rocks.push({ x, y, r });
@@ -3928,7 +3644,7 @@ export class World {
   }
   eraseRocks(x, y, radius = 30) {
     const before = this.rocks.length;
-    this.rocks = this.rocks.filter((k) => Math.hypot(this.wrapDx(k.x - x), this.wrapDy(k.y - y)) > radius + k.r * 0.5);
+    this.rocks = this.rocks.filter((k) => Math.hypot(k.x - x, (k.y - y)) > radius + k.r * 0.5);
     if (this.rocks.length !== before) this.rebuildRocks();
     return before - this.rocks.length;
   }
@@ -3936,48 +3652,13 @@ export class World {
     this.rocks = [];
     this.rebuildRocks();
   }
-  // Lagoons: rings of reef with one or two narrow channels, plus some islets.
-  buildArchipelago() {
-    const rings = [];
-    for (let tries = 0; rings.length < 5 && tries < 200; tries++) {
-      const R = 130 + this.rng() * 90;
-      const x = this.rng() * this.W;
-      const y = this.rng() * this.H;
-      if (rings.some((q) => Math.hypot(this.wrapDx(q.x - x), this.wrapDy(q.y - y)) < q.R + R + 90)) continue;
-      rings.push({ x, y, R });
-    }
-    for (const q of rings) {
-      const gaps = 1 + (this.rng() < 0.5 ? 1 : 0);
-      const gapAt = Array.from({ length: gaps }, () => this.rng() * TAU);
-      const gapHalf = 34 / q.R; // ~68 px wide channel
-      const n = Math.ceil((TAU * q.R) / 20);
-      for (let i = 0; i < n; i++) {
-        const a = (i / n) * TAU;
-        if (gapAt.some((g) => Math.abs(Math.atan2(Math.sin(a - g), Math.cos(a - g))) < gapHalf)) continue;
-        const rr = q.R + (this.rng() - 0.5) * 8;
-        this.rocks.push({ x: this.wrapX(q.x + Math.cos(a) * rr), y: this.wrapY(q.y + Math.sin(a) * rr), r: 14 + this.rng() * 6 });
-      }
-    }
-    for (let i = 0; i < 14; i++) {
-      const x = this.rng() * this.W;
-      const y = this.rng() * this.H;
-      if (rings.some((q) => Math.hypot(this.wrapDx(q.x - x), this.wrapDy(q.y - y)) < q.R + 40)) continue;
-      for (let k = 0; k < 3 + Math.floor(this.rng() * 4); k++) {
-        this.rocks.push({ x: this.wrapX(x + (this.rng() - 0.5) * 50), y: this.wrapY(y + (this.rng() - 0.5) * 50), r: 10 + this.rng() * 12 });
-      }
-    }
-    this.rebuildRocks();
-    this.settleIntoRocks();
-    this.lagoons = rings;
-  }
-
-  // Two walls, because on a torus one wall never divides anything.
+  // Two walls of reef from shore to shore.
   splitOcean() {
     // jittered stones look like reef, and still overlap enough to be watertight
     for (const fx of [0.25, 0.75]) {
       for (let y = 0; y < this.H; y += 20) {
-        this.rocks.push({ x: this.wrapX(this.W * fx + (this.rng() - 0.5) * 8), y, r: 15 + this.rng() * 7 });
-        if (this.rng() < 0.35) this.rocks.push({ x: this.wrapX(this.W * fx + (this.rng() < 0.5 ? -1 : 1) * (12 + this.rng() * 8)), y: y + 10, r: 7 + this.rng() * 6 });
+        this.rocks.push({ x: this.clampX(this.W * fx + (this.rng() - 0.5) * 8), y, r: 15 + this.rng() * 7 });
+        if (this.rng() < 0.35) this.rocks.push({ x: this.clampX(this.W * fx + (this.rng() < 0.5 ? -1 : 1) * (12 + this.rng() * 8)), y: y + 10, r: 7 + this.rng() * 6 });
       }
     }
     this.rebuildRocks();
@@ -3996,13 +3677,13 @@ export class World {
     let n = 0;
     for (const c of this.creatures) {
       if (!c.alive) continue;
-      if (Math.hypot(this.wrapDx(c.x - x), this.wrapDy(c.y - y)) < r + c.radius) {
+      if (Math.hypot(c.x - x, (c.y - y)) < r + c.radius) {
         this.die(c, 'meteor');
         n++;
       }
     }
     for (const f of this.food) {
-      if (f.alive && Math.hypot(this.wrapDx(f.x - x), this.wrapDy(f.y - y)) < r * 0.6) f.alive = false;
+      if (f.alive && Math.hypot(f.x - x, (f.y - y)) < r * 0.6) f.alive = false;
     }
     this.compact();
     this.updateSpecies();
@@ -4018,14 +3699,14 @@ export class World {
     for (let i = 0; i < n; i++) {
       this.spawnCreature(mutate(genome, this.rng, 0.2), {
         species: sp,
-        x: this.wrapX(x + gauss(this.rng) * 30),
-        y: this.wrapY(y + gauss(this.rng) * 30),
+        x: this.clampX(x + gauss(this.rng) * 30),
+        y: this.clampY(y + gauss(this.rng) * 30),
         energy: physiology(genome).cap * 0.7,
       });
     }
     this.stats.spawns += n;
     this.updateSpecies();
-    this.log(`🧬 <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> released into the ${this.place} as an invasive species.`, 'birth', { hue: sp.hue, sp: sp.id });
+    this.log(`🧬 <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> released into the sea as an invasive species.`, 'birth', { hue: sp.hue, sp: sp.id });
     return sp;
   }
 
