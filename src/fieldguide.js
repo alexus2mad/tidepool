@@ -2,12 +2,12 @@
 // name, what it eats, where it lives, whether it is rising or falling, and a
 // line of its recent numbers. Plates are kept and updated in place (their
 // portraits are drawn once), and reordered as the species rise and fall.
-import { portrait } from './scene-gl.js?v=202612230033';
-import { giftAnimal } from './gift-fx.js?v=202612230033';
-import { tint } from './color.js?v=202612230033';
-import { HAB_NAMES } from './terrain.js?v=202612230033';
+import { portrait } from './scene-gl.js?v=202612230113';
+import { giftAnimal } from './gift-fx.js?v=202612230113';
+import { tint } from './color.js?v=202612230113';
+import { HAB_NAMES } from './terrain.js?v=202612230113';
 
-import { guildWord, GIFTS } from './sim.js?v=202612230033';
+import { guildWord, GIFTS } from './sim.js?v=202612230113';
 
 export class FieldGuide {
   constructor(list, { onHover, onClick, onCount }) {

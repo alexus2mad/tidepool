@@ -1,11 +1,11 @@
 // tidepool — simulation core. Pure logic, no DOM: runs in the browser and in Node.
-import { mulberry32, gauss, f32ToB64, b64ToF32, quantToB64, b64ToQuant } from './rng.js?v=202612230033';
-import { think, transposeInputs, migrateWeights, N_IN, N_HID, N_OUT, N_WEIGHTS, IN, OUT, DEFAULT_BIAS, V2_INPUTS, V2_OUTPUTS, outputBiasIndex, N_BLOCKS, BLOCK_OF } from './brain.js?v=202612230033';
-import { instil } from './nature.js?v=202612230033';
-import { makeSpeciesName } from './names.js?v=202612230033';
-import { probe, INSTINCT_THRESHOLD } from './probe.js?v=202612230033';
-import { Terrain, Flow, HAB } from './terrain.js?v=202612230033';
-import { Fields, F_CELL } from './fields.js?v=202612230033';
+import { mulberry32, gauss, f32ToB64, b64ToF32, quantToB64, b64ToQuant } from './rng.js?v=202612230113';
+import { think, transposeInputs, migrateWeights, N_IN, N_HID, N_OUT, N_WEIGHTS, IN, OUT, DEFAULT_BIAS, V2_INPUTS, V2_OUTPUTS, outputBiasIndex, N_BLOCKS, BLOCK_OF } from './brain.js?v=202612230113';
+import { instil } from './nature.js?v=202612230113';
+import { makeSpeciesName } from './names.js?v=202612230113';
+import { probe, INSTINCT_THRESHOLD } from './probe.js?v=202612230113';
+import { Terrain, Flow, HAB } from './terrain.js?v=202612230113';
+import { Fields, F_CELL } from './fields.js?v=202612230113';
 
 export const DEFAULTS = {
   width: 4800,
@@ -286,7 +286,7 @@ export const GIFT = { bubbles: 1, mask: 2, shock: 3, lure: 4, venom: 5, jet: 6, 
 const GIFT_RATE = 0.006; // births by a lone parent that bring a new gift
 const CLUTCH = 8; // born together with a new gift (a single newborn mostly dies by chance before it has young)
 const GIFT_KNOWN = 6; // a gift this many already have is not given anew
-const GIFT_RATE_MEAT = 0.016; // (hunters are few, and so are their young)
+const GIFT_RATE_MEAT = 0.03; // (hunters are few, and so are their young)
 const GIFT_APART = 1.5; // how far a gift sets its bearer apart (more than the species threshold)
 const GIFT_COST = 0.012; // upkeep of any gift, at size 3.4
 const BURST_COST = 0.05, BURST_REST = 480, BURST_SURE = 0.8; // bubbles: energy (of its capacity), ticks between bursts, share of hunters startled
@@ -304,7 +304,7 @@ const STING_COST = 0.02, STING_REST = 160, STING = 45, STING_R = 2.4; // a veil 
 const PUNCH_COST = 0.03, PUNCH_REST = 260, PUNCH_STUN = 50, CRACK = 400; // a punch: ticks until cracked armour is whole again
 const SLIME_COST = 0.05, SLIME_REST = 420, SLIME_CLOG = 260; // ticks until clogged jaws are clean
 const SHELL_TIME = 170, SHELL_REST = 260; // ticks it can stay withdrawn, and until it can hide again
-const SPEAR = 1.4, SPEAR_COST = 0.012; // reach and speed of a spear lunge, against a common one
+const SPEAR = 1.4, SPEAR_COST = 0.006; // reach and speed of a spear lunge, against a common one
 const LEAP_COST = 0.05, LEAP_REST = 420, AIR = 42, LEAP = 2.5; // ticks out of the water, times top speed
 const giftState = () => ({
   giftAt: 0, // its gift is spent until this tick
@@ -1124,8 +1124,10 @@ export class World {
       else g.mouth = this.rng();
     }
     let clutch = 1;
-    if (!mate && !g.gift && this.opts.gifts !== false && this.rng() < (g.diet > 0.5 ? GIFT_RATE_MEAT : GIFT_RATE) * rate) {
-      const pool = g.diet > 0.5 ? [GIFT.lure, GIFT.shock, GIFT.venom, GIFT.suction, GIFT.echo, GIFT.mask, GIFT.sting, GIFT.punch, GIFT.spear] : [GIFT.bubbles, GIFT.mask, GIFT.shock, GIFT.jet, GIFT.tail, GIFT.ink, GIFT.sting, GIFT.slime, GIFT.shell, GIFT.leap];
+    // (hunters are few and often breed in pairs, so theirs come from pairs as well)
+    const hunts = g.diet > 0.3;
+    if ((!mate || hunts) && !g.gift && this.opts.gifts !== false && this.rng() < (hunts ? GIFT_RATE_MEAT : GIFT_RATE) * rate) {
+      const pool = hunts ? [GIFT.lure, GIFT.shock, GIFT.venom, GIFT.suction, GIFT.echo, GIFT.mask, GIFT.sting, GIFT.punch, GIFT.spear] : [GIFT.bubbles, GIFT.mask, GIFT.shock, GIFT.jet, GIFT.tail, GIFT.ink, GIFT.sting, GIFT.slime, GIFT.shell, GIFT.leap];
       // one the sea does not have yet, so that many kinds live side by side
       const have = new Array(GIFTS.length).fill(0);
       for (const c of this.creatures) if (c.alive) have[c.genome.gift || 0]++;
@@ -1140,7 +1142,7 @@ export class World {
     let sp = parentSp;
     // a clone line that drifts far from its species founds a new one; sexual
     // populations stay one species until they can no longer interbreed (splitSpecies)
-    if (!mate && geneticDistance(g, parentSp.rep) > (this.opts.speciesThreshold ?? SPECIES_THRESHOLD)) {
+    if ((!mate || clutch > 1) && geneticDistance(g, parentSp.rep) > (this.opts.speciesThreshold ?? SPECIES_THRESHOLD)) {
       sp = this.newSpecies(g, parentSp.id, parentSp.hue + (this.rng() < 0.5 ? -1 : 1) * (40 + this.rng() * 80));
     }
     // Parents share the cost of the young equally, as with equal-sized gametes:

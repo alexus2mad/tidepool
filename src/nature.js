@@ -3,7 +3,7 @@
 // neurons are rewired into instincts, and a few body genes are nudged. What it
 // already knew stays, and from then on mutation and selection may keep,
 // sharpen or lose all of it.
-import { N_IN, N_HID, N_OUT, IN, OUT, outputBiasIndex } from './brain.js?v=202612230033';
+import { N_IN, N_HID, N_OUT, IN, OUT, outputBiasIndex } from './brain.js?v=202612230113';
 
 // go: what it turns toward (+) or away from (-); act: what makes it swim harder
 // (+) or lie still (-), rest being its usual pace; dash: what makes it sprint.
@@ -16,13 +16,13 @@ const NATURE = {
   6: { go: { kin: 0.7, kinHeading: 1.2, threat: -1.3 }, act: { rest: 0.2, threat: 0.8 }, dash: { rest: -0.6, threat: 1.8 }, body: { eyes: 0.4 } }, // squid: a wary shoal
   7: { go: { food: 0.6, cover: 0.8 }, act: { rest: -0.2, light: -0.4 }, body: { mouth: 0.9, eyes: 0 } }, // bristle worm: sifts the floor by night
   8: { go: { prey: 1.2, shallows: -0.8 }, act: { rest: -0.35, prey: 0.5 } }, // gulper eel: a slow hunter of the deep
-  9: { go: { prey: 1.3, kin: 1, kinHeading: 1.2 }, act: { rest: 0.5, prey: 0.5 }, dash: { rest: -0.8, prey: 1.5 } }, // dolphin: fast, and never alone
+  9: { go: { prey: 1.3, kin: 1, kinHeading: 1.2 }, act: { rest: 0.25, prey: 0.7 }, dash: { rest: -0.8, prey: 1.5 } }, // dolphin: fast, and never alone
   10: { go: { cover: 1.2, threat: -1.2, kin: -0.7 }, act: { rest: -0.15, inCover: -0.5, threat: 0.8 }, body: { eyes: 0.5 } }, // octopus: a loner with a den
   11: { go: { current: 0.7 }, act: { rest: -0.5, pulse: 0.7 }, body: { mouth: 0.1, eyes: 0 } }, // jellyfish: drifts, and pulses
   12: { go: { prey: 1.4, cover: 0.9, threat: -0.5 }, act: { rest: -0.1, inCover: -0.4, prey: 0.7 }, dash: { rest: -0.8, prey: 1.3 }, body: { armour: 0.3, eyes: 0.6 } }, // mantis shrimp: strikes from its burrow
   13: { go: { blood: 1.6, smell: 0.7, shallows: -0.5 }, act: { rest: -0.1, blood: 0.8 }, body: { mouth: 0.9, eyes: 0 } }, // hagfish: finds the dead by smell
   14: { go: { food: 0.7, shallows: 0.7 }, act: { rest: 0.1 }, body: { mouth: 0.5, armour: 0.45 } }, // sea turtle: a steady grazer of the meadows
-  15: { go: { prey: 1.6, kin: -0.5 }, act: { rest: 0.7, prey: 0.6 }, dash: { rest: -0.6, prey: 1.6 }, body: { eyes: 0.4 } }, // swordfish: cruises alone, and fast
+  15: { go: { prey: 1.6, kin: -0.5 }, act: { rest: 0.45, prey: 0.8 }, dash: { rest: -0.8, prey: 1.6 }, body: { eyes: 0.4 } }, // swordfish: cruises alone, and fast
   16: { go: { kin: 0.8, kinHeading: 1.1, threat: -1.3 }, act: { rest: 0.35, threat: 0.8 }, dash: { rest: -0.6, threat: 1.8 } }, // flying fish: a quick shoal near the surface
 };
 // where each sense is: the sine of its bearing (+ on one side, - on the other), or its strength

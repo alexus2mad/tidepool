@@ -791,7 +791,7 @@ part('gifts', () => {
     return [n, apart];
   };
   const [g1, s1] = odds(0.1), [g2, s2] = odds(0.9);
-  check('a gift is rare, commoner among hunters, and founds a species with a clutch', g1 > 4 && g1 < 40 && g2 > g1 && g2 < 90 && s1 === g1 && s2 === g2, `${g1} and ${g2} of 3000`);
+  check('a gift is rare, commoner among hunters, and founds a species with a clutch', g1 > 4 && g1 < 40 && g2 > g1 && g2 < 140 && s1 === g1 && s2 === g2, `${g1} and ${g2} of 3000`);
   const born = (gift, diet) => {
     const g = Object.assign(randomGenome(mulberry32(77)), { gift, diet });
     g.w.fill(0);
@@ -810,6 +810,19 @@ part('gifts', () => {
   check('hunters turn to prey, shoals from threats', born(GIFT.spear, 0.9).p.hunt > 0.5 && born(GIFT.jet, 0).p.flee > 0.5 && born(GIFT.leap, 0).p.flee > 0.5);
   check('an anglerfish waits, a swordfish cruises, a flatfish freezes when hunted', pace(GIFT.lure) < -0.4 && pace(GIFT.spear) > 0.4 && pace(GIFT.mask, (i) => (i[13] = 0.8)) < pace(GIFT.mask) - 0.2);
   check('every gift has its nature, and other brains are left alone', Object.values(GIFT).every((k) => born(k, 0.8).changed) && !born(0, 0.8).changed);
+  {
+    // a pair of hunters may have gifted young too, and those are a species of their own
+    const Q = sea(835), [m, f] = [0, 1].map((i) => Q.spawnCreature(Object.assign(randomGenome(mulberry32(5)), { diet: 0.4, sexual: 1 }), { x: 500 + i * 9, y: 500 }));
+    f.species = m.species;
+    let kin = null;
+    for (let i = 0; i < 2000 && !kin; i++) {
+      m.energy = f.energy = m.cap;
+      Q.reproduce(m, f);
+      if (Q.creatures.at(-1).genome.gift) kin = Q.creatures.at(-1);
+      Q.creatures.length = 2;
+    }
+    check('pairs of hunters can found a gifted species', !!kin && kin.species !== m.species);
+  }
   {
     // what the sea has already is not given again
     const Q = sea(830), m = Q.spawnCreature(Object.assign(randomGenome(Q.rng), { diet: 0.1 }), { x: 500, y: 500 }), got = [];

@@ -2,8 +2,8 @@
 // one tap follows one. While following, a slim card says who it is and what it
 // is doing; everything else waits in sheets that come up from below and are
 // swiped away again. Wider screens never see any of this.
-import { portrait } from './scene-gl.js?v=202612230033';
-import { tint } from './color.js?v=202612230033';
+import { portrait } from './scene-gl.js?v=202612230113';
+import { tint } from './color.js?v=202612230113';
 
 export const PHONE = window.matchMedia('(max-width: 760px), (max-height: 500px) and (pointer: coarse)');
 const $ = (id) => document.getElementById(id);

@@ -1,17 +1,17 @@
-import { genomeToDNA, dnaToGenome, guildWord, GIFTS, SCENARIOS } from './sim.js?v=202612230033';
-import { Engine } from './view.js?v=202612230033';
-import { Renderer } from './render.js?v=202612230033';
-import { SpeciesRiver, TreeOfLife, TraitChart, InstinctChart, drawBrain, markAt } from './charts.js?v=202612230033';
-import { probe, INSTINCTS, INSTINCT_THRESHOLD } from './probe.js?v=202612230033';
-import { Soundscape } from './sound.js?v=202612230033';
-import { hashString } from './rng.js?v=202612230033';
-import { drawAlmanac, partOfDay } from './almanac.js?v=202612230033';
-import { FieldGuide } from './fieldguide.js?v=202612230033';
-import { Minimap } from './minimap.js?v=202612230033';
-import { Phone, PHONE, swipeDown } from './phone.js?v=202612230033';
-import { portrait } from './scene-gl.js?v=202612230033';
-import { giftAnimal } from './gift-fx.js?v=202612230033';
-import { tint, retint } from './color.js?v=202612230033';
+import { genomeToDNA, dnaToGenome, guildWord, GIFTS, SCENARIOS } from './sim.js?v=202612230113';
+import { Engine } from './view.js?v=202612230113';
+import { Renderer } from './render.js?v=202612230113';
+import { SpeciesRiver, TreeOfLife, TraitChart, InstinctChart, drawBrain, markAt } from './charts.js?v=202612230113';
+import { probe, INSTINCTS, INSTINCT_THRESHOLD } from './probe.js?v=202612230113';
+import { Soundscape } from './sound.js?v=202612230113';
+import { hashString } from './rng.js?v=202612230113';
+import { drawAlmanac, partOfDay } from './almanac.js?v=202612230113';
+import { FieldGuide } from './fieldguide.js?v=202612230113';
+import { Minimap } from './minimap.js?v=202612230113';
+import { Phone, PHONE, swipeDown } from './phone.js?v=202612230113';
+import { portrait } from './scene-gl.js?v=202612230113';
+import { giftAnimal } from './gift-fx.js?v=202612230113';
+import { tint, retint } from './color.js?v=202612230113';
 
 const $ = (id) => document.getElementById(id);
 // The app never scrolls as a page; if focus or anything else nudges it sideways, snap back.

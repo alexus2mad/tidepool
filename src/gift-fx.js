@@ -1,8 +1,8 @@
 // What gifts look like at work: bubbles, shocks, venom, ink. One soft event
 // for each use, drawn with the small sprites of scene-gl.js, clear from close
 // by and quiet from afar. Never a flicker, a ring or a hard dark blot.
-import { tintRGB } from './color.js?v=202612230033';
-import { speciesLook } from './bodies.js?v=202612230033';
+import { tintRGB } from './color.js?v=202612230113';
+import { speciesLook } from './bodies.js?v=202612230113';
 
 const TAU = Math.PI * 2;
 // (the sprite kinds and the irregular number of scene-gl.js)
