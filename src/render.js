@@ -2,9 +2,9 @@
 // everything that lives and moves is drawn on a 2D canvas above it. The world
 // is drawn exactly once, shores and all. Beyond it is the dark margin of the
 // chart, with a grid reference along its edges.
-import { SceneGL } from './scene-gl.js?v=202612222342';
-import { Bodies, speciesLook } from './bodies.js?v=202612222342';
-import { spring, ease } from './motion.js?v=202612222342';
+import { SceneGL } from './scene-gl.js?v=202612230033';
+import { Bodies, speciesLook } from './bodies.js?v=202612230033';
+import { spring, ease } from './motion.js?v=202612230033';
 
 const TAU = Math.PI * 2;
 const MAX_ZOOM = 16;
@@ -624,7 +624,7 @@ export class Renderer {
       const grip = c.grip && c.grip.k > 0.3 ? c.grip.by : null;
       if (grip) {
         // only what is not yet down the hunter's throat
-        const hx = Math.cos(grip.angle), hy = Math.sin(grip.angle), L = this.bodies.length(grip, speciesLook(grip.species)) * 0.42 * z, far = 4000;
+        const hx = Math.cos(grip.angle), hy = Math.sin(grip.angle), L = this.bodies.length(grip, speciesLook(grip.species, grip.gift)) * 0.42 * z, far = 4000;
         const mx = tx(grip.x) + hx * L, my = ty(grip.y) + hy * L;
         ctx.save();
         ctx.beginPath();
@@ -634,7 +634,7 @@ export class Renderer {
         ctx.lineTo(mx + (hx - hy) * far, my + (hx + hy) * far);
         ctx.clip();
       }
-      this.bodies.draw(ctx, c, sp, z, tx, ty, r < 2.6 && c !== selected ? 1 : 2, c.isBody ? alpha * (0.25 + 0.6 * c.left) : alpha);
+      this.bodies.draw(ctx, c, sp, z, tx, ty, r < 2.6 && c !== selected ? 1 : 2, c.isBody ? alpha * (0.25 + 0.6 * c.left) : alpha * (1 - 0.55 * (c.mask || 0)));
       if (grip) ctx.restore();
     }
     for (const [style, p] of dots) {

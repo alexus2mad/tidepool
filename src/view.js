@@ -2,8 +2,8 @@
 // host's snapshots, with just the parts the renderer, charts and panels read.
 // The Engine talks to the host in a Web Worker, or runs it on the page when
 // module workers are unavailable (old browsers, or a page opened from disk).
-import { CR, BR } from './host.js?v=202612222342';
-import { Motion } from './motion.js?v=202612222342';
+import { CR, BR } from './host.js?v=202612230033';
+import { Motion } from './motion.js?v=202612230033';
 
 const TAU = Math.PI * 2;
 
@@ -170,6 +170,18 @@ export class WorldView {
       c.carrying = (flags & 16384) !== 0;
       c.crevice = (flags & 32768) !== 0;
       c.inGrass = (flags & 65536) !== 0;
+      const gift = cr[o + 24];
+      c.gift = gift & 31;
+      c.mask = ((gift >> 5) & 7) / 7;
+      c.stunned = (gift & 256) !== 0;
+      c.spooked = (gift & 512) !== 0;
+      c.luring = (gift & 1024) !== 0;
+      c.lured = (gift & 2048) !== 0;
+      c.venom = (gift & 4096) !== 0;
+      c.docked = (gift & 8192) !== 0;
+      c.shelled = (gift & 16384) !== 0;
+      c.air = (gift & 32768) !== 0;
+      c.inked = (gift & 65536) !== 0;
       c.parasites = cr[o + 12];
       c.age = cr[o + 13];
       if (!c.genome.w) c.genome.mouth = cr[o + 14];
@@ -334,7 +346,7 @@ export class Engine {
     this.early = []; // everything sent before the first 'ready', replayed if the worker fails
     this.mode = 'worker';
     try {
-      this.worker = new Worker(new URL('./worker.js?v=202612222342', import.meta.url), { type: 'module' });
+      this.worker = new Worker(new URL('./worker.js?v=202612230033', import.meta.url), { type: 'module' });
       this.worker.onmessage = (e) => this.receive(e.data);
       this.worker.onerror = (e) => {
         if (!this.readySeen) {
@@ -352,7 +364,7 @@ export class Engine {
     this.mode = 'page';
     if (this.worker) this.worker.terminate();
     this.worker = null;
-    const { SimHost } = await import('./host.js?v=202612222342');
+    const { SimHost } = await import('./host.js?v=202612230033');
     this.host = new SimHost((m) => this.receive(m));
     const replay = [...this.early, ...this.queue];
     this.queue = [];

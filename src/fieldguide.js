@@ -2,11 +2,12 @@
 // name, what it eats, where it lives, whether it is rising or falling, and a
 // line of its recent numbers. Plates are kept and updated in place (their
 // portraits are drawn once), and reordered as the species rise and fall.
-import { portrait } from './scene-gl.js?v=202612222342';
-import { tint } from './color.js?v=202612222342';
-import { HAB_NAMES } from './terrain.js?v=202612222342';
+import { portrait } from './scene-gl.js?v=202612230033';
+import { giftAnimal } from './gift-fx.js?v=202612230033';
+import { tint } from './color.js?v=202612230033';
+import { HAB_NAMES } from './terrain.js?v=202612230033';
 
-import { guildWord } from './sim.js?v=202612222342';
+import { guildWord, GIFTS } from './sim.js?v=202612230033';
 
 export class FieldGuide {
   constructor(list, { onHover, onClick, onCount }) {
@@ -120,10 +121,10 @@ export class FieldGuide {
       const then = ser.length > 12 ? ser[ser.length - 12] : 0;
       const trend = then > 0 && s.count > then * 1.3 ? ' · <span class="trend-up">rising</span>' : then > 0 && s.count < then * 0.7 ? ' · <span class="trend-down">falling</span>' : '';
       const where = habitat.get(s.id);
-      const key = `${guildWord(s.diet, s.mouth)}|${where}|${trend}|${s.plagueActive}|${s.invader}`;
+      const key = `${guildWord(s.diet, s.mouth)}|${where}|${trend}|${s.plagueActive}|${s.invader}|${s.gift}`;
       if (key !== p.key) {
         p.key = key;
-        p.meta.innerHTML = `${s.invader ? 'invader · ' : ''}${s.plagueActive ? '<span class="ill">plague</span> · ' : ''}${guildWord(s.diet, s.mouth)}${where ? ` · ${where}` : ''}${trend}`;
+        p.meta.innerHTML = `${s.invader ? 'invader · ' : ''}${s.plagueActive ? '<span class="ill">plague</span> · ' : ''}${guildWord(s.diet, s.mouth)}${s.gift ? ` · <b class="gift" title="Its gift: ${GIFTS[s.gift]}">${giftAnimal(s.id, s.gift)}</b>` : ''}${where ? ` · ${where}` : ''}${trend}`;
       }
       sparkline(p.spark, ser, tint(s.hue, 0.76, 0.11));
     }

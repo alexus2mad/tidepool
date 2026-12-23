@@ -11,7 +11,7 @@
 //
 // Hunting is played on the same clock: a hunter's jaws, the bend of its body
 // and the prey between its teeth all follow the moment on screen.
-import { fishLength, speciesLook, JOINTS } from './bodies.js?v=202612222342';
+import { fishLength, speciesLook, JOINTS } from './bodies.js?v=202612230033';
 
 const TAU = Math.PI * 2;
 const RING = 6; // snapshots remembered per creature
@@ -223,7 +223,7 @@ export class Motion {
 
   // Where the tip of a hunter's jaws is drawn: its head, swung by the bend of its body.
   mouth(h) {
-    const hx = Math.cos(h.angle), hy = Math.sin(h.angle), look = speciesLook(h.species), L = fishLength(h, look);
+    const hx = Math.cos(h.angle), hy = Math.sin(h.angle), look = speciesLook(h.species, h.gift), L = fishLength(h, look);
     const swing = (h.bend || 0) * 0.13 * Math.sin(-TAU * 0.06) * (look.nose > 0.5 ? 1 : -1) * L;
     return [h.x + hx * L * 0.435 + hy * swing, h.y + hy * L * 0.435 - hx * swing];
   }

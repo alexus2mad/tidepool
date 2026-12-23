@@ -62,6 +62,18 @@ Nobody programs these creatures' behaviour. The first cell can only steer toward
 
 **Defences.** Poison makes a creature hurt whoever eats or bites it (toxin resistance protects); armour turns away strikes and blunts bites. Both cost upkeep and armour slows, so defended and undefended prey can coexist. A creature can puff itself up, like a pufferfish: it then looks and counts half as big again, too big for a slightly bigger hunter to swallow (a swarm can still bite it), but it swims slowly and burns energy. Loose pebbles lie on the seabed: solid, and any creature can choose to pick one up, carry it and put it down anywhere, so walls and enclosures are possible. Hunters can see a neighbour's glow, so warning colours (and mimics) can evolve if hunters learn to shun glowing prey; at night a glow gives its owner away.
 
+**Gifts.** Now and then a small clutch is born with an inborn power taken from a real animal, usually one the sea lacks, and founds a species that has its body and keeps its power. The founders are also born with fitting instincts (an anglerfish lies in wait, dolphins keep together), which then evolve like the rest of the brain. Gifts work as reflexes and cost upkeep, and most need energy and a rest after use, so whether a gifted species lasts is up to the sea.
+
+| To escape | To hunt | Either |
+|---|---|---|
+| *Pistol shrimp*: a burst of bubbles startles hunters | *Anglerfish*: a light draws small prey | *Flatfish*: takes on the colours of the floor |
+| *Squid*: shoots away on a jet | *Lionfish*: spits venom that slows prey | *Electric eel*: stuns what bites it, numbs what it strikes |
+| *Octopus*: vanishes behind ink | *Gulper eel*: sucks prey in | *Jellyfish*: paralyses what touches its tentacles |
+| *Bristle worm*: leaves its tail in the jaws | *Dolphin*: finds the hidden by echo | |
+| *Hagfish*: chokes the jaws with slime | *Mantis shrimp*: a punch that stuns and cracks armour | |
+| *Sea turtle*: withdraws into its shell | *Swordfish*: strikes from farther away | |
+| *Flying fish*: leaps out of the water | | |
+
 **Lean times.** The bodies of the dead are meat, worth most to meat-eaters, and rot after a while. A starving creature's upkeep slows. Only hunger can turn a creature on its own kind: below a fifth of its energy, any creature, even a grazer, may eat a smaller member of its own kind if its brain says bite. A meal of its own kind is worth 60% as much and passes on its diseases.
 
 **Sex.** Broadcast spawning, as in most marine life: a creature "in the mood" is fertilised by a willing, fertile close relative within reach, and partners share the cost of the young. The child's brain is crossed over neuron by neuron, so a mutant breeding with a non-mutant passes on about half of its changes. Looking costs nothing: without a partner, it splits alone. Sexual species split only when part of the population can no longer interbreed with the rest.
@@ -183,12 +195,15 @@ src/
   render.js   the camera, the followed creature's marks and the chart frame (and the simpler
               picture for machines without WebGL2)
   scene-gl.js everything alive on the GPU: fish, plants, coral, vents, wakes, bloom, portraits
+  gift-fx.js  what gifts look like at work: bubbles, shocks, ink, slime, splashes
   shaders.js  its shaders: swimming bodies, light rays, sprites
   ocean-gl.js the sea floor and water: habitats, relief, surf, day and night
   color.js    species colours of equal perceived lightness
   bodies.js   creature bodies as jointed chains
   almanac.js  the sun and moon dial
   fieldguide.js the species plates
+  nature.js     what each gifted line is born knowing
+  gift-fx.js    gifts at work: ink, sparks, slime, splashes
   phone.js      phones: the strip of species, the card of the one you follow, sheets and swipes
   minimap.js  the whole sea at a glance
   charts.js   river, tree, trait drift, instincts, brain visualiser

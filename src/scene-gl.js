@@ -2,14 +2,15 @@
 // creatures, the plants that hide them, light, and a last pass that adds bloom
 // and the bend of moving water. What matters for smoothness is that every layer
 // is worked out afresh for the exact moment of the frame.
-import { OceanGL } from './ocean-gl.js?v=202612222342';
-import { Bodies, speciesLook, drawPortrait, fishLength } from './bodies.js?v=202612222342';
-import { tintRGB } from './color.js?v=202612222342';
-import { ease } from './motion.js?v=202612222342';
+import { OceanGL } from './ocean-gl.js?v=202612230033';
+import { Bodies, speciesLook, drawPortrait, fishLength } from './bodies.js?v=202612230033';
+import { tintRGB } from './color.js?v=202612230033';
+import { GIFT_FX, STAYS, giftMoment } from './gift-fx.js?v=202612230033';
+import { ease } from './motion.js?v=202612230033';
 import {
-  QUAD_VS, SLOPE_FS, RAYS_VS, RAYS_FS, RAYS_N, FISH_VS, FISH_FS, BLADE_VS, BLADE_FS, SPRITE_VS, SPRITE_FS,
+  QUAD_VS, SLOPE_FS, RAYS_VS, RAYS_FS, RAYS_N, FISH_VS, FISH_FS, ANIMAL_VS, ANIMAL_FS, BLADE_VS, BLADE_FS, SPRITE_VS, SPRITE_FS,
   WAKE_FADE_FS, SPLAT_VS, SPLAT_FS, BLUR_DOWN_FS, BLUR_UP_FS, FINISH_FS,
-} from './shaders.js?v=202612222342';
+} from './shaders.js?v=202612230033';
 
 const TAU = Math.PI * 2;
 const HAB_SEAGRASS = 2;
@@ -44,9 +45,10 @@ function program(gl, vs, fs) {
 // ---------------------------------------------------------------- creatures
 const FISH_FLOATS = 48;
 const FISH_ATTRS = ['aS0', 'aS1', 'aS2', 'aS3', 'aForm', 'aLook', 'aBase', 'aMark', 'aState', 'aMore', 'aHunt', 'aWear'];
+const ANIMAL_FLOATS = FISH_FLOATS + 4; // (and aGift)
 
 // the shared mesh: fins first, so the body covers their roots
-function fishMesh() {
+function fishMesh(limbs) {
   const v = [], idx = [];
   const grid = (part, nu, nv, side) => {
     const base = v.length / 4;
@@ -58,20 +60,26 @@ function fishMesh() {
       }
     }
   };
-  for (const side of [1, -1]) grid(3, 4, 4, side);
-  for (const side of [1, -1]) grid(2, 6, 6, side);
+  if (limbs) for (let k = 9; k >= 0; k--) grid(4, 16, 2, k);
+  for (const side of [1, -1]) grid(3, limbs ? 6 : 4, limbs ? 8 : 4, side);
+  for (const side of [1, -1]) grid(2, limbs ? 8 : 6, limbs ? 12 : 6, side);
   grid(1, 8, 8, 0);
-  grid(0, 28, 4, 0);
+  grid(0, limbs ? 56 : 28, limbs ? 8 : 4, 0);
+  if (limbs) for (let k = 0; k < 6; k++) grid(5, 12, 2, k);
   return { v: new Float32Array(v), idx: new Uint16Array(idx) };
 }
 
 export class FishLayer {
-  constructor(gl) {
+  // limbs: the layer for species with a gift, which have shapes of their own
+  constructor(gl, limbs = false) {
     this.gl = gl;
-    this.prog = program(gl, FISH_VS, FISH_FS);
-    this.data = new Float32Array(FISH_FLOATS * 256);
+    this.floats = limbs ? ANIMAL_FLOATS : FISH_FLOATS;
+    this.prog = program(gl, limbs ? ANIMAL_VS : FISH_VS, limbs ? ANIMAL_FS : FISH_FS);
+    this.data = new Float32Array(this.floats * (limbs ? 32 : 256));
     this.n = 0;
-    const mesh = fishMesh();
+    this.below = 0; // of the gifted: how many lie under the other fish (the dead, and prey in jaws)
+    this.gifted = limbs ? null : new FishLayer(gl, true);
+    const mesh = fishMesh(limbs);
     this.count = mesh.idx.length;
     this.vao = gl.createVertexArray();
     gl.bindVertexArray(this.vao);
@@ -84,27 +92,37 @@ export class FishLayer {
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.idx, gl.STATIC_DRAW);
     this.buf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buf);
-    FISH_ATTRS.forEach((name, i) => {
-      const a = this.prog.at(name);
-      if (a < 0) return;
+    this.at = (limbs ? [...FISH_ATTRS, 'aGift'] : FISH_ATTRS).map((name) => this.prog.at(name));
+    for (const a of this.at) {
+      if (a < 0) continue;
       gl.enableVertexAttribArray(a);
-      gl.vertexAttribPointer(a, 4, gl.FLOAT, false, FISH_FLOATS * 4, i * 16);
       gl.vertexAttribDivisor(a, 1);
-    });
+    }
+    this.from(0);
     gl.bindVertexArray(null);
   }
+  // read the instances from the nth on
+  from(n) {
+    const gl = this.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.buf);
+    this.at.forEach((a, i) => {
+      if (a >= 0) gl.vertexAttribPointer(a, 4, gl.FLOAT, false, this.floats * 4, n * this.floats * 4 + i * 16);
+    });
+  }
   clear() {
-    this.n = 0;
+    this.n = this.below = 0;
+    if (this.gifted) this.gifted.clear();
   }
   // sp: seven joints in world px; map them with (x - ox) * k + px
   add(sp, k, ox, oy, px, py, r, c, look, hue, alpha, time) {
-    if ((this.n + 1) * FISH_FLOATS > this.data.length) {
+    if (look.form && this.gifted) return this.gifted.add(sp, k, ox, oy, px, py, r, c, look, hue, alpha, time);
+    if ((this.n + 1) * this.floats > this.data.length) {
       const d = new Float32Array(this.data.length * 2);
       d.set(this.data);
       this.data = d;
     }
     const D = this.data;
-    let o = this.n++ * FISH_FLOATS;
+    let o = this.n++ * this.floats;
     for (let i = 0; i < 7; i++) {
       D[o++] = (sp[2 * i] - ox) * k + px;
       D[o++] = (sp[2 * i + 1] - oy) * k + py;
@@ -124,6 +142,21 @@ export class FishLayer {
     const base = tintRGB(hue, 0.75 - 0.08 * diet, 0.115 + 0.035 * diet);
     const dark = look.pattern === 3 || look.nose > 0.72;
     const mark = tintRGB(hue + look.mark, dark ? 0.93 : 0.45, dark ? 0.05 : 0.1);
+    if (look.form) {
+      // half the species' colour, half the animal's own
+      for (let i = 0; i < 3; i++) {
+        base[i] += (look.skin[i] - base[i]) * 0.55;
+        mark[i] = mark[i] * (dark ? 0.12 : 0.3) + look.spot[i] * (dark ? 0.88 : 0.7);
+      }
+    }
+    if (c.blend > 0.01) {
+      // camouflage: body and markings take on the colours of the floor below
+      const f = FLOOR[c.floor] || FLOOR[1], q = 0.88 * c.blend;
+      for (let i = 0; i < 3; i++) {
+        base[i] += (f[i] - base[i]) * q;
+        mark[i] += (f[i] * 0.78 - mark[i]) * q;
+      }
+    }
     D[o++] = base[0];
     D[o++] = base[1];
     D[o++] = base[2];
@@ -149,20 +182,45 @@ export class FishLayer {
     D[o++] = c.marks || 0;
     D[o++] = c.limp || 0;
     D[o++] = c.isBody ? c.left : 2 + seed;
+    if (this.floats === FISH_FLOATS) return;
+    D[o++] = look.form;
+    D[o++] = c.act || 0;
+    D[o++] = look.other;
+    D[o++] = c.angle || 0;
+    if (c.isBody || c.grip) this.below = this.n;
   }
   upload() {
+    if (this.gifted && this.gifted.n) this.gifted.upload();
+    if (!this.n) return;
     const gl = this.gl;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buf);
-    gl.bufferData(gl.ARRAY_BUFFER, this.data.subarray(0, this.n * FISH_FLOATS), gl.DYNAMIC_DRAW);
+    gl.bufferData(gl.ARRAY_BUFFER, this.data.subarray(0, this.n * this.floats), gl.DYNAMIC_DRAW);
   }
-  draw(shadow) {
-    if (!this.n) return;
+  draw(shadow, first = 0, end = this.n) {
+    if (end <= first) return;
     const gl = this.gl;
     gl.uniform1f(this.prog.u.uShadow, shadow);
     gl.bindVertexArray(this.vao);
-    gl.drawElementsInstanced(gl.TRIANGLES, this.count, gl.UNSIGNED_SHORT, 0, this.n);
+    if (this.first !== first) this.from((this.first = first));
+    gl.drawElementsInstanced(gl.TRIANGLES, this.count, gl.UNSIGNED_SHORT, 0, end - first);
+  }
+  // Shadows, then everyone. begin(prog) sets a program up with the view's uniforms.
+  swim(begin, shadow) {
+    const g = this.gifted;
+    if (shadow > 0) {
+      if (g.n) begin(g.prog), g.draw(shadow);
+      begin(this.prog);
+      this.draw(shadow);
+    }
+    if (g.below) begin(g.prog), g.draw(0, 0, g.below);
+    if (this.n && (g.below || !(shadow > 0))) begin(this.prog);
+    this.draw(0);
+    if (g.n > g.below) begin(g.prog), g.draw(0, g.below, g.n);
   }
 }
+
+// what camouflage copies, by habitat (terrain.js HAB)
+const FLOOR = [[0.2, 0.3, 0.36], [0.7, 0.66, 0.5], [0.34, 0.47, 0.27], [0.6, 0.5, 0.42], [0.42, 0.44, 0.4], [0.4, 0.4, 0.2], [0.46, 0.42, 0.33], [0.4, 0.42, 0.3], [0.42, 0.42, 0.4]];
 
 // ---------------------------------------------------------------- plants
 class BladeLayer {
@@ -542,9 +600,7 @@ export class SceneGL {
     this.common(this.P.sprite, s);
     this.halo.draw();
     this.fish.upload();
-    this.common(this.fish.prog, s);
-    if (z > 0.5) this.fish.draw(Math.min(1, (z - 0.5) * 1.5) * (0.45 + 0.55 * s.light));
-    this.fish.draw(0);
+    this.fish.swim((p) => this.common(p, s), z > 0.5 ? Math.min(1, (z - 0.5) * 1.5) * (0.45 + 0.55 * s.light) : 0);
     this.coral(w, X, Y, z, s);
     this.common(this.P.sprite, s);
     this.mid.draw();
@@ -682,8 +738,13 @@ export class SceneGL {
     const put = (c, ghost) => {
       const x = X(c.x), y = Y(c.y), r0 = c.radius * z;
       if (!on(x, y, r0 * 6 + 8)) return;
-      const lk = speciesLook(c.species), L = fishLength(c, lk);
-      const joints = this.bodies.spine(c, L);
+      // (a body is what it was in life)
+      if (c.isBody && c.gift === undefined) c.gift = w.species.get(c.species)?.gift;
+      const lk = speciesLook(c.species, c.gift), L = fishLength(c, lk);
+      if (lk.form) c.act = (c.act || 0) + ((c.shelled || c.air ? 1 : 0) - (c.act || 0)) * ease(dt, c.air || c.shelled ? 0.1 : 0.22);
+      // (without its tail it is shorter; the new one grows slowly)
+      c.stub = (c.stub || 0) + ((c.docked && !c.isBody ? 1 : 0) - (c.stub || 0)) * ease(dt, c.docked ? 0.12 : 1.5);
+      const joints = this.bodies.spine(c, L * (1 - 0.24 * c.stub));
       if (c === sel) (c.mid = c.mid || {}), (c.mid.x = joints[6]), (c.mid.y = joints[7]), (c.mid.r = L * 0.5);
       const m = c.m || (c.m = {});
       // pointing at a species lets the others fade back
@@ -694,9 +755,12 @@ export class SceneGL {
       c.puff = (c.puff || 0) + ((c.puffed ? 1 : 0) - (c.puff || 0)) * ease(dt, 0.16);
       const sp = w.species.get(c.species), hue = sp ? sp.hue : 0;
       c.eyes = sp ? sp.eyes : 0;
-      const alpha = m.dim * m.hid * (c.fade ?? 1);
+      c.blend = (c.blend || 0) + ((c.isBody ? 0 : c.mask || 0) - (c.blend || 0)) * ease(dt, 0.3);
+      if (c.blend > 0.01 && w.terrain && (c.floor === undefined || (w.tick + c.id) % 8 < 1)) c.floor = w.terrainCell(c.x, c.y)?.hab;
+      // (the one you follow stays easier to make out)
+      const alpha = m.dim * m.hid * (c.fade ?? 1) * (1 - (c === sel ? 0.25 : 0.55) * c.blend) * (c.inked && c !== sel ? 0.75 : 1);
       // from far away they are drawn a little larger than life, or they would vanish
-      const small = Math.max(1, 1.95 / r0);
+      const small = Math.max(1, 1.95 / r0) * (c.air ? 1 + 0.14 * c.act : 1); // (and nearer to us when it leaps)
       fish.add(joints, z * small, c.x, c.y, x, y, r0 * small, c, lk, hue, alpha, time);
       const glow = (c.glow || 0) * m.dim;
       if (glow > 0.08) {
@@ -704,6 +768,19 @@ export class SceneGL {
         this.halo.add(GLOW, x, y, R, R, 0, r, g, b, (0.16 + 0.26 * night) * glow * (c.fade ?? 1), 1);
       }
       if (ghost || !m.sx) return;
+      c.lit = (c.lit || 0) + ((c.luring ? 1 : 0) - (c.lit || 0)) * ease(dt, 0.6);
+      if (c.lit > 0.02 && r0 > 1.5) {
+        // a lure: a small warm light on a thread before its mouth, swaying and breathing
+        const sway = Math.sin(time * 1.3 + lk.nose * 6.28) * 0.35, ca = Math.cos(c.angle + sway * 0.5), sa = Math.sin(c.angle + sway * 0.5);
+        const nx = X(joints[0]), ny = Y(joints[1]), lx = nx + ca * r0 * 0.95, ly = ny + sa * r0 * 0.95, breathe = 0.8 + 0.2 * Math.sin(time * 1.9 + c.id * 2), q = c.lit * m.dim * breathe;
+        this.halo.add(GLOW, lx, ly, r0 * (1.1 + 0.5 * night) + 3, r0 * (1.1 + 0.5 * night) + 3, 0, 1, 0.86, 0.52, (0.22 + 0.16 * night) * q, 1);
+        O.add(MOTE, lx, ly, Math.max(0.9, r0 * 0.13), Math.max(0.9, r0 * 0.13), 0, 1, 0.95, 0.75, 0.95 * q, 0.9);
+      }
+      if (c.venom && r0 > 2) for (let k = 0; k < 3; k++) {
+        // venom at work: a thin green trace in the water
+        const age = (time * 0.55 + k / 3 + c.id * 0.37) % 1;
+        O.add(CLOUD, x - Math.cos(c.angle) * age * r0 * 2.2, y - Math.sin(c.angle) * age * r0 * 2.2, r0 * (0.4 + 0.7 * age), r0 * (0.35 + 0.6 * age), k * 2, 0.55, 0.78, 0.28, 0.2 * Math.sin(Math.PI * age) * m.dim, 0, k * 5);
+      }
       const vx = m.sx.v * z, vy = m.sy.v * z, v = Math.hypot(vx, vy);
       const push = c.strike === 2 ? 1.5 : 0.75; // (a lunge shoves the water aside)
       if (r0 > 1.6 && v > 8) this.splat(x, y, r0 * 2.6 + 3, vx * dt * push, vy * dt * push);
@@ -764,24 +841,45 @@ export class SceneGL {
     const O = this.over, z = s.zoom, M = this.moments || (this.moments = []), known = this.known || (this.known = new Set());
     const play = w.motion.play ?? w.tick, rate = w.motion.rate || 0.06;
     for (const e of w.strikes) {
-      const key = e.tick * 1e7 + e.by * 8 + e.kind.length;
+      // (a blow and the bite after it can share a tick, a hunter and a prey)
+      const key = `${e.tick} ${e.by} ${e.of} ${e.kind}`;
       if (known.has(key) || play < e.tick) continue;
       known.add(key);
       if (known.size > 600) this.known = new Set([...known].slice(-300));
       if (play - e.tick > rate * 400 || M.length > 40 || !on(X(e.x), Y(e.y), 80)) continue;
       const c = w.byId.get(e.of) || w.byId.get(e.by), sp = w.species.get(e.sp);
-      M.push({ ...e, x: c ? c.x : e.x, y: c ? c.y : e.y, t: 0, hue: sp ? sp.hue : 0 });
+      const goes = c && !STAYS.has(e.kind);
+      if (e.kind === 'leap') (this.fliers || (this.fliers = [])).push({ id: e.by, r: e.r, t: 0, up: false });
+      M.push({ ...e, x: goes ? c.x : e.x, y: goes ? c.y : e.y, x0: e.x, y0: e.y, t: 0, hue: sp ? sp.hue : 0 });
     }
+    if (this.fliers && this.fliers.length) this.fliers = this.fliers.filter((f) => {
+      // what leapt out comes down again
+      const c = w.byId.get(f.id);
+      f.t += dt;
+      if (!c || f.t > 20) return false;
+      if (c.air) f.up = true;
+      if (c.air || (!f.up && f.t < 1)) return true;
+      if (f.up) M.push({ kind: 'land', tick: w.tick, by: f.id, of: f.id, r: f.r, a: c.angle, x: c.x, y: c.y, x0: c.x, y0: c.y, t: 0, hue: 0 });
+      return false;
+    });
     let n = 0;
     for (const e of M) {
       e.t += dt;
-      const life = 1.15, t = e.t / life;
+      const life = GIFT_FX[e.kind] || 1.15, t = e.t / life;
       if (t >= 1) continue;
       M[n++] = e;
+      if (e.kind === 'shock') {
+        const c = w.byId.get(e.by); // (it goes along with its owner)
+        if (c) (e.x = c.x), (e.y = c.y);
+      }
       const r = e.r * z, x = X(e.x), y = Y(e.y), hx = Math.cos(e.a), hy = Math.sin(e.a), out = 1 - (1 - t) ** 3;
       if (r < 1.4 || !on(x, y, r * 5)) continue;
       const near = Math.min(1, (r - 1.4) / 2.5), seed = (e.tick + e.of) % 997;
       if (e.t < 0.1 && e.kind !== 'miss') this.splat(x, y, r * 2 + 3, -hx * dt * 60 * z, -hy * dt * 60 * z);
+      if (GIFT_FX[e.kind]) {
+        giftMoment(this, w, e, t, r, x, y, hx, hy, out, near, seed, X, Y);
+        if (e.kind !== 'tail') continue;
+      }
       const torn = e.kind === 'bite' || e.kind === 'graze' || e.kind === 'seize' ? 1 : e.kind === 'free' ? 0.7 : e.kind === 'thrash' ? 0.4 : 0;
       if (torn) {
         for (let k = 0; k < 2; k++) {
@@ -965,6 +1063,11 @@ export function portrait(canvas, sp, opts) {
 // Species portraits are drawn by the same shaders in one small shared canvas,
 // then copied: the fish in the guide is the fish in the sea.
 let studio = null;
+// by form: length and height of the frame (in body lengths and radii), and where the nose goes
+const PORTRAIT = {
+  1: [1.15, 1.7, 0.52], 2: [1.35, 3.4, 0.6], 3: [1.55, 3.6, 0.7], 4: [1.45, 2.6, 0.66], 5: [1.7, 3, 0.52], 6: [1.3, 3, 0.58], 7: [1.35, 3, 0.6], 8: [1.6, 4.2, 0.62], 9: [2, 2.9, 0.42],
+  10: [1.12, 1.9, 0.52], 11: [1.25, 1.6, 0.48], 12: [1.75, 3, 0.78], 13: [1.7, 3, 0.5], 14: [1.2, 1.4, 0.5], 15: [1.35, 4, 0.56], 16: [1.25, 3, 0.57], 17: [1.4, 3, 0.62],
+};
 function glPortrait(canvas, sp, opts = {}) {
   if (studio === false) return false;
   const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -990,15 +1093,17 @@ function glPortrait(canvas, sp, opts = {}) {
       cv.width = Math.max(cv.width, w);
       cv.height = Math.max(cv.height, h);
     }
-    const look = speciesLook(sp.id), diet = opts.diet ?? sp.diet ?? 0;
+    const look = speciesLook(sp.id, sp.gift), diet = opts.diet ?? sp.diet ?? 0;
     const c = {
       genome: { diet }, radius: opts.size ?? 3, phase: opts.phase ?? 1.2, effort: opts.effort ?? 0.42, glow: opts.glow ?? 0, energy: 0.9, cap: 1,
       poison: opts.poison ?? 0, armour: opts.armour ?? 0, sick: opts.sick ?? 0, eyes: sp.eyes ?? 0, parasites: 0,
     };
-    const L = fishLength(c, look), k = Math.min((w * 0.9) / (L * 1.42), (h * 0.86) / (c.radius * 2.9));
-    const a = opts.angle ?? -0.1, ca = Math.cos(a), sa = Math.sin(a), pts = new Float32Array(14);
+    // (some are broader than a fish, or trail long arms)
+    const F = PORTRAIT[look.form] || [1.42, 2.9, 0.62];
+    const L = fishLength(c, look), k = Math.min((w * 0.9) / (L * F[0]), (h * 0.86) / (c.radius * F[1]));
+    const a = (c.angle = opts.angle ?? -0.1), ca = Math.cos(a), sa = Math.sin(a), pts = new Float32Array(14);
     for (let i = 0; i < 7; i++) {
-      const d = (0.62 - i / 6) * L;
+      const d = (F[2] - i / 6) * L;
       pts[2 * i] = ca * d;
       pts[2 * i + 1] = sa * d + Math.sin(i * 0.5) * L * 0.012;
     }
@@ -1011,8 +1116,8 @@ function glPortrait(canvas, sp, opts = {}) {
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     fish.upload();
-    const u = fish.prog.u;
-    gl.useProgram(fish.prog.p);
+    const layer = look.form ? fish.gifted : fish, u = layer.prog.u;
+    gl.useProgram(layer.prog.p);
     gl.uniform2f(u.uView, w, h);
     gl.uniform3f(u.uCam, 0, 0, 1);
     gl.uniform2f(u.uCenter, 0, 0);
@@ -1025,7 +1130,7 @@ function glPortrait(canvas, sp, opts = {}) {
       gl.bindTexture(gl.TEXTURE_2D, t);
       gl.uniform1i(loc, i);
     });
-    fish.draw(0);
+    layer.draw(0);
     if (canvas.width !== w || canvas.height !== h) {
       canvas.width = w;
       canvas.height = h;

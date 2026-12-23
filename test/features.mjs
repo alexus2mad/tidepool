@@ -5,7 +5,9 @@ import { SimHost } from '../src/host.js';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { World, genomeToDNA, dnaToGenome, randomGenome, physiology } from '../src/sim.js';
+import { instil } from '../src/nature.js';
+import { probe } from '../src/probe.js';
+import { World, GIFT, genomeToDNA, dnaToGenome, randomGenome, physiology } from '../src/sim.js';
 import { think, migrateWeights, outputBiasIndex, DEFAULT_BIAS, N_IN, N_HID, N_OUT, OUT, V2_INPUTS } from '../src/brain.js';
 import { mulberry32 } from '../src/rng.js';
 import { F_CELL } from '../src/fields.js';
@@ -678,6 +680,151 @@ part('food chain', () => {
   H5.select(late.id, 7, late.species);
   const near = H5.selectedDetail();
   check('chosen just as it died: one of its kind is followed instead', !near.gone && near.heir === 'kin' && H5.selN === 7);
+}
+});
+
+part('gifts', () => {
+// 25d. rare inborn powers
+{
+  const still = (g) => (g.w.fill(0), (g.w[outputBiasIndex(OUT.thrust)] = -5), (g.w[outputBiasIndex(OUT.bite)] = 5), Object.assign(g, { tox: 1, sexual: 0, sense: 140 }));
+  const sea = (seed) => basin(seed, { environment: false, minPop: 0, vents: 0, whaleFalls: false, satiety: 2, strikeSure: 1, confusion: false }, { empty: true });
+  const pair = (seed, gift, hunterGift = 0, gap = 20, sizes = [7, 5]) => {
+    const P = sea(seed);
+    const hunter = P.spawnCreature(still(Object.assign(randomGenome(P.rng), { size: sizes[0], diet: 1, gift: hunterGift })), { x: 600, y: 600, angle: 0 });
+    const prey = P.spawnCreature(still(Object.assign(randomGenome(P.rng), { size: sizes[1], diet: 0, gift })), { x: 600 + gap, y: 600, angle: 1.4 });
+    hunter.energy = hunter.cap * 0.4;
+    prey.energy = prey.cap * 0.8;
+    return { P, hunter, prey };
+  };
+  const run = (n, seed, gift, hg, gap, sizes, ticks = 60) => {
+    const out = { held: 0, first: null, n };
+    for (let i = 0; i < n; i++) {
+      const { P, hunter, prey } = pair(seed + i, gift, hg, gap, sizes);
+      let held = false;
+      for (let t = 0; t < ticks; t++) {
+        P.step();
+        if (prey.heldBy) held = true;
+        if (hunter.fx.stun) out.stunned = (out.stunned || 0) + 1;
+        if (hunter.fx.spook) out.spooked = (out.spooked || 0) + 1;
+        if (prey.fx.stun && !out.first) out.first = 'numb';
+      }
+      if (held) out.held++;
+    }
+    return out;
+  };
+  const plain = run(24, 700, 0), bub = run(24, 700, GIFT.bubbles), sh = run(24, 700, GIFT.shock);
+  check('a burst of bubbles startles a hunter about to strike', bub.spooked > 0 && bub.held < plain.held * 0.6, `caught ${bub.held}/24, without it ${plain.held}/24`);
+  check('whoever bites a shocker is stunned and lets go', sh.stunned > 0 && sh.held < plain.held * 0.3, `caught ${sh.held}/24`);
+  // camouflage: from how far is it seen?
+  const { P, hunter, prey } = pair(740, GIFT.mask, 0, 45);
+  P.terrain.habAt = () => 1; // sand
+  hunter.genome.w[outputBiasIndex(OUT.bite)] = -5;
+  P.step();
+  P.step();
+  const saw = hunter.seePrey === prey;
+  for (let i = 0; i < 60; i++) P.step();
+  check('camouflaged, a still creature drops out of sight', saw && prey.fx.mask === 1 && hunter.seePrey !== prey, `visibility ${prey.vis.toFixed(2)}`);
+  // hunters
+  const zap = run(8, 760, 0, GIFT.shock);
+  check('a hunter with a shock numbs its prey before it lunges', zap.first === 'numb');
+  const V = pair(770, 0, GIFT.venom, 48);
+  for (let i = 0; i < 700 && !V.prey.fx.venom; i++) V.P.step(), (V.hunter.x = 600), (V.hunter.y = V.prey.y), (V.hunter.angle = 0), (V.prey.x = 648);
+  const e0 = V.prey.fx.venom;
+  check('venom is spat from a distance, and slows its prey', e0 > 0 && V.prey.alive && !V.prey.heldBy);
+  const L = pair(780, 0, GIFT.lure, 70);
+  L.prey.genome.w[outputBiasIndex(OUT.thrust)] = -5;
+  L.hunter.genome.w[outputBiasIndex(OUT.bite)] = -5;
+  const d0 = 70;
+  for (let i = 0; i < 80; i++) L.P.step();
+  check('a lure draws small prey nearer', Math.hypot(L.prey.x - L.hunter.x, L.prey.y - L.hunter.y) < d0 - 12, `from 70 to ${Math.hypot(L.prey.x - L.hunter.x, L.prey.y - L.hunter.y).toFixed(0)} px`);
+  for (let i = 0; i < 120; i++) L.P.step();
+  check('and loses its charm after a while', L.prey.fx.lureRest > L.P.tick);
+  const jet = run(24, 840, GIFT.jet), tail = pair(860, GIFT.tail);
+  check('a jet carries prey out of a strike', jet.held < 16, `caught ${jet.held}/24`);
+  const had = tail.prey.energy, hungry = tail.hunter.gut;
+  for (let i = 0; i < 60 && !tail.prey.fx.giftAt; i++) tail.P.step();
+  check('a tail left in the jaws saves its owner', tail.prey.fx.giftAt > 0 && tail.prey.alive && !tail.prey.heldBy && tail.hunter.gut > hungry && tail.prey.energy < had && tail.hunter.gut - hungry < had - tail.prey.energy);
+  const reach = (hg) => {
+    const { P: Q, hunter: h, prey: q } = pair(870, 0, hg, 20);
+    for (let i = 0; i < 40 && !(h.hunt && h.hunt.phase === 2); i++) Q.step();
+    const x = q.x;
+    Q.step();
+    return q.x - x;
+  };
+  check('suction draws prey to the mouth', reach(GIFT.suction) < reach(0) - 0.5);
+  const E = pair(880, GIFT.mask, GIFT.echo, 45);
+  E.P.terrain.habAt = () => 1;
+  E.hunter.genome.w[outputBiasIndex(OUT.bite)] = -5;
+  for (let i = 0; i < 60; i++) E.P.step();
+  check('echoes find the camouflaged', E.prey.fx.mask === 1 && E.hunter.seePrey === E.prey);
+  const ink = run(24, 900, GIFT.ink), slime = run(24, 920, GIFT.slime), shell = run(24, 940, GIFT.shell), leap = run(24, 960, GIFT.leap), veil = run(24, 980, GIFT.sting, 0, 16);
+  check('ink, slime, a shell, a leap and a stinging veil each save prey', [ink, slime, shell, leap, veil].every((r) => r.held < 16), `caught of 24: ${[ink, slime, shell, leap, veil].map((r) => r.held).join(', ')}`);
+  const armoured = (hg) => {
+    let n = 0;
+    for (let i = 0; i < 24; i++) {
+      const { P: Q, prey: q } = pair(1000 + i, 0, hg);
+      Q.opts.strikeSure = 0.6;
+      q.genome.armour = 1;
+      for (let k = 0; k < 40 && !q.heldBy; k++) Q.step();
+      if (q.heldBy) n++;
+    }
+    return n;
+  };
+  const a0 = armoured(0), a1 = armoured(GIFT.punch);
+  check('a punch cracks armour', a1 > a0, `caught ${a1}/24, without it ${a0}/24`);
+  const far = (hg) => run(16, 1040, 0, hg, 36).held;
+  check('a spear lunge strikes from farther away', far(GIFT.spear) > far(0), `caught ${far(GIFT.spear)}/16, without it ${far(0)}/16`);
+  // heredity, DNA, saves
+  const G = sea(790), a = G.spawnCreature(Object.assign(randomGenome(G.rng), { gift: GIFT.venom, diet: 0.9 }), { x: 500, y: 500 });
+  a.energy = a.cap;
+  for (let i = 0; i < 9; i++) (a.energy = a.cap), G.reproduce(a);
+  check('gifts are inherited and travel in DNA', G.creatures.at(-1).genome.gift === GIFT.venom && dnaToGenome(genomeToDNA(a.genome)).genome.gift === GIFT.venom);
+  const odds = (diet) => {
+    const Q = sea(800 + diet * 10), m = Q.spawnCreature(Object.assign(randomGenome(Q.rng), { diet }), { x: 500, y: 500 });
+    let n = 0, apart = 0;
+    for (let i = 0; i < 3000; i++) {
+      m.energy = m.cap;
+      Q.reproduce(m);
+      const young = Q.creatures.splice(1), k = young[0];
+      if (k.genome.gift) n++, young.length === 8 && young.every((y) => y.species === k.species && y.genome.gift === k.genome.gift) && k.species !== m.species && apart++;
+    }
+    return [n, apart];
+  };
+  const [g1, s1] = odds(0.1), [g2, s2] = odds(0.9);
+  check('a gift is rare, commoner among hunters, and founds a species with a clutch', g1 > 4 && g1 < 40 && g2 > g1 && g2 < 90 && s1 === g1 && s2 === g2, `${g1} and ${g2} of 3000`);
+  const born = (gift, diet) => {
+    const g = Object.assign(randomGenome(mulberry32(77)), { gift, diet });
+    g.w.fill(0);
+    const before = g.w.slice();
+    instil(g);
+    return { g, p: probe(g), changed: g.w.some((x, i) => x !== before[i]) };
+  };
+  const pace = (gift, set) => {
+    const { g } = born(gift, 0.8), inp = new Float32Array(N_IN), out = new Float32Array(N_OUT);
+    inp[22] = 1;
+    set?.(inp);
+    think(g.w, inp, new Float32Array(N_HID), out);
+    return out[OUT.thrust];
+  };
+  check('dolphins and squid keep together, octopuses keep apart', born(GIFT.echo, 0.8).p.align > 0.3 && born(GIFT.jet, 0).p.align > 0.3 && !(born(GIFT.ink, 0).p.align > 0.1));
+  check('hunters turn to prey, shoals from threats', born(GIFT.spear, 0.9).p.hunt > 0.5 && born(GIFT.jet, 0).p.flee > 0.5 && born(GIFT.leap, 0).p.flee > 0.5);
+  check('an anglerfish waits, a swordfish cruises, a flatfish freezes when hunted', pace(GIFT.lure) < -0.4 && pace(GIFT.spear) > 0.4 && pace(GIFT.mask, (i) => (i[13] = 0.8)) < pace(GIFT.mask) - 0.2);
+  check('every gift has its nature, and other brains are left alone', Object.values(GIFT).every((k) => born(k, 0.8).changed) && !born(0, 0.8).changed);
+  {
+    // what the sea has already is not given again
+    const Q = sea(830), m = Q.spawnCreature(Object.assign(randomGenome(Q.rng), { diet: 0.1 }), { x: 500, y: 500 }), got = [];
+    for (let i = 0; i < 12000 && Q.creatures.length < 400; i++) {
+      m.energy = m.cap;
+      Q.reproduce(m);
+      if (Q.creatures.at(-1).genome.gift) got.push(Q.creatures.at(-1).genome.gift);
+      Q.creatures = Q.creatures.filter((c) => c === m || c.genome.gift);
+    }
+    check('every new gift is one the sea lacks', got.length >= 10 && new Set(got).size === got.length, `${got.length} gifts`);
+  }
+  const { P: R1 } = pair(810, GIFT.bubbles, GIFT.venom, 50);
+  for (let i = 0; i < 150; i++) R1.step();
+  const R2 = World.deserialize(JSON.parse(JSON.stringify(R1.serialize())));
+  check('a gift in use is saved', R1.creatures.every((c, i) => { const d = R2.creatures[i]; return ['giftAt', 'stun', 'spook', 'venom', 'lureRest'].every((k) => (c.fx[k] > R1.tick || k !== 'giftAt' ? d.fx[k] === c.fx[k] : true)); }) && R1.creatures.some((c) => c.fx.giftAt > 0));
 }
 });
 

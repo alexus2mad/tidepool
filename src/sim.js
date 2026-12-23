@@ -1,10 +1,11 @@
 // tidepool — simulation core. Pure logic, no DOM: runs in the browser and in Node.
-import { mulberry32, gauss, f32ToB64, b64ToF32, quantToB64, b64ToQuant } from './rng.js?v=202612222342';
-import { think, transposeInputs, migrateWeights, N_IN, N_HID, N_OUT, N_WEIGHTS, IN, OUT, DEFAULT_BIAS, V2_INPUTS, V2_OUTPUTS, outputBiasIndex, N_BLOCKS, BLOCK_OF } from './brain.js?v=202612222342';
-import { makeSpeciesName } from './names.js?v=202612222342';
-import { probe, INSTINCT_THRESHOLD } from './probe.js?v=202612222342';
-import { Terrain, Flow, HAB } from './terrain.js?v=202612222342';
-import { Fields, F_CELL } from './fields.js?v=202612222342';
+import { mulberry32, gauss, f32ToB64, b64ToF32, quantToB64, b64ToQuant } from './rng.js?v=202612230033';
+import { think, transposeInputs, migrateWeights, N_IN, N_HID, N_OUT, N_WEIGHTS, IN, OUT, DEFAULT_BIAS, V2_INPUTS, V2_OUTPUTS, outputBiasIndex, N_BLOCKS, BLOCK_OF } from './brain.js?v=202612230033';
+import { instil } from './nature.js?v=202612230033';
+import { makeSpeciesName } from './names.js?v=202612230033';
+import { probe, INSTINCT_THRESHOLD } from './probe.js?v=202612230033';
+import { Terrain, Flow, HAB } from './terrain.js?v=202612230033';
+import { Fields, F_CELL } from './fields.js?v=202612230033';
 
 export const DEFAULTS = {
   width: 4800,
@@ -83,6 +84,7 @@ export const DEFAULTS = {
   keepGrowing: true, // a grown creature keeps putting a share of what it eats into its body (up to twice its adult size)
   longLife: true, // a creature that eats steadily ages more slowly
   shrink: true, // a starving body feeds on itself: it shrinks and burns the lost mass
+  gifts: true, // now and then a child is born with a gift (see GIFTS) and founds a species
   puffing: true, // a creature may puff itself up: too big to swallow for a while, but slow and costly
   pebbles: 380, // loose stones on the seabed: solid, and a creature may carry them
   blood: true, // the smell of blood: wounded or killed strangers nearby
@@ -278,6 +280,41 @@ const LONG_LIFE = 3; // eating steadily, a creature can live up to this many tim
 // creatures breed as soon as they pass 80%; a fixed 15% of every meal made
 // everyone grow big at once and whole populations starved: it is a gene now)
 // Defences
+// Gifts: rare inborn powers that mark out whole species. Each has its price.
+export const GIFTS = ['', 'bubble burst', 'camouflage', 'electric shock', 'glowing lure', 'venom spit', 'jet escape', 'tail decoy', 'suction gulp', 'echo sense', 'ink cloud', 'stinging veil', 'hammer punch', 'choking slime', 'shell', 'spear lunge', 'flying leap'];
+export const GIFT = { bubbles: 1, mask: 2, shock: 3, lure: 4, venom: 5, jet: 6, tail: 7, suction: 8, echo: 9, ink: 10, sting: 11, punch: 12, slime: 13, shell: 14, spear: 15, leap: 16 };
+const GIFT_RATE = 0.006; // births by a lone parent that bring a new gift
+const CLUTCH = 8; // born together with a new gift (a single newborn mostly dies by chance before it has young)
+const GIFT_KNOWN = 6; // a gift this many already have is not given anew
+const GIFT_RATE_MEAT = 0.016; // (hunters are few, and so are their young)
+const GIFT_APART = 1.5; // how far a gift sets its bearer apart (more than the species threshold)
+const GIFT_COST = 0.012; // upkeep of any gift, at size 3.4
+const BURST_COST = 0.05, BURST_REST = 480, BURST_SURE = 0.8; // bubbles: energy (of its capacity), ticks between bursts, share of hunters startled
+const SPOOK = 55; // ticks a startled hunter swims away
+const MASK_HIDE = 0.7; // camouflaged, it is seen from this much closer by
+const SHOCK_COST = 0.07, SHOCK_REST = 420, STUN = 75;
+const ZAP_STUN = 40, ZAP_R = 3.4; // a hunter's own shock: how long prey is numbed, and how far it reaches, in its radii
+const SPIT_R = 80, SPIT_COST = 0.04, SPIT_REST = 330, SPIT_HIT = 0.75;
+const JET_COST = 0.035, JET_REST = 300, JET = 3.2; // a jet: energy, rest, times top speed
+const TAIL_SHARE = 0.14, TAIL_REST = 1100; // a shed tail: this share of its reserves goes with it; ticks to grow another
+const SUCK = 1.1, SUCK_R = 4; // suction: px a tick, reaching this many of the hunter's radii
+const ECHO = 0.9; // with echoes, the best hidden are found from this share of full range
+const INK_COST = 0.05, INK_REST = 460, INK_TIME = 110, INK_HIDE = 0.2; // ticks hidden behind the ink, and from how near it is then seen
+const STING_COST = 0.02, STING_REST = 160, STING = 45, STING_R = 2.4; // a veil of tentacles: ticks of being stunned, reach in its radii
+const PUNCH_COST = 0.03, PUNCH_REST = 260, PUNCH_STUN = 50, CRACK = 400; // a punch: ticks until cracked armour is whole again
+const SLIME_COST = 0.05, SLIME_REST = 420, SLIME_CLOG = 260; // ticks until clogged jaws are clean
+const SHELL_TIME = 170, SHELL_REST = 260; // ticks it can stay withdrawn, and until it can hide again
+const SPEAR = 1.4, SPEAR_COST = 0.012; // reach and speed of a spear lunge, against a common one
+const LEAP_COST = 0.05, LEAP_REST = 420, AIR = 42, LEAP = 2.5; // ticks out of the water, times top speed
+const giftState = () => ({
+  giftAt: 0, // its gift is spent until this tick
+  stun: 0, spook: 0, spookX: 0, spookY: 0, // ticks of being stunned, or startled and swimming from there
+  mask: 0, // how well it blends in, 0..1
+  luring: false, lureT: 0, lureX: 0, lureY: 0, lured: 0, lureRest: 0, // its own light is lit; and drawn to another's
+  venom: 0, ink: 0, crack: 0, shell: 0, air: 0, // ticks left: weak with venom, behind ink, armour cracked, withdrawn, out of the water
+});
+const VENOM_TIME = 260, VENOM_SLOW = 0.6, VENOM_DRAIN = 0.0005; // spat venom: ticks, speed left, energy lost per tick (of its capacity)
+const LURE_R = 85, LURE_TIME = 90, LURE_REST = 700; // how far the light draws; how long until the curious lose interest, and for how long
 const PUFF_SIZE = 1.5; // puffed up, a creature counts (and looks) this much bigger
 const PUFF_COST = 0.003; // energy per tick of being puffed (times capacity)
 const PUFF_SLOW = 0.5; // and it swims this much slower
@@ -409,6 +446,7 @@ export function randomGenome(rng) {
     grow: 0.04,
     eyes: 0,
     mouth: rng(),
+    gift: 0,
     leak: new Float32Array(N_HID),
   };
 }
@@ -433,11 +471,11 @@ export function firstCellGenome(rng) {
   w[2 * N_IN + IN.toxinDir] = 2.0;
   w[outputBiasIndex(OUT.turn) + 1 + 2] = -1.0;
   // born by a hot vent, it is comfortable in warm water
-  return { w, size: 3.4, sense: 95, diet: 0.08, osc: 0.03 + rng() * 0.03, sexual: 0, imm: (rng() * 256) | 0, tOpt: 0.65, tWidth: 0.2, tox: 0, learn: 0, poison: 0, armour: 0, grow: 0.04, eyes: 0, mouth: 0.5, leak: new Float32Array(N_HID) };
+  return { w, size: 3.4, sense: 95, diet: 0.08, osc: 0.03 + rng() * 0.03, sexual: 0, imm: (rng() * 256) | 0, tOpt: 0.65, tWidth: 0.2, tox: 0, learn: 0, poison: 0, armour: 0, grow: 0.04, eyes: 0, mouth: 0.5, gift: 0, leak: new Float32Array(N_HID) };
 }
 
 export function cloneGenome(g) {
-  return { w: new Float32Array(g.w), size: g.size, sense: g.sense, diet: g.diet, osc: g.osc, sexual: g.sexual, imm: g.imm, tOpt: g.tOpt, tWidth: g.tWidth, tox: g.tox, learn: g.learn, poison: g.poison ?? 0, armour: g.armour ?? 0, grow: g.grow ?? 0.04, eyes: g.eyes ?? 0, mouth: g.mouth ?? 0.5, leak: g.leak ? Float32Array.from(g.leak) : new Float32Array(N_HID) };
+  return { w: new Float32Array(g.w), size: g.size, sense: g.sense, diet: g.diet, osc: g.osc, sexual: g.sexual, imm: g.imm, tOpt: g.tOpt, tWidth: g.tWidth, tox: g.tox, learn: g.learn, poison: g.poison ?? 0, armour: g.armour ?? 0, grow: g.grow ?? 0.04, eyes: g.eyes ?? 0, mouth: g.mouth ?? 0.5, gift: g.gift ?? 0, leak: g.leak ? Float32Array.from(g.leak) : new Float32Array(N_HID) };
 }
 
 export function mutate(g, rng, rate) {
@@ -513,6 +551,7 @@ export function crossover(a, b, rng, mode = 'blocks') {
     grow: either(a.grow ?? 0.04, b.grow ?? 0.04),
     eyes: either(a.eyes ?? 0, b.eyes ?? 0),
     mouth: either(a.mouth ?? 0.5, b.mouth ?? 0.5),
+    gift: (a.gift ?? 0) === (b.gift ?? 0) ? a.gift ?? 0 : either(a.gift ?? 0, b.gift ?? 0),
     leak: Float32Array.from({ length: N_HID }, (_, h) => {
       const la = a.leak ? a.leak[h] : 0, lb = b.leak ? b.leak[h] : 0;
       return pick ? (pick[h] ? lb : la) : (la + lb) / 2;
@@ -539,23 +578,23 @@ function quickDistance(a, b) {
   let s = 0;
   let n = 0;
   for (let i = 0; i < N_WEIGHTS; i += 3, n++) s += Math.abs(aw[i] - bw[i]);
-  return (s / (WREF / 3)) * 2.2 + leakDistance(a, b) + Math.abs(a.size - b.size) / 2.5 + Math.abs(a.sense - b.sense) / 70 + Math.abs(a.diet - b.diet) * 3 + Math.abs(a.tOpt - b.tOpt) * 2 + Math.abs(a.tox - b.tox) * 1.5 + Math.abs((a.poison ?? 0) - (b.poison ?? 0)) * 1.5 + Math.abs((a.armour ?? 0) - (b.armour ?? 0)) * 1.5 + Math.abs((a.eyes ?? 0) - (b.eyes ?? 0)) * 1.5 + Math.abs((a.mouth ?? 0.5) - (b.mouth ?? 0.5)) * 2;
+  return (s / (WREF / 3)) * 2.2 + leakDistance(a, b) + Math.abs(a.size - b.size) / 2.5 + Math.abs(a.sense - b.sense) / 70 + Math.abs(a.diet - b.diet) * 3 + Math.abs(a.tOpt - b.tOpt) * 2 + Math.abs(a.tox - b.tox) * 1.5 + Math.abs((a.poison ?? 0) - (b.poison ?? 0)) * 1.5 + Math.abs((a.armour ?? 0) - (b.armour ?? 0)) * 1.5 + Math.abs((a.eyes ?? 0) - (b.eyes ?? 0)) * 1.5 + Math.abs((a.mouth ?? 0.5) - (b.mouth ?? 0.5)) * 2 + ((a.gift ?? 0) !== (b.gift ?? 0) ? GIFT_APART : 0);
 }
 
 export function geneticDistance(a, b) {
   let s = 0;
   for (let i = 0; i < N_WEIGHTS; i++) s += Math.abs(a.w[i] - b.w[i]);
-  return (s / WREF) * 2.2 + leakDistance(a, b) + Math.abs(a.size - b.size) / 2.5 + Math.abs(a.sense - b.sense) / 70 + Math.abs(a.diet - b.diet) * 3 + Math.abs(a.tOpt - b.tOpt) * 2 + Math.abs(a.tox - b.tox) * 1.5 + Math.abs((a.poison ?? 0) - (b.poison ?? 0)) * 1.5 + Math.abs((a.armour ?? 0) - (b.armour ?? 0)) * 1.5 + Math.abs((a.eyes ?? 0) - (b.eyes ?? 0)) * 1.5 + Math.abs((a.mouth ?? 0.5) - (b.mouth ?? 0.5)) * 2;
+  return (s / WREF) * 2.2 + leakDistance(a, b) + Math.abs(a.size - b.size) / 2.5 + Math.abs(a.sense - b.sense) / 70 + Math.abs(a.diet - b.diet) * 3 + Math.abs(a.tOpt - b.tOpt) * 2 + Math.abs(a.tox - b.tox) * 1.5 + Math.abs((a.poison ?? 0) - (b.poison ?? 0)) * 1.5 + Math.abs((a.armour ?? 0) - (b.armour ?? 0)) * 1.5 + Math.abs((a.eyes ?? 0) - (b.eyes ?? 0)) * 1.5 + Math.abs((a.mouth ?? 0.5) - (b.mouth ?? 0.5)) * 2 + ((a.gift ?? 0) !== (b.gift ?? 0) ? GIFT_APART : 0);
 }
 
 export function encodeGenome(g) {
   // weights as 16-bit steps of 1/2048 (half the size of float32; older saves use w)
   const r4 = (v) => Math.round(v * 10000) / 10000;
-  return { q: quantToB64(g.w), size: r4(g.size), sense: r4(g.sense), diet: r4(g.diet), osc: r4(g.osc), s: r4(g.sexual), m: g.imm, tO: r4(g.tOpt), tW: r4(g.tWidth), tx: r4(g.tox), l: r4(g.learn), po: r4(g.poison ?? 0), ar: r4(g.armour ?? 0), gr: r4(g.grow ?? 0.04), ey: r4(g.eyes ?? 0), mo: r4(g.mouth ?? 0.5), ...(g.leak && g.leak.some((v) => v > 0) ? { lk: Array.from(g.leak, (v) => Math.round(v * 1000) / 1000) } : {}) };
+  return { q: quantToB64(g.w), size: r4(g.size), sense: r4(g.sense), diet: r4(g.diet), osc: r4(g.osc), s: r4(g.sexual), m: g.imm, tO: r4(g.tOpt), tW: r4(g.tWidth), tx: r4(g.tox), l: r4(g.learn), po: r4(g.poison ?? 0), ar: r4(g.armour ?? 0), gr: r4(g.grow ?? 0.04), ey: r4(g.eyes ?? 0), mo: r4(g.mouth ?? 0.5), ...(g.gift ? { gi: g.gift } : {}), ...(g.leak && g.leak.some((v) => v > 0) ? { lk: Array.from(g.leak, (v) => Math.round(v * 1000) / 1000) } : {}) };
 }
 export function decodeGenome(o) {
   const w = migrateWeights(o.q ? b64ToQuant(o.q) : b64ToF32(o.w));
-  return { w, size: +o.size, sense: +o.sense, diet: +o.diet, osc: +o.osc, sexual: clamp(+(o.s ?? 0), 0, 1), imm: (o.m ?? 0) & 255, tOpt: clamp(+(o.tO ?? 0.5), 0, 1), tWidth: clamp(+(o.tW ?? 0.18), 0.05, 0.5), tox: clamp(+(o.tx ?? 0), 0, 1), learn: clamp(+(o.l ?? 0), 0, 1), poison: clamp(+(o.po ?? 0), 0, 1), armour: clamp(+(o.ar ?? 0), 0, 1), grow: clamp(+(o.gr ?? 0.04), 0, 0.3), eyes: clamp(+(o.ey ?? 0), 0, 1), mouth: clamp(+(o.mo ?? 0.5), 0, 1), leak: Float32Array.from({ length: N_HID }, (_, h) => clamp(+((o.lk && o.lk[h]) ?? 0), 0, 0.95)) };
+  return { w, size: +o.size, sense: +o.sense, diet: +o.diet, osc: +o.osc, sexual: clamp(+(o.s ?? 0), 0, 1), imm: (o.m ?? 0) & 255, tOpt: clamp(+(o.tO ?? 0.5), 0, 1), tWidth: clamp(+(o.tW ?? 0.18), 0.05, 0.5), tox: clamp(+(o.tx ?? 0), 0, 1), learn: clamp(+(o.l ?? 0), 0, 1), poison: clamp(+(o.po ?? 0), 0, 1), armour: clamp(+(o.ar ?? 0), 0, 1), grow: clamp(+(o.gr ?? 0.04), 0, 0.3), eyes: clamp(+(o.ey ?? 0), 0, 1), mouth: clamp(+(o.mo ?? 0.5), 0, 1), gift: GIFTS[o.gi] ? +o.gi : 0, leak: Float32Array.from({ length: N_HID }, (_, h) => clamp(+((o.lk && o.lk[h]) ?? 0), 0, 0.95)) };
 }
 
 // Shareable DNA codes: a creature's genome plus its species' name and colour.
@@ -588,7 +627,7 @@ export function physiology(g, size = g.size, kleiber = true) {
     cap: 30 + s * s * 5,
     maxSpeed: 2.7 * Math.pow(4 / s, 0.45) * (1 - ARMOUR_SLOW * (g.armour ?? 0)),
     // tolerance is not free: a wide comfort band and toxin resistance cost upkeep
-    basal: 0.014 + sizeCost + g.sense * 0.00022 + (g.tWidth ?? 0.18) * TOLERANCE_COST + (g.tox ?? 0) * RESIST_COST + (g.learn ?? 0) * LEARN_COST + ((g.poison ?? 0) * VENOM_COST + (g.armour ?? 0) * ARMOUR_COST + (g.eyes ?? 0) * EYES_COST) * Math.pow(s / 3.4, 1.5),
+    basal: 0.014 + sizeCost + g.sense * 0.00022 + (g.tWidth ?? 0.18) * TOLERANCE_COST + (g.tox ?? 0) * RESIST_COST + (g.learn ?? 0) * LEARN_COST + ((g.poison ?? 0) * VENOM_COST + (g.armour ?? 0) * ARMOUR_COST + (g.eyes ?? 0) * EYES_COST + (g.gift ? GIFT_COST : 0)) * Math.pow(s / 3.4, 1.5),
     lifespan: 2600 + g.size * 320,
     agility: clamp(Math.pow(3.4 / s, 0.3), 0.85, 1.2), // (tested: sqrt within 0.7..1.35 shrank adults to the minimum size)
   };
@@ -1045,6 +1084,7 @@ export class World {
       draft: 0,
       strikeCool: 0,
       hunt: null, // a strike or a meal under way: { phase, t, o, gain, share, ... }
+      fx: giftState(), // what gifts, its own and others', are doing to it (one object: with more than 128 fields of its own a creature becomes slow to read)
       heldBy: null, // whose jaws it is in
       rival: null, // a second hunter that has hold of it
       killer: null, // who killed it
@@ -1082,6 +1122,19 @@ export class World {
       // a leap: a whole new way of feeding at once (most fail; now and then one founds a guild)
       if (this.rng() < 0.5) g.diet = this.rng();
       else g.mouth = this.rng();
+    }
+    let clutch = 1;
+    if (!mate && !g.gift && this.opts.gifts !== false && this.rng() < (g.diet > 0.5 ? GIFT_RATE_MEAT : GIFT_RATE) * rate) {
+      const pool = g.diet > 0.5 ? [GIFT.lure, GIFT.shock, GIFT.venom, GIFT.suction, GIFT.echo, GIFT.mask, GIFT.sting, GIFT.punch, GIFT.spear] : [GIFT.bubbles, GIFT.mask, GIFT.shock, GIFT.jet, GIFT.tail, GIFT.ink, GIFT.sting, GIFT.slime, GIFT.shell, GIFT.leap];
+      // one the sea does not have yet, so that many kinds live side by side
+      const have = new Array(GIFTS.length).fill(0);
+      for (const c of this.creatures) if (c.alive) have[c.genome.gift || 0]++;
+      const fresh = pool.filter((k) => have[k] < GIFT_KNOWN);
+      if (fresh.length) {
+        g.gift = fresh[(this.rng() * fresh.length) | 0];
+        if (this.opts.nature !== false) instil(g); // (and with it the habits of its kind)
+        clutch = CLUTCH;
+      }
     }
     const parentSp = this.species.get(p.species);
     let sp = parentSp;
@@ -1133,6 +1186,21 @@ export class World {
       mateId: mate ? mate.id : null,
     });
     if (child.gen > this.stats.maxGen) this.stats.maxGen = child.gen;
+    // its brothers and sisters, all alike
+    for (let i = 1; i < clutch; i++) {
+      const a = (i / clutch) * TAU, d = p.radius * 2 + childSize * 2;
+      const twin = this.spawnCreature(cloneGenome(g), {
+        species: sp,
+        size: childSize,
+        x: this.clampX(p.x + Math.cos(a) * d),
+        y: this.clampY(p.y + Math.sin(a) * d),
+        energy: childCap * 0.6,
+        gen: child.gen,
+        parentId: p.id,
+      });
+      twin.angle = a;
+      this.stats.births++;
+    }
   }
 
   withinReach(a, b) {
@@ -1338,6 +1406,13 @@ export class World {
         const sp = Math.sqrt(c.vx * c.vx + c.vy * c.vy) / (c.maxSpeed * 0.35);
         vis *= STILL_HIDE + (1 - STILL_HIDE) * (sp > 1 ? 1 : sp);
       }
+      if (c.genome.gift === GIFT.mask) {
+        // over a floor to copy, and all but still, it takes on its colours
+        const calm = c.vx * c.vx + c.vy * c.vy < c.maxSpeed * c.maxSpeed * 0.05 && T.habAt(c.x, c.y) !== HAB.DEEP;
+        c.fx.mask = clamp(c.fx.mask + (calm ? 0.04 : -0.06), 0, 1);
+        vis *= 1 - MASK_HIDE * c.fx.mask;
+      }
+      if (c.fx.ink > 0) vis *= INK_HIDE;
       c.vis = vis;
       c.vis2 = vis * vis;
     }
@@ -2166,6 +2241,7 @@ export class World {
     const collide = this.opts.collisions !== false;
     const keen = this.opts.eyesGene !== false ? (c.genome.eyes ?? 0) * EYES_GAIN : 0;
     const dark = this.sightAt(x, y); // (1 in daylight)
+    const echo = c.genome.gift === GIFT.echo ? ECHO : 0;
     let pushX = 0, pushY = 0;
     const cg = this.creatureGrid;
     {
@@ -2189,6 +2265,7 @@ export class World {
               let v = keen > 0 && ov < 1 ? ov + (1 - ov) * keen : ov;
               // in the dark a stranger is seen from closer by, unless it glows (keen eyes help)
               if (dark < 1) v *= dark + (1 - dark) * (o.glow > keen ? o.glow : keen);
+              if (v < echo) v = echo;
               seen = d2 < s2 * v * v;
             }
             // bodies that overlap push apart; the lighter one gives way more
@@ -2606,12 +2683,45 @@ export class World {
     const { W, H, terrain: T } = this;
     const had = c.energy + c.gut - c.gain;
     if (c.marks > 0) c.marks = Math.max(0, c.marks - HEAL);
-    if (c.hunt) this.steerHunt(c);
+    if (c.genome.gift) this.useGift(c, idx);
+    if (c.fx.venom > 0) {
+      c.fx.venom--;
+      c.sprinting = false;
+      c.energy -= VENOM_DRAIN * c.cap;
+    }
+    if (c.fx.ink > 0) c.fx.ink--;
+    if (c.fx.crack > 0) c.fx.crack--;
+    if (c.fx.air > 0) {
+      // in the air nothing slows it, and it cannot turn
+      c.fx.air--;
+      c.turn = 0;
+      c.vx = c.hx * c.maxSpeed * LEAP;
+      c.vy = c.hy * c.maxSpeed * LEAP;
+    } else if (c.fx.shell > 0) {
+      c.fx.shell--;
+      c.thrust = c.turn = 0;
+      c.vx *= 0.9;
+      c.vy *= 0.9;
+      c.sprinting = false;
+    } else if (c.fx.stun > 0) {
+      c.fx.stun--;
+      c.thrust = c.turn = 0;
+      c.sprinting = false;
+    } else if (c.hunt) this.steerHunt(c);
+    else if (c.fx.spook > 0) {
+      c.fx.spook--;
+      this.headFor(c, c.x * 2 - c.fx.spookX, c.y * 2 - c.fx.spookY, 0.14, 1);
+    } else if (c.fx.lureT > 0) {
+      c.fx.lureT--;
+      this.headFor(c, c.fx.lureX, c.fx.lureY, 0.09, 0);
+      c.thrust = 0.3;
+      c.sprinting = false;
+    }
     const lunging = c.hunt !== null && c.hunt.phase === HUNT.lunge;
     c.angle += c.turn;
     if (c.angle > Math.PI) c.angle -= TAU;
     else if (c.angle < -Math.PI) c.angle += TAU;
-    const boost = (lunging ? LUNGE : c.sprinting ? SPRINT_BOOST : 1) * (c.puffed ? PUFF_SLOW : 1) * (c.carrying >= 0 ? 0.85 : 1);
+    const boost = (lunging ? LUNGE * (c.genome.gift === GIFT.spear ? SPEAR : 1) : c.sprinting ? SPRINT_BOOST : 1) * (c.puffed ? PUFF_SLOW : 1) * (c.fx.venom > 0 ? VENOM_SLOW : 1) * (c.carrying >= 0 ? 0.85 : 1);
     // a spent creature is winded until it has caught its breath (30% of its stamina)
     if (c.sprinting) {
       c.stamina -= SPRINT_DRAIN;
@@ -2629,7 +2739,7 @@ export class World {
     c.hx = hx;
     c.hy = hy;
     if (lunging) {
-      const v = c.maxSpeed * LUNGE * (c.hunt.t < 2 ? 0.6 : 1);
+      const v = c.maxSpeed * LUNGE * (c.genome.gift === GIFT.spear ? SPEAR : 1) * (c.hunt.t < 2 ? 0.6 : 1);
       c.vx = hx * v;
       c.vy = hy * v;
     } else {
@@ -2966,12 +3076,13 @@ export class World {
     const starved = this.opts.cannibalism !== false && c.energy < c.cap * CANNIBAL_HUNGER;
     const diet = c.genome.diet;
     if (!(diet > 0.3 || starved) || c.energy >= c.cap * this.opts.satiety || c.gut >= c.cap * GUT_FULL || c.stamina < 0.08) return;
-    const cs = this.creatures, reach = c.radius * STRIKE_REACH, kinRule = this.opts.kinHunger !== false, sense = c.genome.sense;
+    if (c.fx.air > 0 || c.fx.shell > 0) return;
+    const cs = this.creatures, reach = c.radius * STRIKE_REACH * (c.genome.gift === GIFT.spear ? SPEAR : 1), kinRule = this.opts.kinHunger !== false, sense = c.genome.sense;
     let best = Infinity, pick = null, pickBig = false;
     this.creatureGrid.query(c.x, c.y, c.radius + reach + 8, (j) => {
       if (j === idx) return;
       const o = cs[j];
-      if (!o.alive || (o.heldBy && !this.canGrab(c, o))) return;
+      if (!o.alive || o.fx.air > 0 || (o.heldBy && !this.canGrab(c, o))) return;
       const dx = o.x - c.x, dy = o.y - c.y, d = Math.sqrt(dx * dx + dy * dy), gap = d - c.radius - o.radius;
       if (gap > reach || gap >= best) return;
       const kin = o.species === c.species;
@@ -2979,7 +3090,7 @@ export class World {
       const big = o.look * 1.05 > c.size; // (puffed up, it is too big to swallow)
       if (diet <= 0.3 && !(kin && !big)) return; // a starving grazer can only eat a smaller member of its own kind
       if (big && ((kin && kinRule) || this.opts.swarms === false)) return;
-      if (gap > 4 && d > sense * o.vis) return; // hidden
+      if (gap > 4 && d > sense * (c.genome.gift === GIFT.echo ? Math.max(ECHO, o.vis) : o.vis)) return; // hidden
       if (dx * c.hx + dy * c.hy < d * (gap < 3 ? -0.2 : STRIKE_CONE)) return;
       best = gap;
       pick = o;
@@ -2988,6 +3099,286 @@ export class World {
     if (!pick) return;
     c.hunt = { phase: HUNT.coil, t: 0, wait: pickBig ? COIL_BIG : COIL, o: pick, near: Infinity, gain: 0, share: 0, hold: 0, slip: 0, rate: 0, lurked: this.tick <= c.lurkUntil };
     this.stats.strikes = (this.stats.strikes || 0) + 1;
+  }
+
+  // ---------------------------------------------------------------- gifts
+  // Reflexes, not choices: the brain knows nothing of them, so a lineage that
+  // is born with one can use it at once.
+  headFor(c, x, y, most, thrust) {
+    let to = Math.atan2(y - c.y, x - c.x) - c.angle;
+    to -= TAU * Math.round(to / TAU);
+    c.turn = clamp(to * 0.3, -most, most);
+    if (thrust) c.thrust = thrust;
+  }
+
+  useGift(c, idx) {
+    const gift = c.genome.gift, t = c.seeThreat, cs = this.creatures;
+    if (gift === GIFT.lure) {
+      c.fx.luring = c.gDiet > 0.3 && !c.hunt && c.fx.stun === 0 && c.fx.spook === 0 && c.strikeCool === 0 && c.energy < c.cap * this.opts.satiety && c.gut < c.cap * GUT_FULL;
+      if (!c.fx.luring || (this.tick + c.id) % 4) return;
+      // the darker, the further its light is seen
+      const R = LURE_R * (1.4 - 0.4 * this.light), nx = c.x + c.hx * c.radius * 2.2, ny = c.y + c.hy * c.radius * 2.2;
+      let any = false;
+      this.creatureGrid.query(c.x, c.y, R, (j) => {
+        const o = cs[j];
+        if (j === idx || !o.alive || o.heldBy || o.hunt || o.species === c.species || o.look * 1.05 >= c.size || o.fx.lureRest > this.tick || (o.genome.eyes ?? 0) > 0.4) return;
+        const dx = o.x - c.x, dy = o.y - c.y;
+        if (dx * dx + dy * dy > R * R) return;
+        any = true;
+        o.fx.lureT = 5;
+        o.fx.lureX = nx;
+        o.fx.lureY = ny;
+        if ((o.fx.lured += 4) >= LURE_TIME) {
+          o.fx.lured = 0;
+          o.fx.lureRest = this.tick + LURE_REST; // (it has seen enough)
+        }
+      });
+      if (any) {
+        c.thrust *= 0.35; // it hangs back and lets them come
+        this.gifted(c, 'lures');
+      }
+      return;
+    }
+    if (c.fx.stun > 0) return;
+    if (gift === GIFT.venom) return this.spit(c);
+    if (gift === GIFT.shock) return this.zap(c, idx);
+    if (gift === GIFT.suction) return this.suck(c);
+    if (gift === GIFT.sting) return this.veil(c, idx);
+    if (gift === GIFT.spear || gift === GIFT.punch) return;
+    if (gift === GIFT.echo) {
+      if (c.hunt && c.hunt.phase === HUNT.coil && c.hunt.t === 1 && c.hunt.o.vis < 0.4) this.gifted(c, 'echoes');
+      return;
+    }
+    if (!t || !t.alive) return;
+    const gap = Math.hypot(t.x - c.x, t.y - c.y) - c.radius - t.radius;
+    const aimed = t.hunt && t.hunt.o === c && t.hunt.phase !== HUNT.hold;
+    if (gift === GIFT.mask) {
+      // unless it has been singled out, it freezes and trusts its colours
+      if (!aimed && gap > t.radius * 1.5 && c.energy > c.cap * 0.3 && this.terrain.habAt(c.x, c.y) !== HAB.DEEP) {
+        c.thrust *= 0.05;
+        c.turn *= 0.2;
+        c.sprinting = false;
+        if (c.fx.mask > 0.6) this.gifted(c, 'masked');
+      }
+    } else if (gift === GIFT.bubbles && this.tick >= c.fx.giftAt && c.energy > c.cap * 0.15 && (aimed || gap < t.radius)) this.burst(c, idx);
+    else if (gift === GIFT.ink && this.tick >= c.fx.giftAt && c.energy > c.cap * 0.15 && (aimed || gap < t.radius)) this.squirt(c, idx, t);
+    else if (gift === GIFT.shell && this.tick >= c.fx.giftAt && c.fx.shell === 0 && (aimed || gap < t.radius * 1.5)) {
+      c.fx.shell = SHELL_TIME;
+      c.fx.giftAt = this.tick + SHELL_TIME + SHELL_REST;
+    } else if (gift === GIFT.leap && aimed && t.hunt.phase === HUNT.lunge && this.tick >= c.fx.giftAt && c.energy > c.cap * 0.15) this.leap(c, t);
+    else if (gift === GIFT.jet && aimed && this.tick >= c.fx.giftAt && c.energy > c.cap * 0.15) this.jet(c, t);
+  }
+
+  // A curtain of bubbles in the hunters' faces: they shy away, and it is gone.
+  burst(c, idx) {
+    c.fx.giftAt = this.tick + BURST_REST;
+    c.energy -= BURST_COST * c.cap;
+    const R = c.radius * 5 + 26, cs = this.creatures;
+    let n = 0;
+    this.creatureGrid.query(c.x, c.y, R, (j) => {
+      const o = cs[j];
+      if (j === idx || !o.alive || o.heldBy || o.species === c.species || o.genome.diet <= 0.3) return;
+      const dx = o.x - c.x, dy = o.y - c.y;
+      if (dx * dx + dy * dy > R * R || (o.hunt && (o.hunt.phase === HUNT.hold || o.hunt.phase === HUNT.tug)) || this.rng() > BURST_SURE) return;
+      o.hunt = null;
+      o.fx.spook = SPOOK;
+      o.fx.spookX = c.x;
+      o.fx.spookY = c.y;
+      o.strikeCool = Math.max(o.strikeCool, SPOOK);
+      n++;
+    });
+    const t = c.seeThreat, d = Math.hypot(t.x - c.x, t.y - c.y) || 1;
+    c.vx -= ((t.x - c.x) / d) * c.maxSpeed;
+    c.vy -= ((t.y - c.y) / d) * c.maxSpeed;
+    this.noteStrike('bubbles', c, c);
+    if (n) this.gifted(c, 'bursts');
+  }
+
+  // A cloud of ink where it was: those who hunt it lose it.
+  squirt(c, idx, t) {
+    c.fx.giftAt = this.tick + INK_REST;
+    c.fx.ink = INK_TIME;
+    c.energy -= INK_COST * c.cap;
+    this.creatureGrid.query(c.x, c.y, 70, (j) => {
+      const o = this.creatures[j], h = o.hunt;
+      if (!h || h.o !== c || h.phase === HUNT.hold || h.phase === HUNT.tug) return;
+      o.hunt = null;
+      o.strikeCool = Math.max(o.strikeCool, 60);
+    });
+    this.noteStrike('ink', c, c);
+    this.gifted(c, 'inks');
+    const d = Math.hypot(c.x - t.x, c.y - t.y) || 1;
+    c.vx += ((c.x - t.x) / d) * c.maxSpeed * 2;
+    c.vy += ((c.y - t.y) / d) * c.maxSpeed * 2;
+  }
+
+  // Out of the water and over the hunter's head: nothing reaches it there.
+  leap(c, t) {
+    c.fx.giftAt = this.tick + LEAP_REST;
+    c.fx.air = AIR;
+    c.energy -= LEAP_COST * c.cap;
+    c.angle = Math.atan2(c.y - t.y, c.x - t.x) + (this.rng() - 0.5) * 1.2;
+    this.noteStrike('leap', c, c);
+    this.gifted(c, 'leaps');
+  }
+
+  // Whatever brushes its tentacles is paralysed.
+  veil(c, idx) {
+    if (this.tick < c.fx.giftAt || (this.tick + c.id) % 3 || c.energy < c.cap * 0.1) return;
+    const R = c.radius * STING_R;
+    let hit = null;
+    this.creatureGrid.query(c.x, c.y, R + 14, (j) => {
+      const o = this.creatures[j];
+      if (hit || j === idx || !o.alive || o.heldBy || o.fx.stun > 0 || o.fx.air > 0 || o.fx.shell > 0 || o.species === c.species || o.genome.gift === GIFT.sting) return;
+      // (the tentacles trail behind it)
+      const dx = o.x - c.x + c.hx * c.radius, dy = o.y - c.y + c.hy * c.radius;
+      if (Math.hypot(dx, dy) - o.radius > R * 0.7 || (o.hunt && o.hunt.phase >= HUNT.hold)) return;
+      hit = o;
+    });
+    if (hit) this.stung(c, hit);
+  }
+
+  stung(c, hit) {
+    c.fx.giftAt = this.tick + STING_REST;
+    c.energy -= STING_COST * c.cap;
+    hit.hunt = null;
+    hit.fx.stun = Math.round(STING * Math.min(1.5, c.size / hit.size));
+    hit.strikeCool = Math.max(hit.strikeCool, hit.fx.stun + 120); // (and it thinks twice)
+    hit.pain += hit.cap * 0.08;
+    this.noteStrike('sting', c, hit);
+    this.gifted(c, 'stings');
+  }
+
+  // Faster than the eye: the blow stuns, and breaks any armour.
+  punch(c, o) {
+    c.fx.giftAt = this.tick + PUNCH_REST;
+    c.energy -= PUNCH_COST * c.cap;
+    o.fx.stun = PUNCH_STUN;
+    o.fx.crack = CRACK;
+    if (o.hunt && o.hunt.phase < HUNT.hold) o.hunt = null;
+    this.noteStrike('punch', c, o);
+    this.gifted(c, 'punches');
+  }
+
+  // A mouthful of slime: it lets go and cannot bite until its jaws are clean.
+  slimed(c, o) {
+    o.fx.giftAt = this.tick + SLIME_REST;
+    o.energy -= SLIME_COST * o.cap;
+    c.hunt = null;
+    c.strikeCool = SLIME_CLOG;
+    c.vx *= 0.3;
+    c.vy *= 0.3;
+    c.pain += c.cap * 0.05;
+    this.noteStrike('slime', c, o);
+    this.gifted(o, 'slimes');
+  }
+
+  // Away like a squid, to the side of the coming lunge.
+  jet(c, t) {
+    c.fx.giftAt = this.tick + JET_REST;
+    c.energy -= JET_COST * c.cap;
+    const d = Math.hypot(c.x - t.x, c.y - t.y) || 1, ux = (c.x - t.x) / d, uy = (c.y - t.y) / d, side = this.rng() < 0.5 ? -0.7 : 0.7;
+    const a = Math.atan2(uy + ux * side, ux - uy * side);
+    c.angle = a;
+    c.vx = Math.cos(a) * c.maxSpeed * JET;
+    c.vy = Math.sin(a) * c.maxSpeed * JET;
+    this.noteStrike('jet', c, c);
+    this.gifted(c, 'jets');
+  }
+
+  // Its tail comes off in the hunter's teeth, a mouthful for a life.
+  shedTail(c, o) {
+    o.fx.giftAt = this.tick + TAIL_REST;
+    const lost = Math.max(0, o.energy) * TAIL_SHARE;
+    o.energy -= lost;
+    o.marks = Math.min(1, o.marks + 0.3);
+    this.swallow(c, lost * 0.7);
+    this.fields.add('D', o.x, o.y, lost * 0.3);
+    c.hunt = null;
+    c.strikeCool = CHEW + 60;
+    o.vx = c.hx * o.maxSpeed * 1.6 - c.hy * o.maxSpeed;
+    o.vy = c.hy * o.maxSpeed * 1.6 + c.hx * o.maxSpeed;
+    this.noteStrike('tail', c, o);
+    this.gifted(o, 'tails');
+  }
+
+  // Its throat opens and the water rushes in, with whatever swims there.
+  suck(c) {
+    const h = c.hunt, o = h && h.o;
+    if (!h || h.phase !== HUNT.lunge || !o.alive || o.heldBy) return;
+    const mx = c.x + c.hx * c.radius, my = c.y + c.hy * c.radius, dx = mx - o.x, dy = my - o.y, d = Math.hypot(dx, dy) || 1;
+    if (d > c.radius * SUCK_R) return;
+    const pull = Math.min(d, SUCK * Math.min(2, c.size / o.size));
+    const nx = this.clampX(o.x + (dx / d) * pull), ny = this.clampY(o.y + (dy / d) * pull);
+    if (this.terrain.sdfAt(nx, ny) > o.radius) (o.x = nx), (o.y = ny);
+    if (h.t === 1) {
+      c.energy -= 0.008 * c.cap;
+      this.noteStrike('suck', c, o);
+      this.gifted(c, 'sucks');
+    }
+  }
+
+  // A hunter with a shock numbs what it is about to strike, and all near it.
+  zap(c, idx) {
+    const h = c.hunt;
+    if (!h || h.phase !== HUNT.coil || h.t < h.wait - 2 || this.tick < c.fx.giftAt || c.energy < c.cap * 0.15) return;
+    c.fx.giftAt = this.tick + SHOCK_REST;
+    c.energy -= SHOCK_COST * c.cap;
+    const R = c.radius * ZAP_R, cs = this.creatures;
+    this.creatureGrid.query(c.x, c.y, R + 14, (j) => {
+      const o = cs[j];
+      if (j === idx || !o.alive || o.heldBy || o.species === c.species || o.genome.gift === GIFT.shock || Math.hypot(o.x - c.x, o.y - c.y) - o.radius > R) return;
+      if (o.hunt) {
+        if (o.hunt.phase === HUNT.hold || o.hunt.phase === HUNT.tug) return;
+        o.hunt = null;
+      }
+      o.fx.stun = Math.max(o.fx.stun, ZAP_STUN);
+      o.strikeCool = Math.max(o.strikeCool, ZAP_STUN);
+    });
+    this.noteStrike('shock', c, c);
+    this.gifted(c, 'zaps');
+  }
+
+  // A hunter that spits: venom from a distance leaves its prey slow and weak.
+  spit(c) {
+    const o = c.seePrey;
+    if (!o || !o.alive || o.heldBy || o.fx.venom > 0 || !c.bite || c.hunt || this.tick < c.fx.giftAt || c.gDiet <= 0.3 || c.energy >= c.cap * this.opts.satiety || c.energy < c.cap * 0.1 || c.gut >= c.cap * GUT_FULL) return;
+    const dx = o.x - c.x, dy = o.y - c.y, d = Math.hypot(dx, dy) || 1;
+    if (d > SPIT_R + c.radius || d < c.radius * 2 || dx * c.hx + dy * c.hy < d * 0.8) return;
+    c.fx.giftAt = this.tick + SPIT_REST;
+    c.energy -= SPIT_COST * c.cap;
+    const hit = this.rng() < SPIT_HIT;
+    if (hit) {
+      o.fx.venom = VENOM_TIME;
+      o.pain += o.cap * 0.05;
+    }
+    this.noteStrike(hit ? 'venom' : 'spat', c, o);
+    if (hit) this.gifted(c, 'spits');
+  }
+
+  // Whoever bites it lets go at once and hangs there stunned.
+  shocked(c, o) {
+    o.fx.giftAt = this.tick + SHOCK_REST;
+    o.energy -= SHOCK_COST * o.cap;
+    c.hunt = null;
+    c.fx.stun = STUN;
+    c.strikeCool = STUN + BITE_COOLDOWN;
+    c.vx *= 0.2;
+    c.vy *= 0.2;
+    c.pain += c.cap * 0.1;
+    this.noteStrike('shock', o, o);
+    this.gifted(o, 'shocks');
+  }
+
+  // counts the uses, and tells of the first by a species that has caught on
+  gifted(c, what) {
+    this.stats[what] = (this.stats[what] || 0) + 1;
+    const g = c.genome.gift, sp = this.species.get(c.species), flag = 'gift' + g;
+    if (this.flags[flag] || !sp || sp.count < 5) return;
+    this.flags[flag] = true;
+    const does = ['', 'startle their hunters with a burst of bubbles', 'take on the colours of the sea floor and vanish', sp.diet > 0.5 ? 'numb their prey with a shock before they strike' : 'stun whoever bites them', 'draw small prey to a light of their own', 'spit venom at prey from a distance', 'shoot away on a jet of water', 'leave their tails in the jaws of their hunters', 'suck their prey out of the water', 'find hidden prey by its echo', 'vanish behind a cloud of ink', 'paralyse whatever brushes their tentacles', 'punch hard enough to crack armour', 'choke the jaws of their hunters with slime', 'withdraw into their shells', 'run their prey down with a spear', 'leap out of the water'][g];
+    this.mark('milestone', sp.hue, GIFTS[g]);
+    this.log(`✦ <b>A gift:</b> <b style="color:hsl(${sp.hue},75%,68%)">${sp.name}</b> ${does}.`, 'milestone', { hue: sp.hue, sp: sp.id });
   }
 
   // Its body obeys the strike, not the brain: braking and bending while it
@@ -3057,7 +3448,7 @@ export class World {
     if (h.phase === HUNT.coil) {
       if (h.t < h.wait) return;
       const far = Math.hypot(o.x - c.x, o.y - c.y) - c.radius - o.radius;
-      if (far > c.radius * STRIKE_REACH * 1.6) {
+      if (far > c.radius * STRIKE_REACH * 1.6 * (c.genome.gift === GIFT.spear ? SPEAR : 1)) {
         // it got away before the lunge
         c.hunt = null;
         c.strikeCool = BITE_COOLDOWN;
@@ -3065,11 +3456,15 @@ export class World {
       }
       h.phase = HUNT.lunge;
       h.t = 0;
+      if (c.genome.gift === GIFT.spear) {
+        c.energy -= SPEAR_COST * c.cap;
+        this.gifted(c, 'spears');
+      }
       return;
     }
     c.stamina = Math.max(0, c.stamina - SPRINT_DRAIN * 2);
     const gap = this.jawGap(c, o);
-    if (gap <= 0) return this.contact(c, o);
+    if (gap <= 0) return o.fx.air > 0 ? this.missed(c, o, false) : this.contact(c, o);
     h.near = Math.min(h.near, gap);
     if (h.t >= LUNGE_TICKS || (h.t > 2 && (o.x - c.x) * c.hx + (o.y - c.y) * c.hy < 0)) this.missed(c, o, h.near < c.radius * 0.6);
   }
@@ -3090,6 +3485,16 @@ export class World {
 
   contact(c, o) {
     const h = c.hunt, big = o.look * 1.05 > c.size;
+    if (o.genome.gift === GIFT.shock && this.tick >= o.fx.giftAt && o.energy > o.cap * 0.15 && !o.heldBy) return this.shocked(c, o);
+    if (o.genome.gift === GIFT.tail && !big && !o.heldBy && this.tick >= o.fx.giftAt) return this.shedTail(c, o);
+    if (o.fx.shell > 0) {
+      // teeth slide off the shell
+      this.gifted(o, 'shells');
+      return this.missed(c, o, false);
+    }
+    if (o.genome.gift === GIFT.sting && this.tick >= o.fx.giftAt && o.energy > o.cap * 0.1 && !o.heldBy) return this.stung(o, c);
+    if (o.genome.gift === GIFT.slime && this.tick >= o.fx.giftAt && o.energy > o.cap * 0.15 && !o.heldBy) return this.slimed(c, o);
+    if (c.genome.gift === GIFT.punch && this.tick >= c.fx.giftAt && c.energy > c.cap * 0.12) this.punch(c, o);
     // a tight school confuses the attacker
     if (this.opts.coop && this.opts.confusion !== false && o.kinClose > 0 && this.rng() * (1 + CONFUSION * o.kinClose) > 1) return this.missed(c, o, false);
     // plates turn teeth away, and a thicket gets in the way
@@ -3662,7 +4067,7 @@ export class World {
     return this.opts.defences === false ? 0 : o.genome.poison ?? 0;
   }
   armourOf(o) {
-    return this.opts.defences === false ? 0 : o.genome.armour ?? 0;
+    return this.opts.defences === false || o.fx.crack > 0 ? 0 : o.genome.armour ?? 0;
   }
 
   // Biting a poisonous creature stings: a dose in proportion to the mouthful.
@@ -4329,6 +4734,7 @@ export class World {
         id: c.id, size: r4(c.size), x: r1(c.x), y: r1(c.y), angle: r4(c.angle), energy: r4(c.energy), age: c.age, lifespan: r1(c.lifespan), baseLife: r1(c.baseLife ?? c.lifespan), sick: c.sick, immune: c.immune,
         gen: c.gen, species: c.species, parentId: c.parentId, children: c.children, kills: c.kills, eaten: c.eaten,
         seeking: c.seeking, moodFor: c.moodFor, burden: r4(c.burden), gut: r4(c.gut), learned: c.w !== c.genome.w ? f32ToB64(Float32Array.from(PLASTIC, (i) => c.w[i])) : null, trace: c.trace ? f32ToB64(c.trace) : null, parasites: r4(c.parasites), pStrain: c.pStrain, sexSign: c.sexSign, mateId: c.mateId,
+        fx: c.fx.giftAt > this.tick || c.fx.stun || c.fx.spook || c.fx.mask || c.fx.lureT || c.fx.lured || c.fx.lureRest > this.tick || c.fx.venom || c.fx.ink || c.fx.crack || c.fx.shell || c.fx.air ? { ...c.fx } : undefined,
         marks: c.marks > 0 ? r4(c.marks) : undefined, hunt: c.hunt && c.hunt.o.alive ? { ...c.hunt, o: c.hunt.o.id, near: Math.min(1e6, c.hunt.near), stamina: r4(c.stamina), preyStamina: c.hunt.phase === HUNT.hold ? r4(c.hunt.o.stamina) : undefined } : undefined,
       })),
     };
@@ -4381,6 +4787,7 @@ export class World {
       const cr = w.spawnCreature(decodeGenome(c.g), { ...c, species: sp });
       cr.id = c.id;
       cr.marks = c.marks ?? 0;
+      if (c.fx) Object.assign(cr.fx, c.fx);
       if (c.learned) {
         const lw = b64ToF32(c.learned);
         if (lw.length === PLASTIC.length) {

@@ -1752,3 +1752,8 @@ body.lite {
     animation: none !important;
   }
 }
+
+.gift {
+  font-weight: 500;
+  color: var(--sun);
+}

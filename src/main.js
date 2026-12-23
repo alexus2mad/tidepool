@@ -1,16 +1,17 @@
-import { genomeToDNA, dnaToGenome, guildWord, SCENARIOS } from './sim.js?v=202612222342';
-import { Engine } from './view.js?v=202612222342';
-import { Renderer } from './render.js?v=202612222342';
-import { SpeciesRiver, TreeOfLife, TraitChart, InstinctChart, drawBrain, markAt } from './charts.js?v=202612222342';
-import { probe, INSTINCTS, INSTINCT_THRESHOLD } from './probe.js?v=202612222342';
-import { Soundscape } from './sound.js?v=202612222342';
-import { hashString } from './rng.js?v=202612222342';
-import { drawAlmanac, partOfDay } from './almanac.js?v=202612222342';
-import { FieldGuide } from './fieldguide.js?v=202612222342';
-import { Minimap } from './minimap.js?v=202612222342';
-import { Phone, PHONE, swipeDown } from './phone.js?v=202612222342';
-import { portrait } from './scene-gl.js?v=202612222342';
-import { tint, retint } from './color.js?v=202612222342';
+import { genomeToDNA, dnaToGenome, guildWord, GIFTS, SCENARIOS } from './sim.js?v=202612230033';
+import { Engine } from './view.js?v=202612230033';
+import { Renderer } from './render.js?v=202612230033';
+import { SpeciesRiver, TreeOfLife, TraitChart, InstinctChart, drawBrain, markAt } from './charts.js?v=202612230033';
+import { probe, INSTINCTS, INSTINCT_THRESHOLD } from './probe.js?v=202612230033';
+import { Soundscape } from './sound.js?v=202612230033';
+import { hashString } from './rng.js?v=202612230033';
+import { drawAlmanac, partOfDay } from './almanac.js?v=202612230033';
+import { FieldGuide } from './fieldguide.js?v=202612230033';
+import { Minimap } from './minimap.js?v=202612230033';
+import { Phone, PHONE, swipeDown } from './phone.js?v=202612230033';
+import { portrait } from './scene-gl.js?v=202612230033';
+import { giftAnimal } from './gift-fx.js?v=202612230033';
+import { tint, retint } from './color.js?v=202612230033';
 
 const $ = (id) => document.getElementById(id);
 // The app never scrolls as a page; if focus or anything else nudges it sideways, snap back.
@@ -1092,7 +1093,7 @@ function updateInspector() {
   const other = c.strike ? world.byId.get(c.strikeWith) : null, osp = other && world.species.get(other.species), whom = osp ? osp.name : 'its prey';
   const jaws = !c.alive ? (heirNext ? followNote : 'dead') : c.strike === 1 ? `coiling to strike at ${whom}` : c.strike === 2 ? `lunging at ${whom}` : c.strike === 3 ? (c.contested ? `tugging over ${whom} with a rival` : c.stage === 2 ? `swallowing ${whom}` : c.stage === 1 ? `turning ${whom}, gone limp, head first` : c.gripping < 0.3 ? `losing its grip on ${whom}` : `${whom} locked in its jaws`) : c.strike === 5 ? `pulling at another hunter's ${whom}` : c.strike === 4 ? (c.contested ? 'pulled between two hunters' : c.stage > 0 ? `gone limp in the jaws of ${osp ? osp.name : 'a hunter'}` : c.gripping < 0.3 ? `nearly free of ${osp ? osp.name : 'a hunter'}` : `locked in the jaws of ${osp ? osp.name : 'a hunter'}`)
     : world.tick - c.snapTick < 50 ? { 3: 'feeding on a body', 5: 'biting something bigger', 4: 'fighting' }[c.snapKind] : null;
-  const mood = jaws ? jaws : c.sick > 0 ? 'sick' : c.puffed ? 'puffed up' : c.carrying ? 'carrying a pebble' : c.nausea ? 'sickened by poisonous prey' : c.sprinting ? (c.seeThreat ? 'sprinting away' : c.seePrey ? 'sprinting after prey' : 'sprinting') : c.seeThreat ? (c.bush ? (c.exposed ? 'exposed in a crowded bush' : 'hiding in a bush from a threat') : c.covered ? 'hiding from a threat' : 'threatened') : c.energy < c.cap * 0.25 ? 'starving, slowed down' : c.toxStress > 0.25 ? 'poisoned by the water' : c.heatStress > 0.12 ? (c.temp > c.genome.tOpt ? 'overheating' : 'chilled') : c.seeking > 0 ? 'looking for a mate' : c.glow > 0.3 ? 'signalling' : c.bush ? (c.exposed ? 'in a crowded bush, exposed' : 'hiding in a bush') : c.covered ? 'in the kelp' : place ? (c.seeThreat ? `hiding, ${place}` : place) : c.seeFood ? 'foraging' : 'wandering';
+  const mood = jaws ? jaws : c.air ? 'gliding over the water' : c.shelled ? 'withdrawn into its shell' : c.stunned ? 'stunned' : c.spooked ? 'startled by bubbles' : c.lured ? 'drawn to a light' : c.venom ? 'weak with venom' : c.inked ? 'hidden by its ink' : c.mask > 0.6 ? 'blending in' : c.luring ? 'fishing with its light' : c.sick > 0 ? 'sick' : c.puffed ? 'puffed up' : c.carrying ? 'carrying a pebble' : c.nausea ? 'sickened by poisonous prey' : c.sprinting ? (c.seeThreat ? 'sprinting away' : c.seePrey ? 'sprinting after prey' : 'sprinting') : c.seeThreat ? (c.bush ? (c.exposed ? 'exposed in a crowded bush' : 'hiding in a bush from a threat') : c.covered ? 'hiding from a threat' : 'threatened') : c.energy < c.cap * 0.25 ? 'starving, slowed down' : c.toxStress > 0.25 ? 'poisoned by the water' : c.heatStress > 0.12 ? (c.temp > c.genome.tOpt ? 'overheating' : 'chilled') : c.seeking > 0 ? 'looking for a mate' : c.glow > 0.3 ? 'signalling' : c.bush ? (c.exposed ? 'in a crowded bush, exposed' : 'hiding in a bush') : c.covered ? 'in the kelp' : place ? (c.seeThreat ? `hiding, ${place}` : place) : c.seeFood ? 'foraging' : 'wandering';
   const sexual = c.genome.sexual;
   $('iMood').textContent = mood;
   phone.updateCard(c, sp, mood);
@@ -1104,6 +1105,7 @@ function updateInspector() {
     ['children', c.children],
   ];
   // (said only when there is something to say)
+  if (c.genome.gift) vitals.unshift([giftAnimal(c.species, c.genome.gift), `<b class="gift">${GIFTS[c.genome.gift]}</b>`]);
   const defences = [(c.genome.poison ?? 0) > 0.05 ? `poison ${Math.round(c.genome.poison * 100)}%` : '', (c.genome.armour ?? 0) > 0.05 ? `armour ${Math.round(c.genome.armour * 100)}%` : ''].filter(Boolean).join(' · ');
   if (defences) vitals.push(['defences', defences]);
   if (c.sick > 0 || c.immune > 0) vitals.push(['health', c.sick > 0 ? `sick ${c.sick}` : 'immune']);

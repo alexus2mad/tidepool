@@ -70,6 +70,22 @@ What a strike looks like follows what it is; nothing is staged.
 - The dead stay the same fish, now limp and pale, and are picked down to the ribs. Their eyes cloud over within about two seconds; prey that is only spent keeps clear eyes, so a milky eye always means dead.
 - Grazers peck and loosen crumbs of algae, filter feeders swim with open mouths, sifters raise small puffs of silt, each as fast as it is really eating.
 
+## Gifts
+
+One soft event for each use, never a flicker, a ring or a hard dark blot. Each shows what it does without a label, is clear from close by and quiet from afar. A gifted species has the body of the real animal, so it can be told by its shape before it does anything.
+
+- **Pistol shrimp:** the claw snaps one bright bubble that collapses at once; the rest burst out, drift apart and rise, and the hunter visibly turns away.
+- **Squid:** a cone of bubbles stays where it was. **Octopus:** brown-violet ink stays where it was let go, swells, frays and thins out in about two seconds.
+- **Electric eel:** a single pale glow with thin branching threads, gone in half a second.
+- **Jellyfish:** pale threads to what it touched, with a spark running down each. **Hagfish:** a milky film and loose strands on the biter's jaws.
+- **Mantis shrimp:** a small bubble at the point of the blow collapses with a spark.
+- **Lionfish:** venom flies as a line of droplets and leaves a thin green trace behind the weakened prey.
+- **Gulper eel:** the water streaks into its open mouth. **Anglerfish:** a small warm light on a thread that breathes slowly.
+- **Flatfish:** the colour of the floor eases in as it settles. The one you follow stays easier to make out.
+- **Bristle worm:** the shed tail twists and sinks, and its owner is shorter until it has grown back.
+- **Flying fish:** droplets and foam where it leaves the water, and a smaller splash where it comes down.
+- **Dolphin, sea turtle, swordfish:** no effect of their own; body and movement show it.
+
 ## From one creature to another
 
 When the camera changes creature it zooms out, crosses, and zooms in along the smoothest path (van Wijk and Nuij, *Smooth and efficient zooming and panning*, 2003), aiming at where the creature is now. It takes 1.2 to 2.6 s, across the whole sea too; short hops just glide. With reduced motion it arrives at once.

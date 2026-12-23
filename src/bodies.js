@@ -18,10 +18,43 @@ function hash32(n) {
   return (n ^ (n >>> 16)) >>> 0;
 }
 
+// A species with a gift is drawn as an animal that really has it. form: which one
+// the shaders draw (0 is an ordinary fish); long: its length against a fish's;
+// tail: the shape of its tail fin; skin and mark: its natural colours, half of
+// what is seen (the other half is the species' own hue).
+export const FORMS = {
+  eel: { form: 1, long: 1.75, tail: 3, skin: [0.47, 0.44, 0.36], mark: [0.93, 0.62, 0.32] },
+  torpedo: { form: 2, long: 0.9, tail: 1, skin: [0.68, 0.51, 0.37], mark: [0.33, 0.22, 0.17] },
+  skate: { form: 2, long: 1.15, tail: 1, other: 1, skin: [0.68, 0.59, 0.44], mark: [0.42, 0.33, 0.24] },
+  octopus: { form: 3, long: 0.95, tail: 1, skin: [0.80, 0.42, 0.30], mark: [0.52, 0.2, 0.16] },
+  squid: { form: 4, long: 1.15, tail: 1, skin: [0.95, 0.80, 0.75], mark: [0.70, 0.26, 0.26] },
+  cuttlefish: { form: 4, long: 0.95, tail: 1, other: 1, skin: [0.78, 0.66, 0.5], mark: [0.38, 0.27, 0.22] },
+  angler: { form: 5, long: 0.76, tail: 1, skin: [0.46, 0.35, 0.31], mark: [0.26, 0.19, 0.19] },
+  dolphin: { form: 6, long: 1.3, tail: 2, skin: [0.62, 0.70, 0.78], mark: [0.32, 0.38, 0.47] },
+  flatfish: { form: 7, long: 0.98, tail: 1, skin: [0.72, 0.62, 0.45], mark: [0.45, 0.34, 0.24] },
+  lionfish: { form: 8, long: 0.85, tail: 1, skin: [0.93, 0.80, 0.70], mark: [0.60, 0.17, 0.12] },
+  pistolShrimp: { form: 9, long: 0.95, tail: 1, skin: [0.72, 0.72, 0.5], mark: [0.82, 0.38, 0.24] },
+  gulper: { form: 10, long: 1.9, tail: 3, skin: [0.38, 0.33, 0.39], mark: [0.24, 0.2, 0.27] },
+  bristleWorm: { form: 11, long: 1.6, tail: 3, skin: [0.86, 0.5, 0.36], mark: [0.55, 0.2, 0.2] },
+  jellyfish: { form: 12, long: 1, tail: 1, skin: [0.88, 0.82, 0.96], mark: [0.88, 0.5, 0.72] },
+  mantis: { form: 13, long: 1.25, tail: 1, skin: [0.22, 0.68, 0.46], mark: [0.95, 0.38, 0.22] },
+  hagfish: { form: 14, long: 1.75, tail: 3, skin: [0.80, 0.63, 0.61], mark: [0.6, 0.45, 0.45] },
+  turtle: { form: 15, long: 0.92, tail: 1, skin: [0.68, 0.56, 0.33], mark: [0.36, 0.28, 0.17] },
+  swordfish: { form: 16, long: 1.5, tail: 2, skin: [0.50, 0.60, 0.74], mark: [0.20, 0.27, 0.43] },
+  flyingFish: { form: 17, long: 1.08, tail: 0, skin: [0.52, 0.70, 0.88], mark: [0.20, 0.37, 0.67] },
+};
+// by gift (sim.js GIFTS); where there are two or more, a species' hash decides
+const F = FORMS;
+const FORM_OF = [
+  null, [F.pistolShrimp], [F.flatfish, F.flatfish, F.skate], [F.eel, F.torpedo], [F.angler], [F.lionfish], [F.squid], [F.bristleWorm], [F.gulper], [F.dolphin],
+  [F.octopus, F.octopus, F.octopus, F.cuttlefish], [F.jellyfish], [F.mantis], [F.hagfish], [F.turtle], [F.swordfish], [F.flyingFish],
+];
+
 // A species' look, stable for its whole history: tail, pattern, fins, build.
 const looks = new Map();
-export function speciesLook(id) {
-  let L = looks.get(id);
+export function speciesLook(id, gift = 0) {
+  const key = (id | 0) * 32 + (gift | 0);
+  let L = looks.get(key);
   if (L) return L;
   const h = hash32((id | 0) * 2654435761 + 12345);
   const r = (k) => ((h >>> (k * 4)) & 15) / 15;
@@ -34,13 +67,19 @@ export function speciesLook(id) {
     mark: (r(5) - 0.5) * 50, // hue shift of the markings
     nose: r(6),
   };
-  looks.set(id, L);
+  const kinds = FORM_OF[gift | 0];
+  if (kinds) {
+    const kind = kinds[(h >>> 28) % kinds.length];
+    Object.assign(L, { form: kind.form, long: kind.long, tail: kind.tail, other: kind.other || 0, skin: kind.skin, spot: kind.mark, plump: 0.94 + r(3) * 0.12 });
+  } else L.form = 0;
+  looks.set(key, L);
   return L;
 }
 
 // how long a body is drawn, in world px
 export const JOINTS = N;
-export const fishLength = (c, look = speciesLook(c.species)) => c.radius * (2.9 + 1.1 * c.genome.diet) * (look.tail === 3 ? 1.75 : 1);
+// (the gifted are built alike whatever they eat)
+export const fishLength = (c, look = speciesLook(c.species, c.gift)) => (look.form ? c.radius * 3.6 * look.long : c.radius * (2.9 + 1.1 * c.genome.diet) * (look.tail === 3 ? 1.75 : 1));
 
 // half-width along the body (t = 0 at the nose, 1 at the tail)
 function profile(t, peak) {
@@ -63,7 +102,7 @@ export class Bodies {
 
   // the body's length in world px
   length(c, look) {
-    return c.radius * (2.5 + 1.15 * c.genome.diet) * (look.tail === 3 ? 1.7 : 1);
+    return look.form ? c.radius * 3.2 * Math.min(1.75, look.long) : c.radius * (2.5 + 1.15 * c.genome.diet) * (look.tail === 3 ? 1.7 : 1);
   }
 
   // follow the head (world coordinates, kept on the creature between frames)
@@ -106,7 +145,7 @@ export class Bodies {
 
   // Draw creature c. toX/toY map world to screen; z is the zoom; detail 1 is simple, 2 full.
   draw(ctx, c, sp, z, toX, toY, detail, alpha) {
-    const look = speciesLook(c.species);
+    const look = speciesLook(c.species, c.gift);
     const L = this.length(c, look);
     const p = this.spine(c, L);
     const r = c.radius * z;
@@ -434,12 +473,13 @@ export function drawPortrait(canvas, sp, opts = {}) {
   const ctx = canvas.getContext('2d');
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
-  const look = speciesLook(sp.id);
+  const look = speciesLook(sp.id, sp.gift);
   const diet = opts.diet ?? sp.diet ?? 0;
   const size = opts.size ?? 3;
   const c = {
     id: sp.id,
     species: sp.id,
+    gift: sp.gift || 0,
     x: 0,
     y: 0,
     angle: opts.angle ?? -0.12,

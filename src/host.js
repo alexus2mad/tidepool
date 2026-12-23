@@ -2,10 +2,10 @@
 // the page with compact snapshots, applies the page's commands, and saves the
 // pool. It runs inside a Web Worker (worker.js) so simulating never blocks the
 // page, or on the page itself where workers are unavailable.
-import { World, SCENARIOS, HUNT, dnaToGenome } from './sim.js?v=202612222342';
-import { saveRecord, loadRecord, storageAvailable } from './store.js?v=202612222342';
-import { F_CELL } from './fields.js?v=202612222342';
-import { hashString } from './rng.js?v=202612222342';
+import { World, SCENARIOS, HUNT, dnaToGenome, GIFT } from './sim.js?v=202612230033';
+import { saveRecord, loadRecord, storageAvailable } from './store.js?v=202612230033';
+import { F_CELL } from './fields.js?v=202612230033';
+import { hashString } from './rng.js?v=202612230033';
 
 // floats per creature in a snapshot:
 // id, x, y, angle, size, species, energy/cap, glow, thrust, phase, diet, flags (1 sick, 2 seeking), parasites, age, mouth,
@@ -13,7 +13,9 @@ import { hashString } from './rng.js?v=202612222342';
 // ticks since its jaws last snapped + 1000 x at what, what it is grazing + how fast (0..0.99)
 // then of a hold: its stage plus how hard the prey thrashes (0..0.99), where the teeth are (1 head, -1 tail), and
 // how firm the grip is; strike 5 is a rival pulling at the same prey
-export const CR = 24;
+// last: its gift (0..16) + 32 x how well it blends in (0..7) + 256 stunned + 512 startled + 1024 its lure is lit + 2048 drawn to one
+// + 4096 weak with venom + 8192 its tail is growing back + 16384 withdrawn + 32768 in the air + 65536 behind ink
+export const CR = 25;
 // floats per body of the dead: id, x, y, angle, size, species, share left, diet
 export const BR = 8;
 const TICKS_PER_SEC = 60; // 1x is the same speed on every display
@@ -286,6 +288,8 @@ export class SimHost {
       cr[o + 21] = hold ? hold.stage + Math.min(0.99, hold.thrash) : 0;
       cr[o + 22] = hold ? (c.hunt && !c.heldBy ? c.hunt.at : hold.at) : 0;
       cr[o + 23] = hold ? Math.max(0, hold.grip) + (c.rival || (c.hunt && c.hunt.o.rival) ? 2 : 0) : 0; // (2 more: a rival has hold of it too)
+      const fx = c.fx;
+      cr[o + 24] = (c.genome.gift || 0) + 32 * Math.round(fx.mask * 7) + (fx.stun > 0 ? 256 : 0) + (fx.spook > 0 ? 512 : 0) + (fx.luring ? 1024 : 0) + (fx.lureT > 0 ? 2048 : 0) + (fx.venom > 0 ? 4096 : 0) + (c.genome.gift === GIFT.tail && fx.giftAt > w.tick ? 8192 : 0) + (fx.shell > 0 ? 16384 : 0) + (fx.air > 0 ? 32768 : 0) + (fx.ink > 0 ? 65536 : 0);
       cr[o + 20] = c.foodRate > 0 ? c.foodKind + Math.min(0.99, c.foodRate) : 0;
     }
     let fn = 0, bn = 0;
@@ -443,7 +447,7 @@ export class SimHost {
     };
     if (this.selGenome !== g) {
       this.selGenome = g;
-      d.genome = { w: Float32Array.from(g.w), size: g.size, sense: g.sense, diet: g.diet, osc: g.osc, sexual: g.sexual, imm: g.imm, tOpt: g.tOpt, tWidth: g.tWidth, tox: g.tox, learn: g.learn, poison: g.poison ?? 0, armour: g.armour ?? 0, grow: g.grow ?? 0.04, eyes: g.eyes ?? 0, mouth: g.mouth ?? 0.5, leak: g.leak ? Float32Array.from(g.leak) : null };
+      d.genome = { w: Float32Array.from(g.w), size: g.size, sense: g.sense, diet: g.diet, osc: g.osc, sexual: g.sexual, imm: g.imm, tOpt: g.tOpt, tWidth: g.tWidth, tox: g.tox, learn: g.learn, poison: g.poison ?? 0, armour: g.armour ?? 0, grow: g.grow ?? 0.04, eyes: g.eyes ?? 0, mouth: g.mouth ?? 0.5, gift: g.gift ?? 0, leak: g.leak ? Float32Array.from(g.leak) : null };
     }
     const now = performance.now();
     if (c.w !== g.w && (d.genome || now - this.selWAt > 400)) {
@@ -487,6 +491,7 @@ export class SimHost {
       species.push({
         id: s.id, name: s.name, hue: s.hue, count: s.count, peak: s.peak, born: s.born, extinct: s.extinct, parent: s.parent,
         diet: s.diet, mouth: s.mouth, invader: s.invader, plagueActive: s.plagueActive, plagues: s.plagues, tox: s.tox, tOpt: s.tOpt,
+        gift: s.rep ? s.rep.gift || 0 : 0,
         size: s.rep ? Math.round(s.rep.size * 100) / 100 : 3, eyes: s.rep ? Math.round((s.rep.eyes ?? 0) * 100) / 100 : 0, armour: s.rep ? Math.round((s.rep.armour ?? 0) * 100) / 100 : 0, poison: s.rep ? Math.round((s.rep.poison ?? 0) * 100) / 100 : 0,
       });
     }
