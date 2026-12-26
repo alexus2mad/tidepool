@@ -123,7 +123,8 @@ export class SimHost {
           const escape = c && pool.reduce((a, b) => probe(b.genome).flee > probe(a.genome).flee ? b : a);
           const selected = pool.includes(this.sel) ? family(w, this.sel) : null;
           this.post({ type: 'trial', seed: w.seed, kin: c && family(w, c), escape: escape && family(w, escape),
-            selected, last: this.schoolDonor, loom: !!w.opts.loom, lateral: w.opts.lateral });
+            selected, last: this.schoolDonor, loom: !!w.opts.loom, lateral: w.opts.lateral,
+            visualLock: w.opts.visualLock });
           return;
         }
         case 'frame':

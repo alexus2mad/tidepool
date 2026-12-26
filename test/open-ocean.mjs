@@ -1,6 +1,6 @@
 // Open-ocean evolution invariants. No particular mutation ever has to win.
 import assert from 'node:assert/strict';
-import { World, SCENARIOS, OCEAN, GIFT, cloneGenome, mutate, wakeCover, swimmingLoad } from '../src/sim.js';
+import { World, SCENARIOS, OCEAN, GIFT, cloneGenome, mutate, wakeCover, swimmingLoad, visualOverlap } from '../src/sim.js';
 import { IN, OUT, N_IN, N_OUT, N_HID, think, outputBiasIndex, mirrorPair } from '../src/brain.js';
 import { SimHost } from '../src/host.js';
 import { mulberry32 } from '../src/rng.js';
@@ -24,6 +24,57 @@ for (const gift of Object.values(GIFT)) {
 }
 assert.deepEqual(mutate(founder, mulberry32(3), 0, OCEAN).w, founder.w);
 assert.ok(probe(founder).forage > 0.5);
+
+// With the same random stream the trait step changes the body only.
+const mild = mutate(founder, mulberry32(77), 1, { ...OCEAN, traitScale: 1 });
+const wide = mutate(founder, mulberry32(77), 1, { ...OCEAN, traitScale: 2 });
+assert.deepEqual(mild.w, wide.w);
+assert.deepEqual(mild.leak, wide.leak);
+assert.notEqual(mild.sense, wide.sense);
+assert.ok(Math.abs(wide.sense - founder.sense - 2 * (mild.sense - founder.sense)) < 1e-9);
+
+// The hunter sees ambiguous projected motion across species boundaries.
+// Facing direction and species labels cannot change the image score.
+const tank = new World(63, { ...OCEAN, basin: true, width: 600, height: 400,
+  origin: 'soup', initialPop: 0, visualLock: 2.5 }, { empty: true });
+const eye = tank.spawnCreature({ ...cloneGenome(founder), diet: 0.9, size: 6 }, { x: 200, y: 200, angle: 0, energy: 65 });
+const target = tank.spawnCreature(cloneGenome(founder), { x: 221, y: 200, angle: 1 });
+const neighbour = tank.spawnCreature(cloneGenome(founder), { x: 222, y: 208, angle: -1 });
+target.vy = neighbour.vy = 1.4;
+const image = visualOverlap(eye, target, neighbour);
+assert.ok(image > 0);
+assert.ok(image > visualOverlap(eye, target, { ...neighbour, vy: -1.4 }));
+assert.equal(visualOverlap(eye, target, { ...neighbour, x: 180 }), 0);
+assert.equal(visualOverlap(eye, target, { ...neighbour, radius: 0.5 }), 0);
+assert.equal(image, visualOverlap(eye, target, { ...neighbour, species: target.species, angle: 1 }));
+tank.creatureGrid.build(tank.creatures);
+function windup() {
+  eye.hunt = null;
+  tank.aim(eye, 0);
+  assert.equal(eye.hunt.o, target);
+  return eye.hunt.wait;
+}
+const delayed = windup();
+neighbour.vis = 0;
+const clear = windup();
+neighbour.vis = 1;
+assert.ok(delayed > clear && delayed <= Math.ceil(clear * 3.5));
+tank.opts.confusion = false;
+assert.equal(windup(), clear);
+tank.opts.confusion = true;
+assert.equal(windup(), delayed);
+const savedLock = World.deserialize(tank.serialize()).creatures[0].hunt;
+assert.equal(savedLock.wait, delayed);
+assert.equal(savedLock.o.id, target.id);
+// The distractor can belong to the hunter's own species. Changing its
+// velocity alone should alter the delay.
+neighbour.species = eye.species;
+assert.equal(windup(), delayed);
+neighbour.vy = -target.vy;
+assert.ok(windup() < delayed);
+neighbour.vy = target.vy;
+tank.opts.visualLock = 0;
+assert.equal(windup(), clear);
 
 // dx and dy point from a swimmer to the source. A moving body gives
 // cover behind it and to the side. A uniform current alone gives none.
@@ -155,6 +206,7 @@ const trial = messages.at(-1);
 assert.equal(trial.type, 'trial');
 assert.equal(trial.selected.id, brood[0].id);
 assert.equal(trial.lateral, OCEAN.lateral);
+assert.equal(trial.visualLock, OCEAN.visualLock);
 assert.ok(trial.escape.gen > 0);
 assert.equal(JSON.stringify(ocean.serialize()), snapshot);
 const restored = World.deserialize(JSON.parse(snapshot));

@@ -484,7 +484,7 @@ export function mutate(g, rng, rate, variation = {}) {
   const c = cloneGenome(g);
   const w = c.w;
   // A lower point scale keeps more of a working circuit intact between
-  // larger variations. Body genes still mutate at the ordinary rate.
+  // larger variations. Body variation has an independent step size.
   const point = rate * (variation.pointScale ?? 1);
   const p = 0.06 * point;
   for (let i = 0; i < N_WEIGHTS; i++) {
@@ -494,14 +494,15 @@ export function mutate(g, rng, rate, variation = {}) {
   if (variation.branching && rng() < variation.branching * rate) branchSense(w, rng);
   if (variation.splitCircuit && rng() < variation.splitCircuit * rate) splitCircuit(c, rng);
   if (variation.mirror && rng() < variation.mirror * rate) splitCircuit(c, rng, true);
-  c.size = clamp(c.size + gauss(rng) * 0.22 * rate, 2, 12);
-  c.sense = clamp(c.sense + gauss(rng) * 6 * rate, 30, 200);
-  c.diet = clamp(c.diet + gauss(rng) * 0.035 * rate, 0, 1);
-  c.mouth = clamp(c.mouth + gauss(rng) * 0.03 * rate, 0, 1);
+  const step = rate * (variation.traitScale ?? 1);
+  c.size = clamp(c.size + gauss(rng) * 0.22 * step, 2, 12);
+  c.sense = clamp(c.sense + gauss(rng) * 6 * step, 30, 200);
+  c.diet = clamp(c.diet + gauss(rng) * 0.035 * step, 0, 1);
+  c.mouth = clamp(c.mouth + gauss(rng) * 0.03 * step, 0, 1);
   c.osc = clamp(c.osc + gauss(rng) * 0.004 * rate, 0.004, 0.2);
   if (rng() < 0.08 * rate) c.sexual = clamp(c.sexual + gauss(rng) * 0.08, 0, 1);
-  c.tOpt = clamp(c.tOpt + gauss(rng) * 0.02 * rate, 0, 1);
-  c.tWidth = clamp(c.tWidth + gauss(rng) * 0.01 * rate, 0.05, 0.5);
+  c.tOpt = clamp(c.tOpt + gauss(rng) * 0.02 * step, 0, 1);
+  c.tWidth = clamp(c.tWidth + gauss(rng) * 0.01 * step, 0.05, 0.5);
   if (rng() < 0.3 * rate) c.tox = clamp(c.tox + gauss(rng) * 0.04, 0, 1);
   if (rng() < 0.15 * rate) c.learn = clamp(c.learn + gauss(rng) * 0.06, 0, 1);
   if (rng() < 0.2 * rate) c.poison = clamp(c.poison + gauss(rng) * 0.05, 0, 1);
@@ -645,8 +646,9 @@ export function physiology(g, size = g.size, kleiber = true) {
 // on a brand-new world (before the first tick).
 // New open seas opt in at creation. Existing seas keep their saved rules.
 export const OCEAN = {
-  freeResponses: true, localMotion: true, lateral: 2, contrast: 1.4, roughWater: true,
-  pointScale: 0.04, branching: 0.2, mirror: 0.16, fronts: true, loom: true, batch: 5,
+  freeResponses: true, localMotion: true, lateral: 2, contrast: 4.5, roughWater: true,
+  pointScale: 0.002, branching: 0.55, mirror: 0.46, traitScale: 2, visualLock: 2.5,
+  fronts: true, loom: true, batch: 5,
 };
 const NURSERY = {
   origin: 'nursery', branching: 0.5, pointScale: 0.1, localMotion: true, gifts: false, brood: 4,
@@ -733,6 +735,25 @@ export function wakeCover(o, dx, dy, d2) {
 // Even completely sheltered swimming pays the full still-water cost.
 export function swimmingLoad(work, shear, shelter) {
   return 1 + 1.6 * Math.min(1, work) * shear * (1 - shelter);
+}
+
+// How hard is it to single out one image? A distractor must occupy
+// nearby visual space, have a similar apparent size and move similarly.
+// Positions and velocities are relative to the observer. No kin, diet,
+// school membership or motor instructions enter the calculation.
+export function visualOverlap(eye, target, other) {
+  const x = target.x - eye.x, y = target.y - eye.y;
+  const u = other.x - eye.x, v = other.y - eye.y;
+  const r2 = x * x + y * y, s2 = u * u + v * v;
+  if (x * u + y * v <= 0 || s2 < 1 || r2 < 1) return 0;
+  const scale = Math.sqrt(r2 / s2);
+  const relativeSize = scale * other.radius / target.radius;
+  if (relativeSize < 0.45 || relativeSize > 2.2) return 0;
+  const spread = (x * v - y * u) ** 2 / (r2 * s2);
+  const du = target.vx - eye.vx - (other.vx - eye.vx) * scale;
+  const dv = target.vy - eye.vy - (other.vy - eye.vy) * scale;
+  const size = Math.min(relativeSize, 1 / relativeSize);
+  return size * size / ((1 + 4 * spread) * (1 + 2 * (du * du + dv * dv)));
 }
 
 // ---------------------------------------------------------------- spatial hash
@@ -3261,7 +3282,18 @@ export class World {
       pickBig = big;
     });
     if (!pick) return;
-    c.hunt = { phase: HUNT.coil, t: 0, wait: pickBig ? COIL_BIG : COIL, o: pick, near: Infinity, gain: 0, share: 0, hold: 0, slip: 0, rate: 0, lurked: this.tick <= c.lurkUntil };
+    let wait = pickBig ? COIL_BIG : COIL;
+    if (this.opts.visualLock && this.opts.coop && this.opts.confusion !== false) {
+      let clutter = 0;
+      this.creatureGrid.query(c.x, c.y, Math.min(sense, 70), j => {
+        const o = cs[j];
+        if (o === pick || o === c || !o.alive || o.heldBy || o.fx.air > 0) return;
+        const d2 = (o.x - c.x) ** 2 + (o.y - c.y) ** 2;
+        if (d2 < Math.min(4900, (sense * o.vis) ** 2)) clutter += visualOverlap(c, pick, o);
+      });
+      wait += Math.round(wait * this.opts.visualLock * clutter / (0.28 + clutter));
+    }
+    c.hunt = { phase: HUNT.coil, t: 0, wait, o: pick, near: Infinity, gain: 0, share: 0, hold: 0, slip: 0, rate: 0, lurked: this.tick <= c.lurkUntil };
     this.stats.strikes = (this.stats.strikes || 0) + 1;
   }
 
@@ -3665,8 +3697,9 @@ export class World {
     if (o.genome.gift === GIFT.sting && this.tick >= o.fx.giftAt && o.energy > o.cap * 0.1 && !o.heldBy) return this.stung(o, c);
     if (o.genome.gift === GIFT.slime && this.tick >= o.fx.giftAt && o.energy > o.cap * 0.15 && !o.heldBy) return this.slimed(c, o);
     if (c.genome.gift === GIFT.punch && this.tick >= c.fx.giftAt && c.energy > c.cap * 0.12) this.punch(c, o);
-    // a tight school confuses the attacker
-    if (this.opts.coop && this.opts.confusion !== false && o.kinClose > 0 && this.rng() * (1 + CONFUSION * o.kinClose) > 1) return this.missed(c, o, false);
+    // Older oceans roll for crowd confusion here. Hunters using visual
+    // overlap have already spent the extra time aiming.
+    if (!this.opts.visualLock && this.opts.coop && this.opts.confusion !== false && o.kinClose > 0 && this.rng() * (1 + CONFUSION * o.kinClose) > 1) return this.missed(c, o, false);
     // plates turn teeth away, and a thicket gets in the way
     if (this.opts.escape !== false && this.rng() > (this.opts.strikeSure ?? 0.9) * (1 - ARMOUR_DODGE * this.armourOf(o)) * (o.cover === 2 ? BUSH_STRIKE : 1)) return this.missed(c, o, true);
     if (big) {
