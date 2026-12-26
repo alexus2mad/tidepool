@@ -1,6 +1,6 @@
 # Can a school emerge?
 
-The Nursery and Tidal estuary ask whether prey can inherit a response to nearby relatives and keep it in a changing population. No reward, fitness score or steering command refers to the school detector. The regular sea keeps its original rules, including species with inborn social instincts.
+The Nursery and Tidal estuary ask whether prey can inherit a response to nearby relatives and keep it in a changing population. No reward, fitness score or steering command refers to the school detector. For the single-founder experiment and matched hunter encounters, see [Open ocean](open-ocean.md). Previously saved seas keep their original rules.
 
 ## What can change
 

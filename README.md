@@ -6,7 +6,7 @@
 
 ![tidepool in its fourth year: fish over a seagrass meadow in sunlit shallows, light playing on the floor. The field guide on the left lists the species with their portraits, habitats and trends; the inspector on the right follows one creature; the river of life below shows how the species rose and fell.](docs/screenshot.jpg)
 
-In the open ocean, one cell starts with food seeking and toxin avoidance. Each descendant inherits a small recurrent brain. Mutations, competition, learning and the occasional inborn gift change how the animals use their senses. In the two experimental seas you can ask a narrower question. Can prey learn to swim together across generations when their founders have no social steering?
+In the open ocean, one cell starts with food seeking and toxin avoidance. Its descendants inherit a small recurrent brain. They can sense relatives swimming nearby and hunters closing in. The founder has no steering response to either. Over generations, some families turn together or dodge a hunter. Others ignore the same signals or turn the wrong way.
 
 ## What you can do
 
@@ -32,11 +32,16 @@ In the open ocean, one cell starts with food seeking and toxin avoidance. Each d
 
 ## Can a school emerge?
 
+Choose a **new Open ocean** to watch from a single cell. Older saves retain their original rules. Prey sometimes hatch in small broods, each with a shared inherited brain and independent starting directions. Moving bands of plankton give relatives reasons both to meet and to compete. Mutations can copy a pathway between directional senses with either sign, or mirror one neuron across the animal’s midline. No steering command or reproductive reward depends on the school detector.
+
 Choose **Nursery** in the world menu for four families of filter feeders and three hunters. **Tidal estuary** adds grazers, sifters and local plankton patches with two pulses of fresh food each day. Neither sea gives its founders a steering response to other animals. Both retain the basic feeding reflex. Each brood starts with four copies of a newly mutated prey brain, independent headings and one shared energy budget.
 
-Open the field guide and choose **Test a family** after the first births. The sea pauses. Two tanks show copies of a promising offspring with matching starting positions. Change the second tank’s senses, turn hunters off, or replay the same encounter. Silver markings identify the largest measured school. **Follow next school** waits for a real travelling group in the sea. It can take a long time or never happen.
+In the field guide, **Follow next school** waits for a travelling group of at least four prey. This can take a long time or never happen. **Test a family** pauses the sea and starts two matched tanks. Choose **Following** for the ungifted prey you are watching or **Last school** for an ungifted participant from a recent sighting. That sample lasts until you change seas or reload.
 
-See [the experiment notes](docs/schooling.md) for the detector, controls, pilot results and reproduction commands.
+- **Kin response** picks a promising living swimmer by testing its inherited turn. Watch 16 copies with matching starts on each side. Mute kin movement or position in one tank and compare how often they travel together. Silver markings identify the largest measured school.
+- **Threat response** picks the strongest turn away in a probe. One hunter approaches one swimmer. The second copy loses the dedicated threat cues but can still see the hunter as a neighbour. **New positions** alternates the side of approach. **Free** means alive and outside the jaws.
+
+See [open-ocean results and replay commands](docs/open-ocean.md) and [the Nursery and estuary experiments](docs/schooling.md) for the evidence and limitations.
 
 ## How it works
 
@@ -70,7 +75,7 @@ See [the experiment notes](docs/schooling.md) for the detector, controls, pilot 
 
 **Defences.** Poison makes a creature hurt whoever eats or bites it (toxin resistance protects); armour turns away strikes and blunts bites. Both cost upkeep and armour slows, so defended and undefended prey can coexist. A creature can puff itself up, like a pufferfish: it then looks and counts half as big again, too big for a slightly bigger hunter to swallow (a swarm can still bite it), but it swims slowly and burns energy. Loose pebbles lie on the seabed: solid, and any creature can choose to pick one up, carry it and put it down anywhere, so walls and enclosures are possible. Hunters can see a neighbour's glow, so warning colours (and mimics) can evolve if hunters learn to shun glowing prey; at night a glow gives its owner away.
 
-**Gifts.** Now and then a small clutch is born with an inborn power taken from a real animal, usually one the sea lacks, and founds a species that has its body and keeps its power. The founders are also born with fitting instincts (an anglerfish lies in wait, dolphins keep together), which then evolve like the rest of the brain. Gifts work as reflexes and cost upkeep, and most need energy and a rest after use, so whether a gifted species lasts is up to the sea.
+**Gifts.** Occasionally a clutch founds a species with the body and power of a real animal. Gifts work as reflexes and cost upkeep. Most need energy and a rest after use. In new open oceans, a gift can change anatomy or foraging. It supplies no new steering toward kin or away from a hunter. An animal may still deploy ink or leap automatically. Other scenarios and older saves can have inborn social and defensive turns.
 
 | To escape | To hunt | Either |
 |---|---|---|
@@ -223,11 +228,16 @@ src/
   main.js     input, frame loop, panels, layers, the world sheet, chronicle, tutorial
 test/
   headless.mjs  long-run ecology check
+  schools.mjs, nursery.mjs, invasion.mjs  detector, paired tanks and lineage control tests
+  evasion.mjs, open-ocean.mjs  matched hunts, neutral origin, inheritance and sightings
   features.mjs  feature and persistence tests, in parallel (or one part by name)
   bodies.html   a page of creature bodies, for working on how they look
 tools/
   bump.mjs      fresh module versions for a release
   measure.mjs   many seas at once, with a table of ecological measures
+  open-ocean.mjs   observe one full sea and challenge selected families
+  rewind.mjs       replay a real group with one sense muted
+  holdout.mjs      sample before probing and test against mirrored approaches
 ```
 
 ---
