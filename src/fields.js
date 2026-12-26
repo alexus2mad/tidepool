@@ -120,8 +120,8 @@ export class Fields {
 
   // One tick's share of the work. sun: the season's and the hour's light (about 1);
   // fertility scales growth and what flows in.
-  step(tick, sun, fertility) {
-    for (let j = tick % STRIDE; j < this.R; j += STRIDE) this.row(j, sun, fertility);
+  step(tick, sun, fertility, fronts = false) {
+    for (let j = tick % STRIDE; j < this.R; j += STRIDE) this.row(j, sun, fertility, fronts ? tick : -1);
   }
 
   // Experimental nursery inlet. Mix the suspended plankton still in the
@@ -164,12 +164,15 @@ export class Fields {
     else this.lost -= net;
   }
 
-  row(j, sun, fertility) {
+  row(j, sun, fertility, frontTick = -1) {
     const { C, R, P, A, D, N, water, light, capA, feed, down } = this;
     const { u, v, C: fC, cell: fCell = 40 } = this.flow;
     const dt = STRIDE, mix = MIX * dt, adv = (1.2 * dt) / F_CELL;
     const gP = GROW_P * dt * sun * fertility, gA = GROW_A * dt * (0.5 + 0.5 * sun) * fertility;
     const fj = Math.min(this.flow.R - 1, Math.round(((j + 0.5) * F_CELL) / fCell));
+    // Slowly travelling convergence bands concentrate plankton. Transfer
+    // across a shared edge only, so there is no source, sink or land crossing.
+    const phase = j * 0.081 + 0.65 * Math.sin(j * 0.14) - frontTick * 0.0018;
     let gained = 0, lost = 0;
     for (let i = 0, k = j * C; i < C; i++, k++) {
       if (!water[k]) continue;
@@ -217,6 +220,12 @@ export class Fields {
         f = f > 0.35 ? 0.35 : f < -0.35 ? -0.35 : f;
         const out = mix + (f > 0 ? f : 0), back = mix + (f < 0 ? -f : 0);
         const mp = out * p - back * P[q], mn = out * n - back * N[q], md = 0.25 * (out * d - back * D[q]);
+        if (!side && frontTick >= 0) {
+          const drift = 0.23 * Math.sin(i * 0.19 + phase);
+          const shift = drift * (drift > 0 ? p : P[q]);
+          p -= shift;
+          P[q] += shift;
+        }
         p -= mp;
         P[q] += mp;
         n -= mn;

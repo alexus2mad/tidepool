@@ -2,7 +2,9 @@
 // Usage: node test/headless.mjs [ticks] [seed]
 import { World } from '../src/sim.js';
 
-const ticks = Number(process.argv[2] ?? 30000);
+// Large clutches change how many generations fit in a season. Allow
+// 40k ticks, still require >20 generations and only one original cell.
+const ticks = Number(process.argv[2] ?? 40000);
 const seed = Number(process.argv[3] ?? 42);
 const w = new World(seed);
 const t0 = performance.now();
@@ -29,6 +31,6 @@ console.log(`\n${ticks} ticks in ${(ms / 1000).toFixed(1)}s (${(ms / ticks).toFi
 console.log(`species ever: ${w.nextSpeciesId - 1}, min pop after warm-up: ${minPop}`);
 
 // Sanity assertions: life must be self-sustaining through reproduction, not respawning.
-const ok = w.stats.births > w.stats.spawns * 5 && w.creatures.length >= 20 && w.stats.maxGen > 20;
+const ok = w.stats.spawns === 1 && w.stats.births > w.stats.spawns * 5 && w.creatures.length >= 20 && w.stats.maxGen > 20;
 console.log(ok ? 'PASS: ecosystem is self-sustaining' : 'FAIL: ecosystem is not self-sustaining');
 process.exit(ok ? 0 : 1);

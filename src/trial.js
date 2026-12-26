@@ -46,12 +46,12 @@ export function muteCue(w, cue = 'kin') {
 }
 
 export class Trial {
-  constructor(genome, seed, { rotate = false, mute = null, hunters = 2, confusion = true, drafting = true } = {}) {
+  constructor(genome, seed, { rotate = false, mute = null, hunters = 2, confusion = true, drafting = true, loom = false } = {}) {
     const w = this.world = new World(seed, {
       ...SCENARIOS.nursery.opts, width: 900, height: 600, basin: true,
       origin: 'soup', initialPop: 0, environment: false, parasites: false,
       learning: false, plagues: false, whaleFalls: false, mateMood: 2,
-      confusion, drafting,
+      confusion, drafting, loom,
     }, { empty: true });
     w.tick = 270; // daylight throughout
     w.fields.P.fill(w.opts.inlet * w.opts.fertility);
@@ -70,7 +70,7 @@ export class Trial {
       }));
     }
     const hunter = firstCellGenome(rng);
-    hunter.size = 5.2;
+    hunter.size = hunterSize(genome);
     hunter.diet = 0.95;
     hunter.sense = 170;
     const enemies = w.newSpecies(hunter, null, 13);
@@ -99,3 +99,43 @@ export class Trial {
 }
 
 const rngAngle = (rng) => rng() * Math.PI * 2;
+
+// Use the family trial's hunter, with one fixed brain across all challenges.
+// Large enough to swallow the prey without help.
+export const hunterSize = g => Math.max(5.2, 1.1 * g.size);
+
+export function startEncounter(genome, seed, side, muted = false, loom = false) {
+  if (genome.gift) throw new Error('Evasion requires a donor without a gift');
+  const g = cloneGenome(genome);
+  // Before spawnCreature caches the transposed input weights. Peer cues stay live.
+  if (muted) {
+    for (let row = 0; row < N_IN * N_HID; row += N_IN) {
+      g.w.fill(0, row + IN.threat, row + IN.threat + 3);
+      g.w[row + IN.closing] = 0;
+    }
+  }
+  const world = new World(seed, {
+    ...SCENARIOS.nursery.opts, width: 1000, height: 1000, basin: true, currentStrength: 0,
+    origin: 'soup', initialPop: 0, minPop: 0, mateMood: 2, learning: false,
+    environment: false, parasites: false, plagues: false, whaleFalls: false, gifts: false, loom,
+  }, { empty: true });
+  world.tick = 270; // daylight
+  world.historyEvery = Infinity; // skip chart probes
+  world.fields.P.fill(world.opts.inlet * world.opts.fertility);
+
+  const rng = mulberry32(seed);
+  const bearing = side * (Math.PI / 6 + rng() * Math.PI / 3);
+  const distance = Math.min(0.9 * g.sense, 42 + 24 * rng());
+  const prey = world.spawnCreature(g, { x: world.W / 2, y: world.H / 2, angle: 0 });
+  const h = { ...firstCellGenome(mulberry32(1)), size: hunterSize(g), diet: 0.95, sense: 170 };
+  const hunter = world.spawnCreature(h, {
+    x: prey.x + distance * Math.cos(bearing), y: prey.y + distance * Math.sin(bearing),
+    angle: bearing + Math.PI,
+  });
+  // Both visible and closing from the first decision, even with stealth on.
+  for (const c of [prey, hunter]) {
+    c.vx = c.hx * c.maxSpeed * 0.5;
+    c.vy = c.hy * c.maxSpeed * 0.5;
+  }
+  return { world, prey, hunter, bearing, distance };
+}

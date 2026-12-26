@@ -1130,7 +1130,7 @@ dialog#trialDialog {
   color: var(--foam);
   cursor: pointer;
 }
-#trialCue {
+#trialCue, #trialFamily {
   max-width: 100%;
   border: none;
   border-radius: 5px;
@@ -1140,7 +1140,13 @@ dialog#trialDialog {
   padding: 2px 4px;
   cursor: pointer;
 }
-#trialCue option {
+#trialSubject {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#trialCue option, #trialFamily option {
   font: 16px var(--sans);
 }
 .tanks {
@@ -1215,7 +1221,7 @@ dialog#trialDialog {
   }
 }
 @media (max-width: 760px), (pointer: coarse) {
-  #nursery button, #trialDialog button, #trialDialog summary, .trial-meta label, #trialCue {
+  #nursery button, #trialDialog button, #trialDialog summary, .trial-meta label, #trialCue, #trialFamily {
     min-height: 44px;
   }
   #trialClose {
@@ -1227,6 +1233,7 @@ dialog#trialDialog {
   #trialTitle { font-size: 18px; }
   #trialDialog .sheet-head { gap: 2px; }
   .trial-meta { margin: 0; font-size: 13px; }
+  #trialFamily { max-width: 45%; }
   .tanks figure { width: 100%; }
   .tanks canvas { height: max(96px, calc(50dvh - 178px)); object-fit: contain; }
   .tanks figcaption { min-height: 24px; padding-block: 0; }

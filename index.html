@@ -162,17 +162,23 @@
 
   <dialog id="trialDialog" class="sheet" aria-labelledby="trialTitle">
     <header class="sheet-head">
-      <h2 id="trialTitle">Do they swim together?</h2>
+      <h2 id="trialTitle">Test a family</h2>
       <button class="ctl icon" id="trialClose" aria-label="Close trial"><svg viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6" /></svg></button>
     </header>
     <div class="trial-meta">
+      <select id="trialFamily" aria-label="Choose a family to observe">
+        <option value="kin">Kin response</option>
+        <option value="escape">Threat response</option>
+        <option value="selected">Following</option>
+        <option value="last">Last school</option>
+      </select>
       <span id="trialSubject"></span>
       <label><input type="checkbox" id="trialHunters" checked> Hunters</label>
     </div>
     <div class="tanks">
       <figure>
         <figcaption>Inherited senses</figcaption>
-        <canvas width="900" height="600" aria-label="Prey sensing their relatives normally"></canvas>
+        <canvas width="900" height="600" aria-label="Prey with inherited senses"></canvas>
         <div><b></b><span></span></div>
       </figure>
       <figure>
@@ -182,6 +188,7 @@
             <option value="heading">No kin heading</option>
             <option value="bearing">No kin position</option>
             <option value="threat">No threat direction</option>
+            <option value="duel">Duel · no threat cues</option>
             <option value="rotate">Rotated kin directions</option>
           </select>
         </figcaption>
@@ -196,8 +203,9 @@
     </div>
     <details class="fold">
       <summary>How the test works</summary>
-      <p>We pick the offspring whose inherited brain turns most with its kin in a test. Each tank starts with 16 copies in matching positions. You can switch both hunters off.</p>
-      <p>In the second tank, remove the direction to relatives, their direction of travel, or both. You can also hide the direction of threats, or give each swimmer a fixed random error in both kin directions.</p>
+      <p>Kin and Threat pick the strongest turns in a probe. Following tests the prey you follow. Last school keeps one ungifted swimmer from a sighting until you change seas or reload.</p>
+      <p>A duel pairs one prey with one hunter. The second prey loses the hunter’s direction, distance and closing speed but can still see a neighbour. New positions alternates the side of approach.</p>
+      <p>Other trials start with 16 copies in matching positions. Change a cue in the second tank to see how much it matters. Rotation gives each swimmer a fixed random error in both kin directions.</p>
       <p>Schooling measures how often free prey travel in step with at least three steady companions. Free means alive and out of a hunter’s jaws. One trial shows what a line can do. The whole sea may behave differently.</p>
     </details>
   </dialog>
@@ -319,7 +327,7 @@
       <details class="fold"><summary>How life works here</summary>
       <p>An enclosed sea, grown from its name: coasts and islands, coral reefs and seagrass meadows in the shallows, kelp forests on the cooler slopes, boulder fields whose crevices only small bodies fit into, and a deep basin cut by a trench where hot vents smoke. Geysers rumble and burst. Now and then a whale's carcass sinks to the floor and feeds scavengers for months. Currents run along the coasts; day turns to night, and summer to winter. Plankton, algae and detritus grow from the same nutrients and return them, so what is overgrazed takes time to come back.</p>
       <p>Each creature inherits a <b>genome</b> that shapes its body, senses and <b>neural network</b>. Most seas start with a single cell that seeks food and avoids toxins. Some species inherit special instincts.</p>
-      <p>In the <b>Nursery</b>, filter feeders start without a response to neighbours or hunters. Try <b>Follow next school</b> in the field guide to spot prey travelling together.</p>
+      <p>In new open oceans, the founder starts with no response to a hunter’s direction or the movement of relatives. Try <b>Follow next school</b> or <b>Test a family</b> in the field guide.</p>
       <p>Each moment a creature senses its surroundings (food, neighbours, threats and prey, kin, mates, warmth and toxins, cover, the smell of food and of blood, daylight, depth, the current) and its brain decides how to swim, whether to bite, glow, mate, give, clean, fight, puff up or carry a pebble. A well-fed creature splits in two, or spawns with a relative. Every child carries a few <b>mutations</b>. When a lineage drifts far enough it becomes a <b>new species</b>, with its own colour, body and name.</p>
       </details>
       <details class="fold keys"><summary>Keyboard</summary>

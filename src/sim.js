@@ -481,7 +481,7 @@ export function cloneGenome(g) {
 export function mutate(g, rng, rate, variation = {}) {
   const c = cloneGenome(g);
   const w = c.w;
-  // In the nursery keep more of a parent's working circuit intact between
+  // A lower point scale keeps more of a working circuit intact between
   // larger variations. Body genes still mutate at the ordinary rate.
   const point = rate * (variation.pointScale ?? 1);
   const p = 0.06 * point;
@@ -491,6 +491,7 @@ export function mutate(g, rng, rate, variation = {}) {
   }
   if (variation.branching && rng() < variation.branching * rate) branchSense(w, rng);
   if (variation.splitCircuit && rng() < variation.splitCircuit * rate) splitCircuit(c, rng);
+  if (variation.mirror && rng() < variation.mirror * rate) splitCircuit(c, rng, true);
   c.size = clamp(c.size + gauss(rng) * 0.22 * rate, 2, 12);
   c.sense = clamp(c.sense + gauss(rng) * 6 * rate, 30, 200);
   c.diet = clamp(c.diet + gauss(rng) * 0.035 * rate, 0, 1);
@@ -640,7 +641,8 @@ export function physiology(g, size = g.size, kleiber = true) {
 
 // Curated starting conditions. `opts` override DEFAULTS; `setup` runs once
 // on a brand-new world (before the first tick).
-export const OCEAN = {}; // (the defaults are the ocean; kept for tools that compare builds)
+// New open seas opt in at creation. Existing seas keep their saved rules.
+export const OCEAN = { freeResponses: true, localMotion: true, pointScale: 0.65, branching: 0.4, mirror: 0.18, fronts: true, loom: true, batch: 5 };
 const NURSERY = {
   origin: 'nursery', branching: 0.5, pointScale: 0.1, localMotion: true, gifts: false, brood: 4,
   width: 2000, height: 1200, islands: 1, boulderFields: 6, atoll: false,
@@ -648,7 +650,7 @@ const NURSERY = {
   fertility: 1.6, inlet: 1.5, upwellings: 5, minPop: 0, krill: false,
 };
 export const SCENARIOS = {
-  open: { name: 'Open ocean', blurb: 'One cell by a vent. Everything else evolves.', opts: {} },
+  open: { name: 'Open ocean', blurb: 'One cell by a vent. Everything else evolves.', opts: OCEAN },
   nursery: {
     name: 'Nursery',
     blurb: 'Hunters among young filter feeders. Will schools evolve?',
@@ -757,7 +759,7 @@ class Grid {
 // ---------------------------------------------------------------- world
 
 export class World {
-  constructor(seed = 1, opts = {}, { empty = false } = {}) {
+  constructor(seed = 1, opts = OCEAN, { empty = false } = {}) {
     this.opts = { ...DEFAULTS, ...opts };
     this.seed = seed >>> 0;
     this.rng = mulberry32(this.seed);
@@ -864,6 +866,10 @@ export class World {
     } else if (this.opts.origin === 'cell') {
       // Life begins once: a single cell by a vent. Everything descends from it.
       this.firstCell = firstCellGenome(this.rng);
+      if (this.opts.freeResponses) {
+        // Remove even the founder's faint random reactions to other animals.
+        for (let h = 0; h < N_HID; h++) this.firstCell.w.fill(0, h * N_IN + IN.peer, h * N_IN + IN.energy);
+      }
       const v = this.vents[0];
       // it is born comfortable at its own vent (tested: a warm-loving first cell nearly froze in the ice age)
       this.envSample(v.x, v.y);
@@ -872,6 +878,10 @@ export class World {
       // meat, and evolution can drop it (without it, a hunter's first instinct, to bite whatever
       // it touches, falls on its own young)
       if (this.opts.kinReflex !== false) {
+        if (this.opts.freeResponses) {
+          // The kin marker can inhibit biting, never steer the founder.
+          for (let o = 0; o < N_OUT; o++) this.firstCell.w[outputBiasIndex(o) + 4] = 0;
+        }
         this.firstCell.w[3 * N_IN + IN.kinFlag] = 2.0;
         this.firstCell.w[3 * N_IN + IN.energy] = 1.6; // (unless it is starving)
         this.firstCell.w[3 * N_IN + IN.bias] = -0.2;
@@ -1174,8 +1184,12 @@ export class World {
     const hunts = g.diet > 0.3;
     // A nursery brood shares a single mutation *and* the parent's investment.
     // A rare new response can meet peers with it before a whole line spreads.
-    const brood = !hunts && this.opts.brood > 1;
-    if (brood) clutch = this.opts.brood;
+    const eggs = this.opts.brood;
+    // At every third birth, an asexual prey spawn can invest more, divided among
+    // siblings with independent headings. No extra energy for the litter.
+    const batch = this.opts.batch && !hunts && !mate && p.children % 3 === 2;
+    const brood = !hunts && (eggs > 1 || batch);
+    if (brood) clutch = batch ? this.opts.batch : eggs;
     if ((!mate || hunts) && !g.gift && this.opts.gifts !== false && this.rng() < (hunts ? GIFT_RATE_MEAT : GIFT_RATE) * rate) {
       const pool = hunts ? [GIFT.lure, GIFT.shock, GIFT.venom, GIFT.suction, GIFT.echo, GIFT.mask, GIFT.sting, GIFT.punch, GIFT.spear] : [GIFT.bubbles, GIFT.mask, GIFT.shock, GIFT.jet, GIFT.tail, GIFT.ink, GIFT.sting, GIFT.slime, GIFT.shell, GIFT.leap];
       // one the sea does not have yet, so that many kinds live side by side
@@ -1184,7 +1198,7 @@ export class World {
       const fresh = pool.filter((k) => have[k] < GIFT_KNOWN);
       if (fresh.length) {
         g.gift = fresh[(this.rng() * fresh.length) | 0];
-        if (this.opts.nature !== false) instil(g); // (and with it the habits of its kind)
+        if (this.opts.nature !== false) instil(g, this.opts.freeResponses);
         clutch = CLUTCH;
       }
     }
@@ -1208,7 +1222,7 @@ export class World {
       mate.children++;
       invest = a + b;
     } else {
-      invest = p.energy * 0.5;
+      invest = p.energy * (batch ? 0.82 : 0.5);
       p.energy -= invest;
     }
     this.fields.add('D', p.x, p.y, invest * 0.2);
@@ -1386,7 +1400,7 @@ export class World {
     if (this.scents.length && this.tick % 10 === 0) this.scents = this.scents.filter((sc) => this.tick - sc.t < SCENT_TTL);
 
     // the living water: a few rows of plankton, algae, detritus and nutrients each tick
-    this.fields.step(this.tick, this.sun(), this.opts.fertility);
+    this.fields.step(this.tick, this.sun(), this.opts.fertility, this.opts.fronts);
     if (this.opts.inlet) {
       const stock = this.opts.inlet * this.opts.fertility * this.tide();
       if (this.opts.localInlet) this.fields.mixLocal(stock);
@@ -2277,7 +2291,10 @@ export class World {
       const gx = (vb - va) * (1 - ty) + (vd - vc) * ty, gy = (vc - va) * (1 - tx) + (vd - vb) * tx;
       const g = Math.sqrt(gx * gx + gy * gy);
       const steep = g / (here + 0.02 * c.size); // how much richer one cell further on, relative to here
-      const pull = g > 1e-9 ? (steep > 0.15 ? 1 : steep / 0.15) / g : 0; // (in even water there is nothing to steer by)
+      // Chemical contrast sensitivity matures over the first breeding cycle.
+      // A shallow gradient is a weak signal, especially just after hatching.
+      const threshold = this.opts.freeResponses && c.gen > 0 && c.age < 150 ? 0.15 + 1.35 * (1 - c.age / 150) : 0.15;
+      const pull = g > 1e-9 ? (steep > threshold ? 1 : steep / threshold) / g : 0;
       inp[0] = (gy * ch - gx * sh) * pull;
       inp[1] = (gx * ch + gy * sh) * pull;
       inp[2] = steep > 1 ? 1 : steep;
@@ -2413,7 +2430,7 @@ export class World {
               qdx = dx;
               qdy = dy;
             }
-            if (d2 < tbest && o.genome.diet > 0.3 && o.look > mySize * 1.05) {
+            if (d2 < tbest && o.genome.diet > 0.3 && (o.look > mySize * 1.05 || (this.opts.loom && o.look > mySize * 0.72 && dx * o.hx + dy * o.hy < 0))) {
               tbest = d2;
               threat = o;
               tdx = dx;
@@ -2440,8 +2457,16 @@ export class World {
     } else inp[4] = inp[5] = inp[6] = inp[7] = inp[8] = inp[9] = inp[10] = 0;
     if (threat) {
       const d = Math.sqrt(tbest) || 1e-6;
-      inp[11] = (tdy * ch - tdx * sh) / d;
-      inp[12] = (tdx * ch + tdy * sh) / d;
+      // Apparent expansion and aspect distinguish a closing hunter from
+      // one passing in the distance. No access to its goal or intentions.
+      let strength = 1;
+      if (this.opts.loom) {
+        const closing = -((threat.vx - c.vx) * tdx + (threat.vy - c.vy) * tdy) / d;
+        const toward = -(threat.hx * tdx + threat.hy * tdy) / d;
+        strength = clamp((threat.look * 10 / d) * (0.4 + 0.45 * toward + 0.4 * closing / c.maxSpeed), 0.06, 1);
+      }
+      inp[11] = (tdy * ch - tdx * sh) / d * strength;
+      inp[12] = (tdx * ch + tdy * sh) / d * strength;
       inp[13] = 1 - d / sense;
     } else inp[11] = inp[12] = inp[13] = 0;
     if (prey) {
@@ -3244,6 +3269,10 @@ export class World {
     const gap = Math.hypot(t.x - c.x, t.y - c.y) - c.radius - t.radius;
     const aimed = t.hunt && t.hunt.o === c && t.hunt.phase !== HUNT.hold;
     if (gift === GIFT.mask) {
+      if (this.opts.freeResponses) {
+        if (c.fx.mask > 0.6) this.gifted(c, 'masked');
+        return;
+      }
       // unless it has been singled out, it freezes and trusts its colours
       if (!aimed && gap > t.radius * 1.5 && c.energy > c.cap * 0.3 && this.terrain.habAt(c.x, c.y) !== HAB.DEEP) {
         c.thrust *= 0.05;
@@ -3279,8 +3308,10 @@ export class World {
       n++;
     });
     const t = c.seeThreat, d = Math.hypot(t.x - c.x, t.y - c.y) || 1;
-    c.vx -= ((t.x - c.x) / d) * c.maxSpeed;
-    c.vy -= ((t.y - c.y) / d) * c.maxSpeed;
+    if (!this.opts.freeResponses) {
+      c.vx -= ((t.x - c.x) / d) * c.maxSpeed;
+      c.vy -= ((t.y - c.y) / d) * c.maxSpeed;
+    }
     this.noteStrike('bubbles', c, c);
     if (n) this.gifted(c, 'bursts');
   }
@@ -3299,8 +3330,8 @@ export class World {
     this.noteStrike('ink', c, c);
     this.gifted(c, 'inks');
     const d = Math.hypot(c.x - t.x, c.y - t.y) || 1;
-    c.vx += ((c.x - t.x) / d) * c.maxSpeed * 2;
-    c.vy += ((c.y - t.y) / d) * c.maxSpeed * 2;
+    c.vx += (this.opts.freeResponses ? c.hx : (c.x - t.x) / d) * c.maxSpeed * 2;
+    c.vy += (this.opts.freeResponses ? c.hy : (c.y - t.y) / d) * c.maxSpeed * 2;
   }
 
   // Out of the water and over the hunter's head: nothing reaches it there.
@@ -3308,7 +3339,7 @@ export class World {
     c.fx.giftAt = this.tick + LEAP_REST;
     c.fx.air = AIR;
     c.energy -= LEAP_COST * c.cap;
-    c.angle = Math.atan2(c.y - t.y, c.x - t.x) + (this.rng() - 0.5) * 1.2;
+    if (!this.opts.freeResponses) c.angle = Math.atan2(c.y - t.y, c.x - t.x) + (this.rng() - 0.5) * 1.2;
     this.noteStrike('leap', c, c);
     this.gifted(c, 'leaps');
   }
@@ -3369,7 +3400,7 @@ export class World {
     c.fx.giftAt = this.tick + JET_REST;
     c.energy -= JET_COST * c.cap;
     const d = Math.hypot(c.x - t.x, c.y - t.y) || 1, ux = (c.x - t.x) / d, uy = (c.y - t.y) / d, side = this.rng() < 0.5 ? -0.7 : 0.7;
-    const a = Math.atan2(uy + ux * side, ux - uy * side);
+    const a = this.opts.freeResponses ? c.angle : Math.atan2(uy + ux * side, ux - uy * side);
     c.angle = a;
     c.vx = Math.cos(a) * c.maxSpeed * JET;
     c.vy = Math.sin(a) * c.maxSpeed * JET;

@@ -36,7 +36,7 @@ const engine = new Engine({
   onSnap: (m, sel) => onSnap(m, sel),
   onSaved: (m) => onSaved(m),
   onTrial: (m) => {
-    if (world.opts.origin !== 'nursery' || $('trialDialog').open) return;
+    if ($('nursery').hidden || $('trialDialog').open || m.seed !== world.seed) return;
     const previous = speed;
     setSpeed(0);
     showTrial(m, () => setSpeed(previous));
@@ -159,7 +159,7 @@ if (firstVisit) {
 function onReady(m) {
   school = [];
   seekingSchool = false;
-  $('nursery').hidden = m.opts.origin !== 'nursery';
+  $('nursery').hidden = m.opts.origin !== 'nursery' && !m.opts.freeResponses;
   $('tidalStock').hidden = !m.opts.tides;
   $('returnSea').hidden = m.opts.origin !== 'nursery';
   $('saved').textContent = '';
@@ -212,7 +212,7 @@ function onSnap(m, sel) {
     const text = `Plankton supply · ${Math.round(m.tide * 100)}%`;
     if ($('tidalStock').textContent !== text) $('tidalStock').textContent = text;
   }
-  if (m.school) {
+  if (m.school && (seekingSchool || !world.opts.freeResponses)) {
     const was = school.length;
     school = m.school.map((id) => world.byId.get(id)).filter((c) => c && c.strike !== 4);
     if (school.length < 4) school = [];
@@ -264,7 +264,7 @@ function toHeir(now) {
   }
   if (!heirNext.creature) {
     const { note } = heirNext;
-    select(null);
+    select(null, '', true);
     toast(note);
     return;
   }
@@ -327,13 +327,14 @@ function followSchool() {
   y /= school.length;
   const distance = (c) => Math.hypot(c.x - x, c.y - y);
   const c = school.reduce((a, b) => distance(a) < distance(b) ? a : b);
-  const span = Math.max(60, ...school.map(distance)) + distance(c) + 18;
+  const count = school.length, span = Math.max(60, ...school.map(distance)) + distance(c) + 18;
   select(c);
   renderer.zoomTo(Math.min(4, Math.min(renderer.safeW, renderer.safeH) / (2 * span)));
-  toast(`Found a school of ${school.length}`);
+  toast(`Found a school of ${count}`);
 }
 $('findSchool').addEventListener('click', () => {
   seekingSchool = !seekingSchool;
+  if (world.opts.freeResponses) engine.send({ type: 'watchSchools', on: seekingSchool });
   showSchoolChoice();
   if (!seekingSchool) return toast('School search cancelled');
   closeSheets();
@@ -342,8 +343,12 @@ $('findSchool').addEventListener('click', () => {
   else toast(speed ? 'Watching for a school' : 'Resume to look for a school');
 });
 
-function select(c, note = '') {
-  if (seekingSchool) {
+function select(c, note = '', automatic = false) {
+  if (seekingSchool && !automatic) {
+    if (world.opts.freeResponses) {
+      engine.send({ type: 'watchSchools', on: false });
+      school = [];
+    }
     seekingSchool = false;
     showSchoolChoice();
   }

@@ -1,15 +1,34 @@
 // Both plates run on the same clock. Only the two isolated tanks advance.
-import { Trial, TRIAL_TICKS, trialSeed } from './trial.js?v=202612230113';
+import { Trial, TRIAL_TICKS, trialSeed, startEncounter } from './trial.js?v=202612230113';
 import { trialArt } from './trial-art.js?v=202612230113';
 
 const $ = (id) => document.getElementById(id);
+
+// The exact same encounters as the headless assay. Stop each side on
+// death, but let the other finish the whole observation period.
+function duel(donor, seed, side, muted, loom) {
+  const match = startEncounter(donor.genome, seed, side, muted, loom);
+  return {
+    ...match, elapsed: 0,
+    step() {
+      if (this.prey.alive) this.world.step();
+      this.elapsed++;
+    },
+  };
+}
 
 function plate(figure, trial) {
   const paint = trialArt(figure.querySelector('canvas'), trial);
   const school = figure.querySelector('b'), free = figure.querySelector('span');
   let lastSample = -1;
-  return () => {
-    paint();
+  return (zoom) => {
+    paint(zoom);
+    if (trial.hunter) {
+      const { prey, hunter } = trial;
+      school.textContent = !prey.alive ? (prey.cause === 'eaten' ? 'Eaten' : 'Died') : prey.heldBy ? 'Caught' : 'Free';
+      free.textContent = prey.alive ? Math.round(Math.hypot(prey.x - hunter.x, prey.y - hunter.y)) + ' px apart' : '';
+      return;
+    }
     if (lastSample !== trial.meter.lastTick || trial.elapsed === TRIAL_TICKS) {
       lastSample = trial.meter.lastTick;
       const stats = trial.result();
@@ -22,52 +41,81 @@ function plate(figure, trial) {
 export function showTrial(subject, resume) {
   const dialog = $('trialDialog'), play = $('trialPlay'), clock = $('trialProgress');
   const figures = Array.from(dialog.querySelectorAll('figure'));
-  let tanks, draw, last, frame, running, time, position = 0;
+  let tanks, draw, last, frame, running, time, zoom, position = 0;
   const paused = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const cue = $('trialCue'), hunters = $('trialHunters');
-  $('trialSubject').textContent = subject.name + ' · Gen ' + subject.gen;
+  const family = $('trialFamily');
+  for (const option of family.options) option.disabled = !subject[option.value];
+  family.value = subject.selected ? 'selected' : subject.last ? 'last' : 'kin';
   cue.value = 'kin';
   hunters.checked = true;
-  clock.max = TRIAL_TICKS;
   dialog.querySelector('details').open = false;
+  function render() {
+    // Start close and widen only when needed, with one scale in both tanks.
+    if (tanks[0].hunter) {
+      for (const t of tanks) for (const c of [t.prey, t.hunter]) {
+        const extent = Math.max(Math.abs(c.x - t.world.W / 2) / 1.5, Math.abs(c.y - t.world.H / 2));
+        zoom = Math.min(zoom, t.world.H / (2 * (extent + 42)));
+      }
+    }
+    for (const paint of draw) paint(zoom);
+  }
   function runningState(on) {
     running = on;
     cancelAnimationFrame(frame);
     last = performance.now();
-    play.textContent = on ? 'Pause' : time >= TRIAL_TICKS ? 'Replay' : 'Play';
+    play.textContent = on ? 'Pause' : time >= clock.max ? 'Replay' : 'Play';
     if (on) frame = requestAnimationFrame(advance);
   }
   function advance(now) {
-    time += Math.max(0, Math.min(70, now - last)) * 0.06;
+    time += Math.max(0, Math.min(70, now - last)) * (tanks[0].hunter ? 0.04 : 0.06);
     last = now;
-    const target = Math.min(TRIAL_TICKS, Math.floor(time));
+    const target = Math.min(clock.max, Math.floor(time));
     if (tanks[0].elapsed < target) {
       while (tanks[0].elapsed < target) for (const tank of tanks) tank.step();
-      for (const paint of draw) paint();
+      render();
       clock.value = target;
     }
-    if (target === TRIAL_TICKS) runningState(false);
+    if (target === clock.max) runningState(false);
     else frame = requestAnimationFrame(advance);
   }
   function start(on) {
     const seed = trialSeed(subject.seed, position);
-    if (!hunters.checked && cue.value === 'threat') cue.value = 'kin';
-    cue.querySelector('[value="threat"]').disabled = !hunters.checked;
-    const options = { hunters: hunters.checked ? 2 : 0 };
-    const change = cue.value === 'rotate' ? { rotate: true } : { mute: cue.value };
-    tanks = [new Trial(subject.genome, seed, options), new Trial(subject.genome, seed, { ...options, ...change })];
+    for (const value of ['duel', 'threat']) {
+      if (!hunters.checked && cue.value === value) cue.value = 'kin';
+      cue.querySelector('[value="' + value + '"]').disabled = !hunters.checked;
+    }
+    const donor = subject[family.value];
+    $('trialSubject').title = $('trialSubject').textContent = donor.name + ' · Gen ' + donor.gen;
+    if (cue.value === 'duel') {
+      const approach = trialSeed(subject.seed, Math.floor(position / 2));
+      tanks = [false, true].map(muted => duel(donor, approach, position % 2 ? -1 : 1, muted, subject.loom));
+      clock.max = 240;
+      zoom = 4;
+    } else {
+      const options = { hunters: hunters.checked ? 2 : 0, loom: subject.loom };
+      const change = cue.value === 'rotate' ? { rotate: true } : { mute: cue.value };
+      tanks = [new Trial(donor.genome, seed, options), new Trial(donor.genome, seed, { ...options, ...change })];
+      clock.max = TRIAL_TICKS;
+      zoom = 1;
+    }
     draw = figures.map((f, i) => plate(f, tanks[i]));
-    for (const paint of draw) paint();
+    render();
     time = clock.value = 0;
     runningState(on);
   }
-  play.onclick = () => time >= TRIAL_TICKS ? start(true) : runningState(!running);
-  hunters.onchange = cue.onchange = () => start(running || (!paused && time >= TRIAL_TICKS));
+  play.onclick = () => time >= clock.max ? start(true) : runningState(!running);
+  hunters.onchange = cue.onchange = () => start(running || (!paused && time >= clock.max));
+  family.onchange = () => {
+    hunters.checked = true;
+    cue.value = family.value === 'escape' ? 'duel' : 'kin';
+    start(!paused);
+  };
   $('trialNew').onclick = () => { position++; start(!paused); };
   $('trialClose').onclick = () => dialog.close();
   dialog.onclose = () => {
     cancelAnimationFrame(frame);
-    hunters.onchange = cue.onchange = null;
+    family.onchange = hunters.onchange = cue.onchange = null;
     dialog.onclose = play.onclick = $('trialNew').onclick = $('trialClose').onclick = null;
     resume();
   };

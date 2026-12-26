@@ -118,7 +118,8 @@ assert.ok(best && probe(best.genome).align > 0.3, 'seed 3 produced a turn respon
 const signature = JSON.stringify(w.serialize());
 await host.handle({ type: 'trial' });
 assert.equal(message.type, 'trial');
-const g = structuredClone(message.genome), rotated = cloneGenome(g);
+assert.equal(message.kin.id, best.id);
+const g = structuredClone(message.kin.genome), rotated = cloneGenome(g);
 rotateKin(rotated.w, 0.78);
 for (let h = 0; h < N_HID; h++) {
   for (const col of [IN.kin + 1, IN.kinHead]) {

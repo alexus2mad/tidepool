@@ -8,6 +8,7 @@ import { F_CELL } from './fields.js?v=202612230113';
 import { hashString } from './rng.js?v=202612230113';
 import { SchoolMeter } from './schools.js?v=202612230113';
 import { candidates } from './trial.js?v=202612230113';
+import { probe } from './probe.js?v=202612230113';
 
 // floats per creature in a snapshot:
 // id, x, y, angle, size, species, energy/cap, glow, thrust, phase, diet, flags (1 sick, 2 seeking), parasites, age, mouth,
@@ -34,6 +35,10 @@ export function saveSlot(scenario) {
 }
 
 export const seedFromName = (name) => (/^\d+$/.test(name) ? Number(name) >>> 0 : hashString(name));
+
+function family(w, c) {
+  return { id: c.id, gen: c.gen, name: w.species.get(c.species).name, genome: c.genome };
+}
 
 function defaultScheduler() {
   // MessageChannel runs the next slice as soon as pending messages are handled
@@ -103,12 +108,22 @@ export class SimHost {
           break;
         case 'select':
           return this.select(m.id, m.n, m.species);
+        case 'watchSchools':
+          // Open seas pay for tracking only while the viewer is looking.
+          if (this.world.opts.freeResponses) {
+            this.schools = m.on ? new SchoolMeter() : null;
+            this.pendingSchool = null;
+          }
+          return;
         case 'trial': {
           const w = this.world;
-          if (!this.schools) return;
-          const c = candidates(w)[0];
-          if (!c) return this.post({ type: 'warn', message: 'Wait for the first young to hatch.' });
-          this.post({ type: 'trial', seed: w.seed, gen: c.gen, name: w.species.get(c.species).name, genome: c.genome });
+          if (!this.schools && !w.opts.freeResponses) return;
+          const pool = candidates(w), c = pool[0];
+          if (!c && !this.schoolDonor) return this.post({ type: 'warn', message: 'Waiting for young prey without gifts.' });
+          const escape = c && pool.reduce((a, b) => probe(b.genome).flee > probe(a.genome).flee ? b : a);
+          const selected = pool.includes(this.sel) ? family(w, this.sel) : null;
+          this.post({ type: 'trial', seed: w.seed, kin: c && family(w, c), escape: escape && family(w, escape),
+            selected, last: this.schoolDonor, loom: !!w.opts.loom });
           return;
         }
         case 'frame':
@@ -174,6 +189,7 @@ export class SimHost {
   }
 
   afterWorldChange() {
+    this.schoolDonor = this.pendingSchool = null;
     this.schools = this.world.opts.origin === 'nursery' ? new SchoolMeter() : null;
     this.select(null);
     this.resetSent();
@@ -241,6 +257,15 @@ export class SimHost {
     if (this.schools && this.world.tick % this.schools.o.every === 0) {
       if (this.world.tick % 600 === 0) this.schools.reset(); // bound per-species history
       this.schools.sample(this.world);
+      const ids = this.schools.members;
+      if (ids.length) {
+        // A brief sighting can pass between two frames at high speed.
+        // Retain one actual participant for testing, even if it later dies.
+        // Use birth order, independent of the probe or any trial outcome.
+        this.pendingSchool = ids;
+        const c = this.world.creatures.find(o => ids.includes(o.id) && !o.genome.gift && o.gen > 0);
+        if (c) this.schoolDonor = family(this.world, c);
+      }
     }
   }
 
@@ -301,6 +326,8 @@ export class SimHost {
   sendFrame() {
     const w = this.world;
     if (!w) return;
+    const school = this.pendingSchool ?? this.schools?.members;
+    this.pendingSchool = null;
     const cs = w.creatures;
     const n = cs.length;
     const cr = new Float32Array(n * CR);
@@ -357,7 +384,7 @@ export class SimHost {
       type: 'snap',
       tick: w.tick,
       cr,
-      school: this.schools?.members,
+      school,
       tide: w.opts.tides ? w.tide() : undefined,
       food: fd,
       bodies,

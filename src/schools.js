@@ -261,7 +261,7 @@ export class SchoolMeter {
       grouped: ratio(n.grouped, n.prey),
       schooling: ratio(n.schooling, n.prey),
       schoolingOfTracked: ratio(n.schooling, n.mature), // only prey watched for a whole window
-      schoolingUngifted: ratio(n.plainSchooling, n.plain), // squid and flying fish are born shoaling
+      schoolingUngifted: ratio(n.plainSchooling, n.plain), // exclude all special defensive reflexes
       observationsUngifted: n.plain,
       oneSpecies: ratio(n.oneSpecies, n.schooling), // of the schooling, with enough companions of their own kind
       moving: ratio(n.moving, n.prey),

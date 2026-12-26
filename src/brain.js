@@ -76,12 +76,27 @@ export function branchSense(w, rng) {
   }
 }
 
+// Copy an existing circuit across the body's midline. Mirroring is blind
+// to the identity of the stimulus and to the sign of the response. Memories,
+// forward components and body-state inputs are not lateral measurements.
+export function mirrorPair(g, src, dst) {
+  const { w, leak } = g;
+  w.copyWithin(dst * N_IN, src * N_IN, (src + 1) * N_IN);
+  for (const col of DIRECTIONS) w[dst * N_IN + col] *= -1;
+  leak[dst] = leak[src];
+  for (let o = 0; o < N_OUT; o++) {
+    const k = outputBiasIndex(o) + 1;
+    w[k + src] *= 0.5;
+    w[k + dst] = o === OUT.turn ? -w[k + src] : w[k + src];
+  }
+}
+
 // Duplicate an active neuron into a weakly connected slot and split its
-// outgoing weights. The two copies read the same signals except for one
-// extra input to the new copy. With that input silent the split preserves
+// outgoing weights. Unless mirrored, the copies read the same signals except
+// for one extra input to the new copy. With that input silent the split preserves
 // the donor's contribution. The replaced neuron's old contribution is lost.
 // Nothing selects a specific cue, motor output or desirable response.
-export function splitCircuit(g, rng) {
+export function splitCircuit(g, rng, mirror = false) {
   const { w, leak } = g;
   let least = Infinity, dst = 0, src = -1, total = 0;
   const power = new Float64Array(N_HID);
@@ -101,6 +116,7 @@ export function splitCircuit(g, rng) {
     if (rng() * total < power[h]) src = h;
   }
   if (src < 0) return;
+  if (mirror) return mirrorPair(g, src, dst);
   let cue = Math.floor(rng() * (N_IN - 1));
   if (cue >= IN.bias) cue++; // skip the constant
   w.copyWithin(dst * N_IN, src * N_IN, (src + 1) * N_IN);

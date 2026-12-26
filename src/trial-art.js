@@ -135,20 +135,21 @@ export function trialArt(canvas, trial) {
   const swimmers = new Map();
   water ??= makeWater();
   let last = 0;
-  return () => {
+  return (zoom = 1) => {
     const tick = trial.elapsed, dt = tick - last;
     const ease = 1 - Math.exp(-dt / 5), still = reduced.matches;
     last = tick;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.drawImage(water, 0, 0, canvas.width, canvas.height);
-    ctx.setTransform(scale, 0, 0, scale, (canvas.width - scale * w.W) / 2, 22);
+    const factor = scale * zoom;
+    ctx.setTransform(factor, 0, 0, factor, (canvas.width - factor * w.W) / 2, (canvas.height - factor * w.H) / 2);
     for (const c of w.creatures) {
       let s = swimmers.get(c.id);
       if (!s) {
         s = { hunter: c.genome.diet > 0.3, path: [], phase: c.phase, effort: 0, turn: 0, school: 0 };
         swimmers.set(c.id, s);
       }
-      const member = trial.meter.members.includes(c.id);
+      const member = trial.meter?.members.includes(c.id) ?? false;
       s.school = c.heldBy ? 0 : s.school + (Number(member) - s.school) * ease;
       s.turn += (Math.max(-0.55, Math.min(0.55, c.turn * 4)) - s.turn) * ease;
       s.effort += ((still ? 0 : c.thrust) - s.effort) * ease;

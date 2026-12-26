@@ -39,16 +39,20 @@ function loudness(w, h) {
   return i2 * o2;
 }
 
-export function instil(g) {
+export function instil(g, freeResponses = false) {
   const n = NATURE[g.gift];
   if (!n) return g;
   const w = g.w, quiet = Array.from({ length: N_HID }, (_, h) => h).sort((a, b) => loudness(w, a) - loudness(w, b) || a - b);
   const wire = (senses, table, out, strength) => {
     if (!senses) return;
+    // Leave inherited social and danger responses to evolution. A new
+    // anatomy can still change diet, resting metabolism or foraging.
+    const keys = Object.keys(senses).filter(k => !freeResponses || !['kin', 'kinHeading', 'threat'].includes(k));
+    if (!keys.length) return;
     const h = quiet.shift();
     for (let i = 0; i < N_IN; i++) w[h * N_IN + i] = 0;
     for (let o = 0; o < N_OUT; o++) w[outputBiasIndex(o) + 1 + h] = 0;
-    for (const k in senses) w[h * N_IN + table[k]] = senses[k];
+    for (const k of keys) w[h * N_IN + table[k]] = senses[k];
     w[outputBiasIndex(out) + 1 + h] = strength;
     if (g.leak) g.leak[h] = 0;
   };
