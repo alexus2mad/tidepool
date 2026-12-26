@@ -1,14 +1,19 @@
-// Fork a mature sea at the same checkpoint four times. Treatment is
-// inherited through the primary parent. Each family receives both
-// treatments in both environments. Nothing is selected by school score.
+// Fork the same checkpoint twice per environment. Treatment is inherited
+// through the primary parent. Each family receives both treatments in
+// each environment. Nothing is selected by school score.
 // node tools/families.mjs 31 20000 4000
+// node tools/families.mjs 41 20000 4000 --lock
+// node tools/families.mjs 41 20000 4000 --no-strikes
 import os from 'node:os';
 import { World } from '../src/sim.js';
 import { IN, N_HID } from '../src/brain.js';
 import { SchoolMeter } from '../src/schools.js';
+import { probe } from '../src/probe.js';
 import { mulberry32 } from '../src/rng.js';
 
 const [seed, warmup, follow] = [31, 20000, 4000].map((fallback, i) => Number(process.argv[i + 2] ?? fallback));
+const control = process.argv.includes('--no-strikes');
+const effect = control ? 'strikes' : process.argv.includes('--lock') ? 'lock' : 'shelter';
 if (![seed, warmup, follow].every(Number.isSafeInteger) || warmup < 0 || follow < 1) {
   throw Error('Expected seed, warm-up ticks and follow-up ticks');
 }
@@ -29,12 +34,26 @@ const eligible = [...groups].filter(([, group]) =>
   group.length >= 4 && group.every(c => !c.genome.gift && c.genome.diet <= 0.3));
 const rng = mulberry32(seed ^ 0x377c2a);
 const assignment = new Map(eligible.map(([id]) => [id, rng() < 0.5]));
+// Record the inherited response before either intervention. Keep every
+// eligible species in the primary comparison regardless of this score.
+const align = new Map(eligible.map(([id, group]) =>
+  [id, group.reduce((n, c) => n + probe(c.genome).align, 0) / group.length]));
 
-function fork(shelter, flip) {
+function fork(enabled, flip) {
   const w = World.deserialize(JSON.parse(save)), meter = new SchoolMeter();
-  w.opts.drafting = shelter;
+  // Leave the other physical mechanism alone. Switching off lock
+  // confusion must not silently re-enable the old kin-based roll.
+  if (control) {
+    // Allow any strike already underway at the checkpoint to finish.
+    // The simulation's strikes:false option selects legacy instant kills.
+    if (!w.opts.strikes) throw Error('Expected the staged hunting rules');
+    w.aim = () => {};
+  } else if (effect === 'lock') {
+    if (!w.opts.visualLock) throw Error('This profile has no visual lock');
+    w.opts.confusion = enabled;
+  } else w.opts.drafting = enabled;
   const families = new Map([...assignment].map(([id, arm]) => [id, {
-    id, muted: arm !== flip, start: 0, births: 0, alive: 0, descendants: 0, grand: 0,
+    id, align: align.get(id), muted: arm !== flip, start: 0, births: 0, alive: 0, descendants: 0, grand: 0,
     deaths: {}, eaten: 0, samples: 0, cover: 0, work: 0, sightings: 0,
   }]));
   const tracked = new Map();
@@ -81,9 +100,10 @@ function fork(shelter, flip) {
     }
   }
   const { observations, schooling } = meter.report();
-  console.error('fork', shelter, flip, w.creatures.length, schooling);
-  return { shelter, flip, observations, schooling, families: [...families.values()] };
+  console.error('fork', effect, enabled, flip, w.creatures.length, schooling);
+  return { [effect]: enabled, flip, observations, schooling, families: [...families.values()] };
 }
 
-const forks = [true, false].flatMap(shelter => [false, true].map(flip => fork(shelter, flip)));
-console.log(JSON.stringify({ seed, warmup, follow, pop: source.creatures.length, forks }));
+const conditions = control ? [false] : [true, false];
+const forks = conditions.flatMap(enabled => [false, true].map(flip => fork(enabled, flip)));
+console.log(JSON.stringify({ seed, warmup, follow, effect, pop: source.creatures.length, forks }));

@@ -19,6 +19,22 @@ let prev = new Set(), first = null, events = 0, plain = 0, adults = 0;
 let schoolDonor, lateDonor, evader, best, encounters = 0, minAfterWarmup = null;
 const eligible = c => !c.genome.gift && !c.heldBy && c.genome.diet <= 0.3 && c.gen > 0;
 const scores = c => probe(c.genome);
+// The headline species count can rise while a few species dominate.
+// Sample evenness and feeding niches separately, using living bodies.
+function diversity(creatures) {
+  const counts = new Map(), guilds = [0, 0, 0, 0, 0];
+  let sizes = 0;
+  for (const c of creatures) {
+    const { mouth, diet } = c.genome;
+    counts.set(c.species, (counts.get(c.species) || 0) + 1);
+    guilds[diet > 0.5 ? 4 : diet > 0.3 ? 3 : mouth < 1 / 3 ? 0 : mouth < 2 / 3 ? 1 : 2]++;
+    sizes += c.size;
+  }
+  let squared = 0;
+  for (const n of counts.values()) squared += n * n;
+  return { guilds, effective: squared ? creatures.length ** 2 / squared : 0,
+    meanSize: sizes / (creatures.length || 1) };
+}
 const start = performance.now();
 for (let t = 1; t <= ticks; t++) {
   world.step();
@@ -60,7 +76,7 @@ for (let t = 1; t <= ticks; t++) {
   samples.push({ t, pop: world.creatures.length, predators, prey: prey.length, align, flee, approach, events, plain, adults, kills: world.stats.kills,
     seen: meter.n.prey, swimming: meter.n.schooling, ungifted: meter.n.plain, schoolPlain: meter.n.plainSchooling,
     adultPlain: meter.adultPlain, grouped: meter.n.grouped, restarts: (world.stats.spawns - 1) / 3,
-    established: world.living.filter(s => s.count >= 3).length, gen: world.stats.maxGen });
+    established: world.living.filter(s => s.count >= 3).length, gen: world.stats.maxGen, ...diversity(world.creatures) });
   if (t % 10000 === 0) console.error(JSON.stringify(samples.at(-1)));
 }
 const ms = Math.round(performance.now() - start);
