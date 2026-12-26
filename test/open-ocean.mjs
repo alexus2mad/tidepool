@@ -1,6 +1,6 @@
 // Open-ocean evolution invariants. No particular mutation ever has to win.
 import assert from 'node:assert/strict';
-import { World, SCENARIOS, OCEAN, GIFT, cloneGenome, mutate } from '../src/sim.js';
+import { World, SCENARIOS, OCEAN, GIFT, cloneGenome, mutate, wakeCover, swimmingLoad } from '../src/sim.js';
 import { IN, OUT, N_IN, N_OUT, N_HID, think, outputBiasIndex, mirrorPair } from '../src/brain.js';
 import { SimHost } from '../src/host.js';
 import { mulberry32 } from '../src/rng.js';
@@ -24,6 +24,44 @@ for (const gift of Object.values(GIFT)) {
 }
 assert.deepEqual(mutate(founder, mulberry32(3), 0, OCEAN).w, founder.w);
 assert.ok(probe(founder).forage > 0.5);
+
+// dx and dy point from a swimmer to the source. A moving body gives
+// cover behind it and to the side. A uniform current alone gives none.
+const source = { vx: 1.5, vy: 0, size: 3 };
+const behind = wakeCover(source, 10, 0, 100);
+assert.ok(behind > wakeCover(source, 20, 0, 400));
+assert.equal(wakeCover(source, 0, 10, 100), behind);
+assert.equal(wakeCover(source, -10, 0, 100), 0);
+assert.equal(wakeCover(source, 30, 0, 900), 0);
+assert.equal(wakeCover({ ...source, vx: 0 }, 10, 0, 100), 0);
+assert.equal(wakeCover({ ...source, heldBy: {} }, 10, 0, 100), 0);
+assert.equal(swimmingLoad(1, 0, behind), 1);
+assert.equal(swimmingLoad(1, 1, 1), 1);
+assert.ok(swimmingLoad(1, 1, 0) > swimmingLoad(1, 1, behind));
+assert.ok(swimmingLoad(1, 1, 0) > swimmingLoad(0.2, 1, 0));
+
+// A different species can be sensed without becoming kin. Equal and
+// opposite velocities cancel. The founder still has no social turn.
+function neighbours(velocities, size = 3, lateral = OCEAN.lateral) {
+  const w = new World(1, { ...OCEAN, width: 600, height: 400, origin: 'soup', basin: true,
+    lateral, currentStrength: 0, environment: false, learning: false }, { empty: true });
+  w.tick = 270;
+  const add = (x, scale) => w.spawnCreature(cloneGenome(founder), { x, y: 200, angle: 0, size: scale });
+  const me = add(300, 3);
+  velocities.forEach((v, i) => { add(i ? 285 : 315, size).vy = v; });
+  w.step();
+  assert.equal(me.kinN, 0);
+  assert.equal(w.flow.shear, 0);
+  return me;
+}
+const left = neighbours([1]), right = neighbours([-1]);
+assert.ok(left.input[IN.kinHead] > 0.9 && right.input[IN.kinHead] < -0.9);
+assert.equal(left.turn, right.turn);
+assert.ok(left.draft > 0);
+assert.equal(neighbours([0]).draft, 0);
+for (const fish of [neighbours([1, -1]), neighbours([0]), neighbours([1], 6), neighbours([1], 3, 0)]) {
+  assert.equal(fish.input[IN.kinHead], 0);
+}
 
 // The same sense can produce either response. Non-lateral channels and
 // scalar decisions are even under reflection, the turn changes sign.
@@ -116,16 +154,21 @@ await host.handle({ type: 'trial' });
 const trial = messages.at(-1);
 assert.equal(trial.type, 'trial');
 assert.equal(trial.selected.id, brood[0].id);
+assert.equal(trial.lateral, OCEAN.lateral);
 assert.ok(trial.escape.gen > 0);
 assert.equal(JSON.stringify(ocean.serialize()), snapshot);
 const restored = World.deserialize(JSON.parse(snapshot));
 assert.equal(restored.opts.freeResponses, true);
+assert.equal(restored.opts.roughWater, true);
+assert.equal(restored.opts.lateral, OCEAN.lateral);
 const legacy = new World(7, { scenario: 'open' });
 assert.equal(World.deserialize(legacy.serialize()).opts.freeResponses, undefined);
 
 // A real sighting may be shorter than the interval between frames.
 // Keep a swimmer's inherited brain for study, even after tracking stops.
-host.world = new World(4);
+// Keep this recorded sighting from the original open-ocean profile.
+host.world = new World(4, { freeResponses: true, localMotion: true, fronts: true, loom: true,
+  batch: 5, pointScale: 0.65, branching: 0.4, mirror: 0.18 });
 host.afterWorldChange();
 await host.handle({ type: 'watchSchools', on: true });
 for (let t = 0; t < 4600 && !host.schoolDonor; t++) host.step();
@@ -140,4 +183,4 @@ await host.handle({type:'trial'});
 assert.ok(ids.includes(messages.at(-1).last.id));
 host.afterWorldChange();
 assert.equal(host.schoolDonor, null);
-console.log('Open ocean passed: neutral origin, gift wiring, reflection, looming, currents, family investment, observer and saves.');
+console.log('Open ocean passed: neutral origin, gift wiring, reflection, motion, shelter, looming, currents, family investment, observer and saves.');

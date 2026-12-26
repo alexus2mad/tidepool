@@ -46,12 +46,12 @@ export function muteCue(w, cue = 'kin') {
 }
 
 export class Trial {
-  constructor(genome, seed, { rotate = false, mute = null, hunters = 2, confusion = true, drafting = true, loom = false } = {}) {
+  constructor(genome, seed, { rotate = false, mute = null, hunters = 2, confusion = true, drafting = true, loom = false, lateral = 0 } = {}) {
     const w = this.world = new World(seed, {
       ...SCENARIOS.nursery.opts, width: 900, height: 600, basin: true,
       origin: 'soup', initialPop: 0, environment: false, parasites: false,
       learning: false, plagues: false, whaleFalls: false, mateMood: 2,
-      confusion, drafting, loom,
+      confusion, drafting, loom, lateral,
     }, { empty: true });
     w.tick = 270; // daylight throughout
     w.fields.P.fill(w.opts.inlet * w.opts.fertility);

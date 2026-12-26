@@ -472,6 +472,8 @@ export class Flow {
     this.u = new Float32Array(n);
     this.v = new Float32Array(n);
     this.strength = opts.currentStrength ?? 1;
+    this.chop = opts.roughWater ? new Float32Array(n) : null;
+    this.shear = 0;
     for (let j = 0; j < this.R; j++) {
       for (let i = 0; i < this.C; i++) {
         const x = Math.min(terrain.W - 1, i * FLOW_CELL), y = Math.min(terrain.H - 1, j * FLOW_CELL);
@@ -504,8 +506,15 @@ export class Flow {
         v[j * C + i] = -(psi[j * C + ip] - psi[j * C + im]) * k;
       }
     }
+    // Variation across the four corners of a flow cell is a cheap proxy
+    // for rough water. A fast uniform stream has no such variation.
+    if (this.chop) for (let j = 0; j < R - 1; j++) for (let i = 0; i < C - 1; i++) {
+      const a = j * C + i, b = a + 1, c = a + C, d = c + 1;
+      const s = (u[a] - u[d]) ** 2 + (v[a] - v[d]) ** 2 + (u[b] - u[c]) ** 2 + (v[b] - v[c]) ** 2;
+      this.chop[a] = s / (s + 0.012);
+    }
   }
-  // the current at (x, y), into fx, fy
+  // The current at (x, y) into fx, fy and optional cell roughness into shear.
   at(x, y) {
     const C = this.C, R = this.R;
     let fx = x / FLOW_CELL, fy = y / FLOW_CELL;
@@ -515,6 +524,7 @@ export class Flow {
     else if (fy > R - 1.001) fy = R - 1.001;
     const i = fx | 0, j = fy | 0, tx = fx - i, ty = fy - j;
     const k = j * C + i, U = this.u, V = this.v;
+    if (this.chop) this.shear = this.chop[k];
     const a = U[k] + (U[k + 1] - U[k]) * tx, b = U[k + C] + (U[k + C + 1] - U[k + C]) * tx;
     const c = V[k] + (V[k + 1] - V[k]) * tx, d = V[k + C] + (V[k + C + 1] - V[k + C]) * tx;
     this.fx = a + (b - a) * ty;

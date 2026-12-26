@@ -17,7 +17,7 @@ export const INPUT_LABELS = [
   'threat ∠ sin', 'threat ∠ cos', 'threat near',
   'prey ∠ sin', 'prey ∠ cos', 'prey near',
   'energy', 'speed', 'memory A', 'memory B', 'pulse', 'bias',
-  'kin count', 'kin ∠ sin', 'kin ∠ cos', 'kin head sin', 'kin head cos', 'kin glow',
+  'kin count', 'kin ∠ sin', 'kin ∠ cos', 'motion ∠ sin', 'motion ∠ cos', 'kin glow',
   'mate ∠ sin', 'mate ∠ cos', 'mate near', 'ready', 'parasites', 'sex',
   'warmth', 'heat ∠ sin', 'heat ∠ cos', 'toxin', 'toxin ∠ sin', 'toxin ∠ cos',
   'food kind',

@@ -124,10 +124,12 @@ const SPAWN_REACH = 70; // how far gametes carry beyond the two bodies (tested: 
 // that work (tested: a looser limit selected the sexual gene down further).
 const COMPAT = 0.7;
 // Cooperation: what working together buys.
-const SCHOOL_R2 = 36 * 36; // kin this close count as "schooling" with you
+const SCHOOL_R2 = 36 * 36; // radius for a confusing crowd, independent of the school detector
+const MOTION_R2 = 60 * 60;
+const MAX_WAKE = 36;
 const CONFUSION = 0.6; // each schooling neighbour cuts a predator's strike chance: 1 / (1 + 0.6 n)
 const MISS_COOLDOWN = 25; // ticks a predator needs after a missed strike
-const DRAFT_SAVING = 0.5; // share of swimming cost saved in a relative's wake
+const DRAFT_SAVING = 0.5; // legacy profile and Nursery, in a relative's wake
 // Endemic parasites: each strain is adapted to one immune type and adapts to
 // the hosts it infects, so common types carry the heaviest burden.
 const PARASITE_CLEAR = 1 / 2500; // chance per tick that a host clears its infection
@@ -642,7 +644,10 @@ export function physiology(g, size = g.size, kleiber = true) {
 // Curated starting conditions. `opts` override DEFAULTS; `setup` runs once
 // on a brand-new world (before the first tick).
 // New open seas opt in at creation. Existing seas keep their saved rules.
-export const OCEAN = { freeResponses: true, localMotion: true, pointScale: 0.65, branching: 0.4, mirror: 0.18, fronts: true, loom: true, batch: 5 };
+export const OCEAN = {
+  freeResponses: true, localMotion: true, lateral: 2, contrast: 1.4, roughWater: true,
+  pointScale: 0.04, branching: 0.2, mirror: 0.16, fronts: true, loom: true, batch: 5,
+};
 const NURSERY = {
   origin: 'nursery', branching: 0.5, pointScale: 0.1, localMotion: true, gifts: false, brood: 4,
   width: 2000, height: 1200, islands: 1, boulderFields: 6, atoll: false,
@@ -711,6 +716,24 @@ export const SCENARIOS = {
 
 // what a creature lives on
 export const guildWord = (d, mouth = 0.5) => (d > 0.6 ? 'predator' : d > 0.3 ? 'omnivore' : mouth < 1 / 3 ? 'filter feeder' : mouth < 2 / 3 ? 'grazer' : 'sifter');
+
+// A moving body shelters water behind and beside it. (dx, dy) points
+// from the recipient to the source. Only the source's size, motion and
+// separation enter this calculation. No steering or species information.
+export function wakeCover(o, dx, dy, d2) {
+  const reach = Math.min(MAX_WAKE, 10 * o.size);
+  if (d2 >= reach * reach || o.heldBy) return 0;
+  const v2 = o.vx * o.vx + o.vy * o.vy;
+  const along = dx * o.vx + dy * o.vy;
+  if (along < 0 && along * along > 0.12 * d2 * v2) return 0;
+  return (1 - d2 / (reach * reach)) * Math.min(1, v2 / 2.25);
+}
+
+// Charge only for extra effort in uneven flow, most at high power.
+// Even completely sheltered swimming pays the full still-water cost.
+export function swimmingLoad(work, shear, shelter) {
+  return 1 + 1.6 * Math.min(1, work) * shear * (1 - shelter);
+}
 
 // ---------------------------------------------------------------- spatial hash
 
@@ -2293,7 +2316,8 @@ export class World {
       const steep = g / (here + 0.02 * c.size); // how much richer one cell further on, relative to here
       // Chemical contrast sensitivity matures over the first breeding cycle.
       // A shallow gradient is a weak signal, especially just after hatching.
-      const threshold = this.opts.freeResponses && c.gen > 0 && c.age < 150 ? 0.15 + 1.35 * (1 - c.age / 150) : 0.15;
+      const threshold = this.opts.freeResponses && c.gen > 0
+        ? Math.max(this.opts.contrast ?? 0.15, c.age < 150 ? 0.15 + 1.35 * (1 - c.age / 150) : 0.15) : 0.15;
       const pull = g > 1e-9 ? (steep > threshold ? 1 : steep / threshold) / g : 0;
       inp[0] = (gy * ch - gx * sh) * pull;
       inp[1] = (gx * ch + gy * sh) * pull;
@@ -2311,12 +2335,14 @@ export class World {
     let threat = null;
     let prey = null;
     let tdx = 0, tdy = 0, qdx = 0, qdy = 0;
-    // the kin around me: how many, where their centre is, which way they swim, how bright
+    // Kin position, number and light stay distinct from local swimming.
     let kinN = 0, kx = 0, ky = 0, khx = 0, khy = 0, kglow = 0;
     const motion = this.opts.localMotion;
+    const lateral = this.opts.lateral; // 1 = kin only, 2 = include visible swimmers close in size
+    const rough = this.opts.roughWater;
+    let vxSum = 0, vySum = 0, speedSum = 0, shelter = 0;
     let kinWeight = 0;
-    // kin packed close around me (a school confuses predators), and kin just
-    // ahead of me (swimming in their wake saves energy)
+    // Dense kin can confuse a hunter. Older seas also use kin for drafting.
     let kinClose = 0, draft = 0;
     // while I'm ready to breed: the nearest fertile, willing kin of a compatible sex
     let mbest = s2, mate = null, mdx = 0, mdy = 0;
@@ -2377,6 +2403,15 @@ export class World {
                 if (this.rng() < this.opts.parasiteTransmit * para * risk * every) this.infect(o, c.pStrain);
               }
             }
+            // The two motion channels can include nearby lookalikes.
+            // Kin identity and mating still use the original signals.
+            if (rough && d2 < MAX_WAKE * MAX_WAKE) shelter += wakeCover(o, dx, dy, d2);
+            if (lateral && d2 < MOTION_R2 && (!foreign || (lateral > 1 && seen && o.size > mySize * 0.68 && o.size * 0.68 < mySize))) {
+              const weight = 1 - d2 / MOTION_R2;
+              vxSum += weight * o.vx;
+              vySum += weight * o.vy;
+              speedSum += weight * Math.sqrt(o.vx * o.vx + o.vy * o.vy);
+            }
             if (seen && d2 < best) {
               best = d2;
               peer = o;
@@ -2397,8 +2432,10 @@ export class World {
                 kinWeight += weight;
                 kx += dx * weight;
                 ky += dy * weight;
-                khx += o.vx * weight;
-                khy += o.vy * weight;
+                if (!lateral) {
+                  khx += o.vx * weight;
+                  khy += o.vy * weight;
+                }
               } else {
                 kx += dx;
                 ky += dy;
@@ -2410,7 +2447,7 @@ export class World {
                 kinClose++;
                 // in the wake: ahead of me, heading roughly my way
                 const along = dx * ch + dy * sh;
-                if (along > 0 && along * along > d2 * 0.7 && o.hx * ch + o.hy * sh > 0.7) draft = 1;
+                if (!rough && along > 0 && along * along > d2 * 0.7 && o.hx * ch + o.hy * sh > 0.7) draft = 1;
               }
               if (
                 seeking && d2 < mbest && o.mateOk && o.age > 150 && o.sick === 0 && o.size >= o.genome.size * 0.98 && o.energy > o.cap * mateEnergy &&
@@ -2493,7 +2530,7 @@ export class World {
     // social senses
     c.kinN = kinN;
     c.kinClose = kinClose;
-    c.draft = draft;
+    c.draft = rough ? shelter / (shelter + 0.65) : draft;
     inp[23] = kinN >= 6 ? 1 : kinN / 6;
     if (kinN > 0) {
       const kd = Math.sqrt(kx * kx + ky * ky);
@@ -2502,17 +2539,24 @@ export class World {
         inp[24] = ((ky * ch - kx * sh) / kd) * strength;
         inp[25] = ((kx * ch + ky * sh) / kd) * strength;
       } else inp[24] = inp[25] = 0;
-      if (motion) {
-        const norm = Math.max(1, kinWeight) * c.maxSpeed;
-        inp[26] = clamp((khy * ch - khx * sh) / norm, -1, 1);
-        inp[27] = clamp((khx * ch + khy * sh) / norm, -1, 1);
-      } else {
-        // mean heading of kin in my frame; its length is how aligned they are
-        inp[26] = (khy * ch - khx * sh) / kinN;
-        inp[27] = (khx * ch + khy * sh) / kinN;
-      }
       inp[28] = kglow / kinN;
-    } else inp[24] = inp[25] = inp[26] = inp[27] = inp[28] = 0;
+    } else inp[24] = inp[25] = inp[28] = 0;
+    if (lateral) {
+      // Weak signals fade to silence, opposing velocities cancel.
+      const strength = 1 / Math.max(0.42, speedSum);
+      inp[26] = (vySum * ch - vxSum * sh) * strength;
+      inp[27] = (vxSum * ch + vySum * sh) * strength;
+    } else if (!kinN) {
+      inp[26] = inp[27] = 0;
+    } else if (motion) {
+      const norm = Math.max(1, kinWeight) * c.maxSpeed;
+      inp[26] = clamp((khy * ch - khx * sh) / norm, -1, 1);
+      inp[27] = clamp((khx * ch + khy * sh) / norm, -1, 1);
+    } else {
+      // Legacy mean heading in my frame.
+      inp[26] = (khy * ch - khx * sh) / kinN;
+      inp[27] = (khx * ch + khy * sh) / kinN;
+    }
     c.seeMate = mate;
     c.mateD2 = mbest;
     if (mate) {
@@ -2863,6 +2907,7 @@ export class World {
       c.vy = (c.vy + hy * acc) * 0.9;
     }
     this.currentAt(c.x, c.y);
+    const shear = this.opts.roughWater ? this.flow.shear : 0;
     let nx = c.x + c.vx + this.cx * 0.5 + (c.pushX || 0), ny = c.y + c.vy + this.cy * 0.5 + (c.pushY || 0);
     const d = T.sdfAt(nx, ny), r = c.radius;
     if (d < r) {
@@ -2937,8 +2982,11 @@ export class World {
     } else c.still = 0;
     if (c.nausea > 0) c.nausea--;
 
-    // swimming in a relative's wake is cheaper
-    const swim = c.thrust * c.thrust * boost * boost * c.size * 0.012 * (this.opts.coop && this.opts.drafting !== false && c.draft ? 1 - DRAFT_SAVING : 1);
+    const shelter = this.opts.coop && this.opts.drafting !== false ? c.draft : 0;
+    const work = c.thrust * c.thrust * boost * boost;
+    const swim = work * c.size * 0.012 * (this.opts.roughWater
+      ? swimmingLoad(work, shear, shelter)
+      : shelter ? 1 - DRAFT_SAVING : 1);
     // a starving creature slows its metabolism (torpor)
     const torpid = this.opts.torpor !== false && c.energy < c.cap * TORPOR_LEVEL;
     let upkeep = c.basal * (torpid ? 1 - TORPOR_SAVING : 1);

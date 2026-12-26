@@ -347,7 +347,7 @@ export const INSTINCTS = [
   { key: 'shallows', label: 'keeps to the shallows', anti: 'heads for deep water', short: 'keep to the shallows' },
   { key: 'drift', label: 'rides the current', anti: 'swims against the current', short: 'ride the current' },
   { key: 'school', label: 'seeks kin', anti: 'avoids kin', short: 'seek kin' },
-  { key: 'align', label: 'swims in step with kin', anti: 'swims against the school', short: 'swim in step' },
+  { key: 'align', label: 'turns with nearby swimmers', anti: 'turns against nearby swimmers', short: 'swim in step' },
   { key: 'court', label: 'courts mates', anti: 'shuns mates', short: 'court (sexual)' },
   { key: 'share', label: 'shares food with kin', anti: 'keeps its food', short: 'share food' },
   { key: 'detox', label: 'avoids toxic water', anti: 'heads into toxic water', short: 'avoid toxins' },

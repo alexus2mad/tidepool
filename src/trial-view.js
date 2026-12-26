@@ -93,7 +93,11 @@ export function showTrial(subject, resume) {
       clock.max = 240;
       zoom = 4;
     } else {
-      const options = { hunters: hunters.checked ? 2 : 0, loom: subject.loom };
+      // The open-ocean assay uses neutral water, with no drafting reward.
+      const options = {
+        hunters: hunters.checked ? 2 : 0, loom: subject.loom, lateral: subject.lateral,
+        drafting: !subject.lateral,
+      };
       const change = cue.value === 'rotate' ? { rotate: true } : { mute: cue.value };
       tanks = [new Trial(donor.genome, seed, options), new Trial(donor.genome, seed, { ...options, ...change })];
       clock.max = TRIAL_TICKS;
