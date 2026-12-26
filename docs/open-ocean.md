@@ -1,6 +1,8 @@
 # What an open-ocean family can inherit
 
-In a new **Open ocean**, the first animal can find food and avoid rising toxin levels. It has no steering response to the movement of its relatives or the direction of a hunter. The founder can still spare its own kind when it bites. A steering response has to appear in descendants.
+These experiments used the first open-ocean profile at revision `645e2f0`. Use that revision for the reproduction commands below. See [schools in mature seas](persistence.md) for the current profile, changes to motion sensing and the follow-up experiments.
+
+In that **Open ocean** profile, the first animal can find food and avoid rising toxin levels. It has no steering response to the movement of its relatives or the direction of a hunter. The founder can still spare its own kind when it bites. A steering response has to appear in descendants.
 
 ## What changed
 
