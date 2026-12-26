@@ -1,11 +1,11 @@
 // tidepool — simulation core. Pure logic, no DOM: runs in the browser and in Node.
-import { mulberry32, gauss, f32ToB64, b64ToF32, quantToB64, b64ToQuant } from './rng.js?v=202612230113';
-import { think, transposeInputs, migrateWeights, branchSense, splitCircuit, N_IN, N_HID, N_OUT, N_WEIGHTS, IN, OUT, DEFAULT_BIAS, V2_INPUTS, V2_OUTPUTS, outputBiasIndex, N_BLOCKS, BLOCK_OF } from './brain.js?v=202612230113';
-import { instil } from './nature.js?v=202612230113';
-import { makeSpeciesName } from './names.js?v=202612230113';
-import { probe, INSTINCT_THRESHOLD } from './probe.js?v=202612230113';
-import { Terrain, Flow, HAB } from './terrain.js?v=202612230113';
-import { Fields, F_CELL } from './fields.js?v=202612230113';
+import { mulberry32, gauss, f32ToB64, b64ToF32, quantToB64, b64ToQuant } from './rng.js?v=202612262339';
+import { think, transposeInputs, migrateWeights, branchSense, splitCircuit, N_IN, N_HID, N_OUT, N_WEIGHTS, IN, OUT, DEFAULT_BIAS, V2_INPUTS, V2_OUTPUTS, outputBiasIndex, N_BLOCKS, BLOCK_OF } from './brain.js?v=202612262339';
+import { instil } from './nature.js?v=202612262339';
+import { makeSpeciesName } from './names.js?v=202612262339';
+import { probe, INSTINCT_THRESHOLD } from './probe.js?v=202612262339';
+import { Terrain, Flow, HAB } from './terrain.js?v=202612262339';
+import { Fields, F_CELL } from './fields.js?v=202612262339';
 
 export const DEFAULTS = {
   width: 4800,

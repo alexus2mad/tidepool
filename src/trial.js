@@ -1,10 +1,10 @@
 // A short common-environment test, separate from the viewer's sea. The
 // original animals, their learned changes and the world's RNG stay untouched.
-import { World, cloneGenome, firstCellGenome, SCENARIOS } from './sim.js?v=202612230113';
-import { IN, N_HID, N_IN } from './brain.js?v=202612230113';
-import { mulberry32 } from './rng.js?v=202612230113';
-import { SchoolMeter } from './schools.js?v=202612230113';
-import { probe } from './probe.js?v=202612230113';
+import { World, cloneGenome, firstCellGenome, SCENARIOS } from './sim.js?v=202612262339';
+import { IN, N_HID, N_IN } from './brain.js?v=202612262339';
+import { mulberry32 } from './rng.js?v=202612262339';
+import { SchoolMeter } from './schools.js?v=202612262339';
+import { probe } from './probe.js?v=202612262339';
 
 export const TRIAL_TICKS = 360;
 export const COPIES = 16;

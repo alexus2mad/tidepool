@@ -3,7 +3,7 @@
 // neurons are rewired into instincts, and a few body genes are nudged. What it
 // already knew stays, and from then on mutation and selection may keep,
 // sharpen or lose all of it.
-import { N_IN, N_HID, N_OUT, IN, OUT, outputBiasIndex } from './brain.js?v=202612230113';
+import { N_IN, N_HID, N_OUT, IN, OUT, outputBiasIndex } from './brain.js?v=202612262339';
 
 // go: what it turns toward (+) or away from (-); act: what makes it swim harder
 // (+) or lie still (-), rest being its usual pace; dash: what makes it sprint.
