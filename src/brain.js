@@ -48,6 +48,70 @@ export const DEFAULT_BIAS = { [OUT.bite]: 1.5, [OUT.mate]: 1.5, [OUT.give]: -1.5
 export const V2_INPUTS = 23; // inputs that existed before v3; the rest start at zero weight
 export const V2_OUTPUTS = 5;
 
+// A direction is a pair of columns (sideways, forward). A new branch of
+// an existing pathway can respond to a different direction, with either
+// polarity. Choose the source in proportion to its wiring, and the target
+// uniformly among the other senses. No preferred stimulus or action.
+const DIRECTIONS = [
+  IN.food, IN.peer, IN.threat, IN.prey, IN.kin + 1, IN.kinHead, IN.mate,
+  IN.heat, IN.toxinDir, IN.alarm + 1, IN.cover + 1, IN.preyMove, IN.smell + 1,
+  IN.pebble, IN.blood + 1, IN.current, IN.shallows,
+];
+
+export function branchSense(w, rng) {
+  let total = 0, source = -1;
+  for (let k = 0; k < DIRECTIONS.length; k++) {
+    let power = 0;
+    for (let i = DIRECTIONS[k]; i < N_IN * N_HID; i += N_IN) power += w[i] ** 2 + w[i + 1] ** 2;
+    total += power;
+    if (power && rng() * total < power) source = k;
+  }
+  if (source < 0) return;
+  const dest = (source + 1 + Math.floor(rng() * (DIRECTIONS.length - 1))) % DIRECTIONS.length;
+  const from = DIRECTIONS[source], to = DIRECTIONS[dest];
+  const gain = (rng() < 0.5 ? -1 : 1) * (0.35 + 0.65 * rng());
+  for (let i = 0; i < N_IN * N_HID; i += N_IN) {
+    w[i + to] = w[i + from] * gain;
+    w[i + to + 1] = w[i + from + 1] * gain;
+  }
+}
+
+// Duplicate an active neuron into a weakly connected slot and split its
+// outgoing weights. The two copies read the same signals except for one
+// extra input to the new copy. With that input silent the split preserves
+// the donor's contribution. The replaced neuron's old contribution is lost.
+// Nothing selects a specific cue, motor output or desirable response.
+export function splitCircuit(g, rng) {
+  const { w, leak } = g;
+  let least = Infinity, dst = 0, src = -1, total = 0;
+  const power = new Float64Array(N_HID);
+  for (let h = 0; h < N_HID; h++) {
+    let incoming = 0, outgoing = 0;
+    for (let i = 0; i < N_IN; i++) incoming += w[h * N_IN + i] ** 2;
+    for (let o = 0; o < N_OUT; o++) outgoing += w[outputBiasIndex(o) + 1 + h] ** 2;
+    power[h] = incoming * outgoing;
+    if (power[h] < least) {
+      least = power[h];
+      dst = h;
+    }
+  }
+  for (let h = 0; h < N_HID; h++) {
+    if (h === dst || !power[h]) continue;
+    total += power[h];
+    if (rng() * total < power[h]) src = h;
+  }
+  if (src < 0) return;
+  let cue = Math.floor(rng() * (N_IN - 1));
+  if (cue >= IN.bias) cue++; // skip the constant
+  w.copyWithin(dst * N_IN, src * N_IN, (src + 1) * N_IN);
+  w[dst * N_IN + cue] += (rng() < 0.5 ? -1 : 1) * (0.5 + 2 * rng());
+  leak[dst] = leak[src];
+  for (let o = 0; o < N_OUT; o++) {
+    const k = outputBiasIndex(o) + 1;
+    w[k + dst] = w[k + src] *= 0.5;
+  }
+}
+
 // Most senses are silent at any moment (no threat in sight, no mate, no
 // blood...), and silent ones are skipped: the same sums, in the same order.
 // A hidden neuron may also be slow: its leak (0..0.95, evolvable) is how much

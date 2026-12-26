@@ -1,0 +1,101 @@
+// A short common-environment test, separate from the viewer's sea. The
+// original animals, their learned changes and the world's RNG stay untouched.
+import { World, cloneGenome, firstCellGenome, SCENARIOS } from './sim.js?v=202612230113';
+import { IN, N_HID, N_IN } from './brain.js?v=202612230113';
+import { mulberry32 } from './rng.js?v=202612230113';
+import { SchoolMeter } from './schools.js?v=202612230113';
+import { probe } from './probe.js?v=202612230113';
+
+export const TRIAL_TICKS = 360;
+export const COPIES = 16;
+export const trialSeed = (seed, i) => (seed ^ Math.imul(0x9e3779b1, i + 1)) >>> 0;
+
+// Deliberately search for an example. This is independent of the tests
+// below and must not be interpreted as a random sample of the sea.
+export function candidates(world) {
+  const prey = world.creatures.filter((c) => c.gen > 0 && c.alive && !c.heldBy && c.genome.diet <= 0.3 && !c.genome.gift);
+  return prey.sort((a, b) => probe(b.genome).align - probe(a.genome).align || a.id - b.id);
+}
+
+// Rotate the two input columns instead of touching the simulation or its
+// random stream. Equivalent to rotating the signal for this fish by a
+// fixed random offset. Preserve strength and the angle between the cues.
+const pairs = {
+  kin: [IN.kin + 1, IN.kinHead],
+  bearing: [IN.kin + 1],
+  heading: [IN.kinHead],
+  threat: [IN.threat],
+};
+export function rotateKin(w, angle, cue = 'kin') {
+  const co = Math.cos(angle), si = Math.sin(angle);
+  for (let row = 0; row < N_IN * N_HID; row += N_IN) {
+    for (const col of pairs[cue]) {
+      const i = row + col, x = w[i], y = w[i + 1];
+      w[i] = x * co - y * si;
+      w[i + 1] = y * co + x * si;
+    }
+  }
+}
+
+// Silence only the selected direction. Keep distance, count, glow and
+// every other pathway intact. No extra random draws from either world.
+export function muteCue(w, cue = 'kin') {
+  for (let row = 0; row < N_IN * N_HID; row += N_IN) {
+    for (const col of pairs[cue]) w.fill(0, row + col, row + col + 2);
+  }
+}
+
+export class Trial {
+  constructor(genome, seed, { rotate = false, mute = null, hunters = 2, confusion = true, drafting = true } = {}) {
+    const w = this.world = new World(seed, {
+      ...SCENARIOS.nursery.opts, width: 900, height: 600, basin: true,
+      origin: 'soup', initialPop: 0, environment: false, parasites: false,
+      learning: false, plagues: false, whaleFalls: false, mateMood: 2,
+      confusion, drafting,
+    }, { empty: true });
+    w.tick = 270; // daylight throughout
+    w.fields.P.fill(w.opts.inlet * w.opts.fertility);
+    this.meter = new SchoolMeter();
+    this.elapsed = 0;
+    const rng = mulberry32(seed), offset = mulberry32(seed ^ 0xa75ed);
+    const sp = w.newSpecies(genome, null, 168);
+    this.prey = [];
+    for (let i = 0; i < COPIES; i++) {
+      const g = cloneGenome(genome);
+      if (mute) muteCue(g.w, mute);
+      else if (rotate) rotateKin(g.w, rngAngle(offset));
+      this.prey.push(w.spawnCreature(g, {
+        species: sp, x: w.W / 2 + 100 * (rng() - 0.5), y: w.H / 2 + 100 * (rng() - 0.5),
+        angle: rngAngle(rng),
+      }));
+    }
+    const hunter = firstCellGenome(rng);
+    hunter.size = 5.2;
+    hunter.diet = 0.95;
+    hunter.sense = 170;
+    const enemies = w.newSpecies(hunter, null, 13);
+    for (let i = 0; i < hunters; i++) {
+      const a = rngAngle(rng);
+      w.spawnCreature(cloneGenome(hunter), {
+        species: enemies, x: w.W / 2 + 105 * Math.cos(a), y: w.H / 2 + 105 * Math.sin(a), angle: a + Math.PI,
+      });
+    }
+  }
+
+  step() {
+    if (this.elapsed >= TRIAL_TICKS) return;
+    this.world.step();
+    if (++this.elapsed % this.meter.o.every === 0) this.meter.sample(this.world);
+  }
+
+  result() {
+    const r = this.meter.report();
+    return {
+      schooling: r.schooling, largest: r.largest, grouped: r.grouped,
+      free: this.prey.filter((c) => c.alive && !c.heldBy).length,
+      kills: this.world.stats.kills,
+    };
+  }
+}
+
+const rngAngle = (rng) => rng() * Math.PI * 2;

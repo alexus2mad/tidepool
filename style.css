@@ -374,6 +374,24 @@ body.guide-folded .guide {
   align-items: baseline;
   gap: 8px;
 }
+#tidalStock {
+  font-size: 14px;
+  color: var(--mist);
+  font-variant-numeric: tabular-nums;
+}
+#nursery {
+  display: flex;
+  gap: 6px;
+  margin: 8px 0;
+}
+#nursery button {
+  flex: auto;
+  justify-content: center;
+  padding-inline: 4px;
+}
+#nursery button:not(.on) {
+  color: var(--lagoon);
+}
 .guide-head h2,
 .inspector h3,
 .sheet h2,
@@ -1089,6 +1107,136 @@ dialog.sheet[open] {
 }
 dialog.sheet.small {
   width: min(480px, calc(100vw - 24px));
+}
+dialog#trialDialog {
+  width: min(990px, calc(100vw - 24px));
+  padding: 18px 22px;
+}
+#trialDialog .sheet-head {
+  margin: 0;
+}
+.trial-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  color: var(--mist);
+  margin: 0 0 8px;
+}
+.trial-meta label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--foam);
+  cursor: pointer;
+}
+#trialCue {
+  max-width: 100%;
+  border: none;
+  border-radius: 5px;
+  background: var(--hull-2);
+  color: var(--lagoon);
+  font: inherit;
+  padding: 2px 4px;
+  cursor: pointer;
+}
+#trialCue option {
+  font: 16px var(--sans);
+}
+.tanks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px;
+}
+.tanks figure {
+  margin: 0;
+  background: var(--hull);
+}
+.tanks canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: linear-gradient(155deg, #134054, #0a2b40 45%, #061e31);
+}
+.tanks figcaption, .tanks figure div {
+  display: flex;
+  align-items: center;
+  padding: 6px 12px;
+  min-height: 42px;
+  font: italic 500 18px var(--serif);
+  color: var(--foam);
+}
+.tanks figure div {
+  min-height: 26px;
+  justify-content: space-between;
+  font: 500 15px var(--sans);
+}
+.tanks b {
+  color: var(--lagoon);
+}
+.trial-controls {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 14px 0;
+}
+.trial-controls progress {
+  flex: 1;
+  min-width: 12px;
+  height: 5px;
+  accent-color: var(--lagoon);
+}
+#trialPlay {
+  min-width: 72px;
+  justify-content: center;
+}
+@media (max-width: 680px) and (orientation: portrait) {
+  dialog#trialDialog {
+    padding: 10px 12px;
+    max-height: calc(100dvh - 18px);
+  }
+  .trial-meta {
+    margin-bottom: 4px;
+    font-size: 14px;
+  }
+  .tanks {
+    grid-template-columns: 1fr;
+    justify-items: center;
+  }
+  .tanks figure {
+    width: min(100%, max(210px, calc(75dvh - 258px)));
+  }
+  .tanks figcaption, .tanks figure div {
+    padding: 3px 9px;
+    font-size: 14px;
+  }
+  .trial-controls {
+    margin: 8px 0;
+  }
+}
+@media (max-width: 760px), (pointer: coarse) {
+  #nursery button, #trialDialog button, #trialDialog summary, .trial-meta label, #trialCue {
+    min-height: 44px;
+  }
+  #trialClose {
+    min-width: 44px;
+    justify-content: center;
+  }
+}
+@media (orientation: portrait) and (max-height: 690px) {
+  #trialTitle { font-size: 18px; }
+  #trialDialog .sheet-head { gap: 2px; }
+  .trial-meta { margin: 0; font-size: 13px; }
+  .tanks figure { width: 100%; }
+  .tanks canvas { height: max(96px, calc(50dvh - 178px)); object-fit: contain; }
+  .tanks figcaption { min-height: 24px; padding-block: 0; }
+  .trial-controls { margin: 4px 0; }
+}
+@media (orientation: landscape) and (max-height: 600px) {
+  dialog#trialDialog { padding: 6px 12px; max-height: calc(100dvh - 10px); }
+  .trial-meta { margin: 0; }
+  .tanks canvas { height: max(100px, calc(100dvh - 254px)); object-fit: contain; }
+  .trial-controls { margin: 5px 0; }
 }
 dialog::backdrop {
   background: rgba(2, 10, 16, 0.6);

@@ -407,6 +407,9 @@ export class Engine {
       case 'saved':
         this.handlers.onSaved?.(m);
         break;
+      case 'trial':
+        this.handlers.onTrial?.(m);
+        break;
       case 'introduced':
         this.handlers.onIntroduced?.(m);
         break;

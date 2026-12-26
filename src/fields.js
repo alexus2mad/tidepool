@@ -124,6 +124,46 @@ export class Fields {
     for (let j = tick % STRIDE; j < this.R; j += STRIDE) this.row(j, sun, fertility);
   }
 
+  // Experimental nursery inlet. Mix the suspended plankton still in the
+  // water, then exchange a small fraction with the ocean. Local depletion
+  // still limits a bite. A larger population draws down the shared supply.
+  mixPlankton(incoming) {
+    if (!this.waterCells) return;
+    const { P, water, waterCells } = this;
+    let before = 0;
+    for (let k = 0; k < P.length; k++) if (water[k]) before += P[k];
+    const mean = before / waterCells;
+    const level = Math.fround(mean + 0.013 * (incoming - mean));
+    for (let k = 0; k < P.length; k++) if (water[k]) P[k] = level;
+    const net = level * waterCells - before;
+    if (net >= 0) this.gained += net;
+    else this.lost -= net;
+  }
+
+  // The same inlet as the mixed tank, but only neighbouring water cells
+  // exchange plankton. Equal and opposite fluxes conserve the stock. No
+  // wrap, no transport through islands. A depleted patch has to refill.
+  mixLocal(incoming) {
+    const { P, C, water } = this;
+    const next = this.mixed ??= new Float32Array(P.length);
+    let net = 0;
+    for (let k = 0; k < P.length; k++) {
+      if (!water[k]) continue;
+      const p = P[k], x = k % C;
+      let delta = 0;
+      if (x && water[k - 1]) delta += P[k - 1] - p;
+      if (x + 1 < C && water[k + 1]) delta += P[k + 1] - p;
+      if (k >= C && water[k - C]) delta += P[k - C] - p;
+      if (k + C < P.length && water[k + C]) delta += P[k + C] - p;
+      const mixed = p + 0.2 * delta;
+      next[k] = mixed + 0.013 * (incoming - mixed);
+      net += next[k] - p;
+    }
+    P.set(next);
+    if (net >= 0) this.gained += net;
+    else this.lost -= net;
+  }
+
   row(j, sun, fertility) {
     const { C, R, P, A, D, N, water, light, capA, feed, down } = this;
     const { u, v, C: fC, cell: fCell = 40 } = this.flow;

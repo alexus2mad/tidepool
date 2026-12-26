@@ -6,7 +6,7 @@
 
 ![tidepool in its fourth year: fish over a seagrass meadow in sunlit shallows, light playing on the floor. The field guide on the left lists the species with their portraits, habitats and trends; the inspector on the right follows one creature; the river of life below shows how the species rose and fell.](docs/screenshot.jpg)
 
-Nobody programs these creatures' behaviour. The first cell can only steer toward food (and, like a bacterium, turn away from rising toxins). Everything else evolves: predators appear among its grazing descendants, prey evolve to flee and school, packs hunt together, and some lineages take to sex. The world supplies only abilities and physics: what a sense reports, what an action costs, what happens when bodies meet. What lineages make of them differs from world to world, and nobody can predict it.
+In the open ocean, one cell starts with food seeking and toxin avoidance. Each descendant inherits a small recurrent brain. Mutations, competition, learning and the occasional inborn gift change how the animals use their senses. In the two experimental seas you can ask a narrower question. Can prey learn to swim together across generations when their founders have no social steering?
 
 ## What you can do
 
@@ -22,13 +22,21 @@ Nobody programs these creatures' behaviour. The first cell can only steer toward
   - **Chronicle:** the pool's written history by year and season: who arose, what they achieved, why they died out, and a short summary of every year. Click any entry to follow that species.
 
   Markers along the top of the charts record meteors ☄, plagues ✷, crashes ▼ and milestones ★ (the first mating, the first pack hunt, a species colonising toxic water…).
-- **Start from a scenario:** *Open ocean* (one cell by a vent), *Primordial soup* (hundreds of random organisms at once), *Divided ocean*, *Archipelago* (seven islands and their straits), *Volcanic vents* (hot, with restless geysers and many toxic seeps), *Ice age*, *Red tides* (blooms that sometimes spoil into toxic plankton), *Lean times*, *Hothouse*, and *Still waters*. Seas saved by earlier versions follow other rules, so they are not loaded; they stay untouched in the browser's storage.
+- **Start from a scenario:** *Open ocean* (one cell by a vent), *Primordial soup* (hundreds of random organisms at once), *Divided ocean*, *Archipelago* (seven islands and their straits), *Volcanic vents* (hot, with restless geysers and many toxic seeps), *Ice age*, *Red tides* (blooms that sometimes spoil into toxic plankton), *Lean times*, *Hothouse*, and *Still waters*. The two experiments below each have a separate autosave. Use **Return to regular sea** in the world menu to reopen your usual save.
 - **Play god.** *Feed* sprinkles plankton and the nutrients it grows from. *Meteor* causes a local mass extinction. *Reef* builds rock nothing can cross (Shift-drag erases). *Split the sea* walls it into isolated parts. *Follow the action* lets the camera go wherever the Chronicle's latest news is, and to hunts close by. *Follow the food chain* (on at first) passes from a creature that is eaten to its eater, and on to whoever eats that one. When the creature you follow dies, the camera stays a few seconds to see what becomes of it, then zooms out, flies to the next one and zooms in again. The frame around the creature you follow and the lines to its targets can be switched off, all under *Layers*.
 - **Share life between worlds.** *Copy DNA* turns any creature into a text code. *Release DNA* in another pool introduces its kind as an invasive species.
 - **Come back later.** Your pool saves itself in the browser and keeps evolving where you left it. Links carry the seed and scenario, so anyone can reproduce your world from the start.
 
 **Navigation:** scroll or pinch to zoom, drag to pan, double-click to dive in, click the minimap to look elsewhere. Zoom all the way out to see the whole sea, framed like a chart with a grid reference along its edges; nothing repeats beyond them.
 **Keys:** `Space` pause · `1`–`4` speed · `I` `F` `M` `R` tools · `T` temperature · `C` depth lines · `A` follow the action · `V` just watch · `G` field guide · `H` history · `L` layers · `W` this world · `+` `−` `0` zoom · `Esc` stop following · `?` help
+
+## Can a school emerge?
+
+Choose **Nursery** in the world menu for four families of filter feeders and three hunters. **Tidal estuary** adds grazers, sifters and local plankton patches with two pulses of fresh food each day. Neither sea gives its founders a steering response to other animals. Both retain the basic feeding reflex. Each brood starts with four copies of a newly mutated prey brain, independent headings and one shared energy budget.
+
+Open the field guide and choose **Test a family** after the first births. The sea pauses. Two tanks show copies of a promising offspring with matching starting positions. Change the second tank’s senses, turn hunters off, or replay the same encounter. Silver markings identify the largest measured school. **Follow next school** waits for a real travelling group in the sea. It can take a long time or never happen.
+
+See [the experiment notes](docs/schooling.md) for the detector, controls, pilot results and reproduction commands.
 
 ## How it works
 
@@ -80,7 +88,7 @@ Nobody programs these creatures' behaviour. The first cell can only steer toward
 
 **Parasites and plagues.** Endemic parasites spread by touch; each strain is adapted to an immune type and adapts to new hosts, so common types carry the heaviest burden. Crowded, dominant species also risk plagues aimed at their commonest immune type. A plague weakens more than it kills: the sick cannot breed until they recover and lose about a third of their reserves, and survivors are immune for a while.
 
-**Cooperation and competition, by choice.** A tight school confuses predators and swimming in a relative's wake saves energy. Everything social is the brain's own choice: a starving creature may eat a smaller one of its own kind or spare it (it can tell kin from strangers), any creature may attack whoever it touches (it costs energy and feeds nobody, but the loser may die; a fight favours the bigger body, so a small attacker barely scratches a big one), give food to anyone (wasted on the well fed), or pick parasites off others and eat them, like cleaner fish. Swarms of small hunters can still bring down a giant. Whether any lineage does these things is up to evolution.
+**Cooperation and competition, by choice.** A tight school confuses predators and swimming in a relative's wake saves energy. The brain also makes social decisions. For instance, a starving creature may eat a smaller one of its own kind or spare it (it can tell kin from strangers), any creature may attack whoever it touches (it costs energy and feeds nobody, but the loser may die; a fight favours the bigger body, so a small attacker barely scratches a big one), give food to anyone (wasted on the well fed), or pick parasites off others and eat them, like cleaner fish. Swarms of small hunters can still bring down a giant. Whether any lineage does these things is up to evolution.
 
 **Environment.** Rich places move, so staying put stops paying: vents wax and wane over long cycles and wander along the trench; blooms drift through open water (one of them a krill swarm: big, rich food that only large mouths eat well); upwellings well up at their own time of year; and geysers erupt, each on its own rhythm: what is at the centre dies, the water turns hot for a while, and nutrients pour out around it and slowly fade. Creatures can smell where food is richer, far beyond sight. Bodies push each other apart, the heavier giving way less. Temperature varies across the water (vents are hot, the deep is cold, the ocean's south is warmer than its north; seasons shift the shallows most). Toxic seeps drift, swell and fade, and some are permanent brine pools. Water outside a creature's comfort band, or toxic water, drains energy; the young of stressed parents mutate more; toxins build up in bodies and poison predators that eat them.
 

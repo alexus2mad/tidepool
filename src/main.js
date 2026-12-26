@@ -12,6 +12,7 @@ import { Phone, PHONE, swipeDown } from './phone.js?v=202612230113';
 import { portrait } from './scene-gl.js?v=202612230113';
 import { giftAnimal } from './gift-fx.js?v=202612230113';
 import { tint, retint } from './color.js?v=202612230113';
+import { showTrial } from './trial-view.js?v=202612230113';
 
 const $ = (id) => document.getElementById(id);
 // The app never scrolls as a page; if focus or anything else nudges it sideways, snap back.
@@ -34,6 +35,12 @@ const engine = new Engine({
   onReady: (m) => onReady(m),
   onSnap: (m, sel) => onSnap(m, sel),
   onSaved: (m) => onSaved(m),
+  onTrial: (m) => {
+    if (world.opts.origin !== 'nursery' || $('trialDialog').open) return;
+    const previous = speed;
+    setSpeed(0);
+    showTrial(m, () => setSpeed(previous));
+  },
   onIntroduced: (m) => (pendingFollow = m.spId),
   onWarn: (msg) => toast(msg),
   onError: (msg) => onEngineError(msg),
@@ -150,6 +157,13 @@ if (firstVisit) {
   } catch {}
 }
 function onReady(m) {
+  school = [];
+  seekingSchool = false;
+  $('nursery').hidden = m.opts.origin !== 'nursery';
+  $('tidalStock').hidden = !m.opts.tides;
+  $('returnSea').hidden = m.opts.origin !== 'nursery';
+  $('saved').textContent = '';
+  showSchoolChoice();
   seedName = m.seedName;
   $('seed').value = seedName;
   syncSliders();
@@ -174,18 +188,36 @@ const causeText = (c) => CAUSES[c] || 'starved';
 let pendingFollow = null;
 function onSnap(m, sel) {
   if (cameraOnLife && world.creatures.length) {
-    // a new world: the story starts at the first cell, so start the camera there
+    // The nursery starts scattered. Show it all unless following a founder.
     cameraOnLife = false;
     const c = world.creatures[0];
-    renderer.cam.x = c.x;
-    renderer.cam.y = c.y;
-    renderer.cam.zoom = renderer.clamp(Math.max(defaultZoom(), firstVisit ? 4 : 2.2));
-    if (firstVisit) select(c, 'the first of all'); // a newcomer starts out swimming along with it
+    if (world.opts.origin === 'nursery' && !firstVisit) {
+      renderer.halt();
+      renderer.cam.x = world.W / 2;
+      renderer.cam.y = world.H / 2;
+      renderer.cam.zoom = renderer.fitZoom();
+    } else {
+      renderer.cam.x = c.x;
+      renderer.cam.y = c.y;
+      renderer.cam.zoom = renderer.clamp(Math.max(defaultZoom(), firstVisit ? 4 : 2.2));
+    }
+    if (firstVisit) select(c, world.opts.origin === 'cell' ? 'the first of all' : '');
     firstVisit = false;
   }
   if (pendingFollow !== null && m.sum && world.species.has(pendingFollow)) {
     followSpecies(pendingFollow);
     pendingFollow = null;
+  }
+  if (m.tide !== undefined) {
+    const text = `Plankton supply · ${Math.round(m.tide * 100)}%`;
+    if ($('tidalStock').textContent !== text) $('tidalStock').textContent = text;
+  }
+  if (m.school) {
+    const was = school.length;
+    school = m.school.map((id) => world.byId.get(id)).filter((c) => c && c.strike !== 4);
+    if (school.length < 4) school = [];
+    if (seekingSchool && school.length) followSchool();
+    else if (was !== school.length) showSchoolChoice();
   }
   if (!sel || sel.n !== choice) return; // (late news of the one followed before is not a death)
   if (sel.gone) {
@@ -278,7 +310,43 @@ window.addEventListener('pagehide', saveNow);
 
 // ---------------------------------------------------------------- selection
 let choice = 0; // counts the viewer's choices
+let school = [], seekingSchool = false;
+function showSchoolChoice() {
+  const button = $('findSchool');
+  button.classList.toggle('on', seekingSchool);
+  button.setAttribute('aria-pressed', String(seekingSchool));
+  button.textContent = seekingSchool ? 'Cancel search' : school.length ? `Follow school of ${school.length}` : 'Follow next school';
+}
+$('testFamily').addEventListener('click', () => engine.send({ type: 'trial' }));
+function followSchool() {
+  // Pick one near the middle once. Keep following it if the group breaks
+  // up, even when a different group becomes the largest on the next tick.
+  let x = 0, y = 0;
+  for (const c of school) { x += c.x; y += c.y; }
+  x /= school.length;
+  y /= school.length;
+  const distance = (c) => Math.hypot(c.x - x, c.y - y);
+  const c = school.reduce((a, b) => distance(a) < distance(b) ? a : b);
+  const span = Math.max(60, ...school.map(distance)) + distance(c) + 18;
+  select(c);
+  renderer.zoomTo(Math.min(4, Math.min(renderer.safeW, renderer.safeH) / (2 * span)));
+  toast(`Found a school of ${school.length}`);
+}
+$('findSchool').addEventListener('click', () => {
+  seekingSchool = !seekingSchool;
+  showSchoolChoice();
+  if (!seekingSchool) return toast('School search cancelled');
+  closeSheets();
+  if (director) setDirector(false);
+  if (school.length) followSchool();
+  else toast(speed ? 'Watching for a school' : 'Resume to look for a school');
+});
+
 function select(c, note = '') {
+  if (seekingSchool) {
+    seekingSchool = false;
+    showSchoolChoice();
+  }
   selected = c;
   heirNext = null;
   foodChain.length = 0;
@@ -461,7 +529,7 @@ canvas.addEventListener('pointermove', (e) => {
     // (after a pinch, the finger still down does not let go of the one followed)
     if (selected && (pinched || dragMoved <= slop)) return;
     renderer.pan(dx, dy);
-    if (selected) select(null);
+    if (selected || (seekingSchool && dragMoved > slop)) select(null);
   }
 });
 
@@ -676,6 +744,13 @@ function openWorld() {
   $('worldDialog').showModal();
 }
 $('worldName').addEventListener('click', openWorld);
+$('returnSea').addEventListener('click', () => {
+  $('worldDialog').close();
+  select(null);
+  listHover = false;
+  pendingFollow = null;
+  engine.send({ type: 'init', fallbackName: randomSeedName() });
+});
 const startSeed = () => {
   const v = $('seed').value.trim();
   if (!v) return;
@@ -945,7 +1020,7 @@ const guide = new FieldGuide($('speciesList'), {
 });
 // the minimap
 const minimap = new Minimap($('minimap'), renderer, world);
-minimap.onMove = () => selected && select(null);
+minimap.onMove = () => (selected || seekingSchool) && select(null);
 let minimapDirty = true;
 
 // chart hover / click
@@ -1288,6 +1363,10 @@ function keepPace(gap, now) {
   }
 }
 function frameInner(now) {
+  if ($('trialDialog').open) {
+    requestAnimationFrame(frame);
+    return;
+  }
   const gap = now - lastRaf;
   lastRaf = now;
   if (gap > 2 && gap < 40) refresh += (gap - refresh) * 0.05;
@@ -1384,7 +1463,7 @@ requestAnimationFrame(frame);
 // Three things to do, one line each. A step ends when it is done, or with Next;
 // Skip ends them all. The control it speaks of glows softly.
 const TOUR = [
-  { text: 'Everything in this sea evolves from one cell. <b>Scroll</b> to zoom out.', phone: 'Everything in this sea evolves from one cell. <b>Pinch</b> to zoom out.', at: '.zoom', phoneAt: '#mFit', done: () => zoomedByHand },
+  { text: 'Watch life evolve. <b>Scroll</b> to zoom out.', phone: 'Watch life evolve. <b>Pinch</b> to zoom out.', at: '.zoom', phoneAt: '#mFit', done: () => zoomedByHand },
   { text: 'Evolution takes time. <b>Speed it up.</b>', at: '.seg.speed', phoneAt: '#mSpeed', done: () => speed >= 4 },
   { text: '<b>Click a creature</b> to follow it.', phone: '<b>Tap a creature</b>, or a species below, to follow it.', phoneAt: '#mStrip', done: () => selected && choice > tourChoice },
 ];

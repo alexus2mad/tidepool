@@ -6,6 +6,8 @@ import { World, SCENARIOS, HUNT, dnaToGenome, GIFT } from './sim.js?v=2026122301
 import { saveRecord, loadRecord, storageAvailable } from './store.js?v=202612230113';
 import { F_CELL } from './fields.js?v=202612230113';
 import { hashString } from './rng.js?v=202612230113';
+import { SchoolMeter } from './schools.js?v=202612230113';
+import { candidates } from './trial.js?v=202612230113';
 
 // floats per creature in a snapshot:
 // id, x, y, angle, size, species, energy/cap, glow, thrust, phase, diet, flags (1 sick, 2 seeking), parasites, age, mouth,
@@ -24,7 +26,12 @@ const FIELDS_MS = 500; // plankton and algae change slowly
 const SAVE_MS = 20000;
 // Seas from before the living water ('ocean') and classic pools ('current') ran on
 // other rules. They stay in the browser's storage: never opened, never overwritten.
-const SLOT = 'sea2';
+// Opening an experiment link must never replace the viewer's regular sea.
+export function saveSlot(scenario) {
+  if (scenario === 'nursery') return 'nursery1';
+  if (scenario === 'estuary') return 'estuary1';
+  return 'sea2';
+}
 
 export const seedFromName = (name) => (/^\d+$/.test(name) ? Number(name) >>> 0 : hashString(name));
 
@@ -62,7 +69,8 @@ export class SimHost {
     this.debt = 0;
     this.lastLoop = performance.now();
     this.lastSave = performance.now();
-    this.saving = false;
+    this.saves = new Map();
+    this.loadId = 0;
     this.schedule = schedule || defaultScheduler();
     this.loopFn = () => this.loop();
     this.started = false;
@@ -81,6 +89,7 @@ export class SimHost {
         case 'init':
           return await this.init(m);
         case 'new':
+          if (this.world && saveSlot(this.world.opts.scenario) !== saveSlot(m.scenario)) this.save();
           return this.newWorld(m.seedName, m.scenario, m.keep);
         case 'speed':
           this.speed = m.speed;
@@ -94,6 +103,14 @@ export class SimHost {
           break;
         case 'select':
           return this.select(m.id, m.n, m.species);
+        case 'trial': {
+          const w = this.world;
+          if (!this.schools) return;
+          const c = candidates(w)[0];
+          if (!c) return this.post({ type: 'warn', message: 'Wait for the first young to hatch.' });
+          this.post({ type: 'trial', seed: w.seed, gen: c.gen, name: w.species.get(c.species).name, genome: c.genome });
+          return;
+        }
         case 'frame':
           return this.sendFrame();
         case 'cmd':
@@ -114,12 +131,18 @@ export class SimHost {
   // Resume the saved sea unless the page asked for a different seed;
   // otherwise start a new world (named by the page).
   async init({ seedName, fallbackName, scenario }) {
+    const request = ++this.loadId, slot = saveSlot(scenario);
     let rec = null;
     if (storageAvailable()) {
+      if (this.world && saveSlot(this.world.opts.scenario) !== slot) this.save();
       try {
-        rec = await loadRecord(SLOT);
-      } catch {}
+        if (this.saves.has(slot)) await this.saves.get(slot);
+        rec = await loadRecord(slot);
+      } catch {
+        if (this.world) return this.post({ type: 'warn', message: 'Could not open the saved sea.' });
+      }
     }
+    if (request !== this.loadId) return;
     if (rec && (!seedName || seedName === rec.seedName)) {
       try {
         this.world = World.deserialize(rec.world);
@@ -130,12 +153,14 @@ export class SimHost {
         return;
       } catch (err) {
         this.post({ type: 'warn', message: `Could not restore the saved sea (${err.message}).` });
+        if (this.world) return;
       }
     }
     this.newWorld(seedName || fallbackName || 'tide-1', scenario, {});
   }
 
   newWorld(seedName, scenarioKey, keep = {}) {
+    this.loadId++;
     const key = SCENARIOS[scenarioKey] ? scenarioKey : 'open';
     const sc = SCENARIOS[key];
     const w = new World(seedFromName(seedName), { ...(keep || {}), ...sc.opts, scenario: key });
@@ -149,6 +174,7 @@ export class SimHost {
   }
 
   afterWorldChange() {
+    this.schools = this.world.opts.origin === 'nursery' ? new SchoolMeter() : null;
     this.select(null);
     this.resetSent();
     this.rockVersion++;
@@ -209,6 +235,15 @@ export class SimHost {
     this.schedule(this.loopFn, 0);
   }
 
+  step() {
+    this.world.step();
+    // Measure on the simulation clock, even when the page skips frames.
+    if (this.schools && this.world.tick % this.schools.o.every === 0) {
+      if (this.world.tick % 600 === 0) this.schools.reset(); // bound per-species history
+      this.schools.sample(this.world);
+    }
+  }
+
   loop() {
     const t0 = performance.now();
     const dt = Math.min(100, t0 - this.lastLoop);
@@ -218,12 +253,12 @@ export class SimHost {
       if (this.world && this.speed > 0 && this.visible) {
         if (this.speed >= 64) {
           // max: simulate in slices, yielding so messages (frames, commands) get through
-          while (performance.now() - t0 < 12) this.world.step();
+          while (performance.now() - t0 < 12) this.step();
           delay = 0;
         } else {
           this.debt += (dt / 1000) * TICKS_PER_SEC * this.speed;
           while (this.debt >= 1) {
-            this.world.step();
+            this.step();
             this.debt -= 1;
             if (performance.now() - t0 > 12) {
               this.debt = 0; // can't keep up: run as fast as possible instead of spiralling
@@ -242,15 +277,23 @@ export class SimHost {
 
   async save() {
     this.lastSave = performance.now();
-    if (!this.world || !storageAvailable() || this.saving) return;
-    this.saving = true;
+    if (!this.world || !storageAvailable()) return;
+    const w = this.world, tick = w.tick, slot = saveSlot(w.opts.scenario);
+    let pending;
     try {
-      const r = await saveRecord({ seedName: this.seedName, savedAt: Date.now(), world: this.world.serialize() }, SLOT);
-      this.post({ type: 'saved', ok: true, tick: this.world.tick, bytes: r.bytes, raw: r.raw });
+      // Capture this world before a switch. A slow compression from a
+      // previous save must not finish last and replace a newer record.
+      const record = { seedName: this.seedName, savedAt: Date.now(), world: w.serialize() };
+      const previous = this.saves.get(slot);
+      const write = () => saveRecord(record, slot);
+      pending = previous ? previous.then(write, write) : write();
+      this.saves.set(slot, pending);
+      const r = await pending;
+      if (w === this.world) this.post({ type: 'saved', ok: true, tick, bytes: r.bytes, raw: r.raw });
     } catch (err) {
-      this.post({ type: 'saved', ok: false, error: String((err && err.message) || err) });
+      if (w === this.world) this.post({ type: 'saved', ok: false, error: String((err && err.message) || err) });
     } finally {
-      this.saving = false;
+      if (this.saves.get(slot) === pending) this.saves.delete(slot);
     }
   }
 
@@ -314,6 +357,8 @@ export class SimHost {
       type: 'snap',
       tick: w.tick,
       cr,
+      school: this.schools?.members,
+      tide: w.opts.tides ? w.tide() : undefined,
       food: fd,
       bodies,
       strikes: w.strikes.filter((e) => w.tick - e.tick < 60),

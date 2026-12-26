@@ -69,6 +69,11 @@
       <div class="diet-bar"><i id="dHerb"></i><i id="dOmni"></i><i id="dCarn"></i></div>
       <div class="diet-legend"><span class="h">plant eaters</span><span class="o">omnivores</span><span class="c">predators</span></div>
     </div>
+    <div id="tidalStock" hidden title="The plankton supply peaks twice per day"></div>
+    <div id="nursery" hidden>
+      <button id="testFamily">Test a family</button>
+      <button id="findSchool" aria-pressed="false" title="Follow a member of the next group of four or more prey that keep swimming together">Follow next school</button>
+    </div>
     <div class="filters" role="group" aria-label="Show species">
       <button data-filter="all" class="on">All</button>
       <button data-filter="filter feeder">Filterers</button>
@@ -155,6 +160,48 @@
     <label class="toggle" title="Lines from it to its food, prey, threats and mates"><input type="checkbox" id="showSenses" checked /> <b>Lines to what it senses</b></label>
   </div>
 
+  <dialog id="trialDialog" class="sheet" aria-labelledby="trialTitle">
+    <header class="sheet-head">
+      <h2 id="trialTitle">Do they swim together?</h2>
+      <button class="ctl icon" id="trialClose" aria-label="Close trial"><svg viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6" /></svg></button>
+    </header>
+    <div class="trial-meta">
+      <span id="trialSubject"></span>
+      <label><input type="checkbox" id="trialHunters" checked> Hunters</label>
+    </div>
+    <div class="tanks">
+      <figure>
+        <figcaption>Inherited senses</figcaption>
+        <canvas width="900" height="600" aria-label="Prey sensing their relatives normally"></canvas>
+        <div><b></b><span></span></div>
+      </figure>
+      <figure>
+        <figcaption>
+          <select id="trialCue" aria-label="Change a sense in the second tank">
+            <option value="kin">No kin directions</option>
+            <option value="heading">No kin heading</option>
+            <option value="bearing">No kin position</option>
+            <option value="threat">No threat direction</option>
+            <option value="rotate">Rotated kin directions</option>
+          </select>
+        </figcaption>
+        <canvas width="900" height="600" aria-label="Family with one change to its senses"></canvas>
+        <div><b></b><span></span></div>
+      </figure>
+    </div>
+    <div class="trial-controls">
+      <button id="trialPlay">Pause</button>
+      <progress id="trialProgress" aria-label="Trial progress"></progress>
+      <button id="trialNew">New positions</button>
+    </div>
+    <details class="fold">
+      <summary>How the test works</summary>
+      <p>We pick the offspring whose inherited brain turns most with its kin in a test. Each tank starts with 16 copies in matching positions. You can switch both hunters off.</p>
+      <p>In the second tank, remove the direction to relatives, their direction of travel, or both. You can also hide the direction of threats, or give each swimmer a fixed random error in both kin directions.</p>
+      <p>Schooling measures how often free prey travel in step with at least three steady companions. Free means alive and out of a hunter’s jaws. One trial shows what a line can do. The whole sea may behave differently.</p>
+    </details>
+  </dialog>
+
   <dialog id="worldDialog" class="sheet">
     <form method="dialog">
       <header class="sheet-head">
@@ -169,6 +216,7 @@
           <button type="button" id="seedGo" class="on">Start this world</button>
         </div>
         <div class="saved" id="saved"></div>
+        <button type="button" id="returnSea" hidden>Return to regular sea</button>
       </section>
       <section>
         <h3>The water</h3>
@@ -270,7 +318,8 @@
       </ul>
       <details class="fold"><summary>How life works here</summary>
       <p>An enclosed sea, grown from its name: coasts and islands, coral reefs and seagrass meadows in the shallows, kelp forests on the cooler slopes, boulder fields whose crevices only small bodies fit into, and a deep basin cut by a trench where hot vents smoke. Geysers rumble and burst. Now and then a whale's carcass sinks to the floor and feeds scavengers for months. Currents run along the coasts; day turns to night, and summer to winter. Plankton, algae and detritus grow from the same nutrients and return them, so what is overgrazed takes time to come back.</p>
-      <p>Every creature has a <b>genome</b>: its size, how far it senses, its mouth (made for filtering plankton, scraping algae or sifting the mud), how much meat it eats, its defences, and the weights of a small recurrent <b>neural network</b> that steers it. Nobody programmed their behaviour. Life begins as a single cell by a vent that can only steer toward food; everything else evolves: grazing, hunting and ambushes, hiding in kelp and crevices, schooling, signalling, cannibalism in lean times, fights, mating.</p>
+      <p>Each creature inherits a <b>genome</b> that shapes its body, senses and <b>neural network</b>. Most seas start with a single cell that seeks food and avoids toxins. Some species inherit special instincts.</p>
+      <p>In the <b>Nursery</b>, filter feeders start without a response to neighbours or hunters. Try <b>Follow next school</b> in the field guide to spot prey travelling together.</p>
       <p>Each moment a creature senses its surroundings (food, neighbours, threats and prey, kin, mates, warmth and toxins, cover, the smell of food and of blood, daylight, depth, the current) and its brain decides how to swim, whether to bite, glow, mate, give, clean, fight, puff up or carry a pebble. A well-fed creature splits in two, or spawns with a relative. Every child carries a few <b>mutations</b>. When a lineage drifts far enough it becomes a <b>new species</b>, with its own colour, body and name.</p>
       </details>
       <details class="fold keys"><summary>Keyboard</summary>

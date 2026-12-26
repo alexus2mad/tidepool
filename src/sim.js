@@ -1,6 +1,6 @@
 // tidepool — simulation core. Pure logic, no DOM: runs in the browser and in Node.
 import { mulberry32, gauss, f32ToB64, b64ToF32, quantToB64, b64ToQuant } from './rng.js?v=202612230113';
-import { think, transposeInputs, migrateWeights, N_IN, N_HID, N_OUT, N_WEIGHTS, IN, OUT, DEFAULT_BIAS, V2_INPUTS, V2_OUTPUTS, outputBiasIndex, N_BLOCKS, BLOCK_OF } from './brain.js?v=202612230113';
+import { think, transposeInputs, migrateWeights, branchSense, splitCircuit, N_IN, N_HID, N_OUT, N_WEIGHTS, IN, OUT, DEFAULT_BIAS, V2_INPUTS, V2_OUTPUTS, outputBiasIndex, N_BLOCKS, BLOCK_OF } from './brain.js?v=202612230113';
 import { instil } from './nature.js?v=202612230113';
 import { makeSpeciesName } from './names.js?v=202612230113';
 import { probe, INSTINCT_THRESHOLD } from './probe.js?v=202612230113';
@@ -12,7 +12,7 @@ export const DEFAULTS = {
   height: 2700,
   fertility: 1, // how fast plants grow and nutrients flow in (1 = the usual sea)
   mutation: 1.0,
-  origin: 'cell', // 'cell': life starts from one cell; 'soup': 240 random organisms at once
+  origin: 'cell', // 'cell' starts from one cell, 'soup' from strangers, 'nursery' from families
   originCells: 1,
   ventBirth: false,
   satiety: 0.7, // predators only kill below this fraction of their capacity
@@ -478,14 +478,19 @@ export function cloneGenome(g) {
   return { w: new Float32Array(g.w), size: g.size, sense: g.sense, diet: g.diet, osc: g.osc, sexual: g.sexual, imm: g.imm, tOpt: g.tOpt, tWidth: g.tWidth, tox: g.tox, learn: g.learn, poison: g.poison ?? 0, armour: g.armour ?? 0, grow: g.grow ?? 0.04, eyes: g.eyes ?? 0, mouth: g.mouth ?? 0.5, gift: g.gift ?? 0, leak: g.leak ? Float32Array.from(g.leak) : new Float32Array(N_HID) };
 }
 
-export function mutate(g, rng, rate) {
+export function mutate(g, rng, rate, variation = {}) {
   const c = cloneGenome(g);
   const w = c.w;
-  const p = 0.06 * rate;
+  // In the nursery keep more of a parent's working circuit intact between
+  // larger variations. Body genes still mutate at the ordinary rate.
+  const point = rate * (variation.pointScale ?? 1);
+  const p = 0.06 * point;
   for (let i = 0; i < N_WEIGHTS; i++) {
     if (rng() < p) w[i] += gauss(rng) * 0.4;
-    else if (rng() < 0.002 * rate) w[i] = gauss(rng) * 0.8;
+    else if (rng() < 0.002 * point) w[i] = gauss(rng) * 0.8;
   }
+  if (variation.branching && rng() < variation.branching * rate) branchSense(w, rng);
+  if (variation.splitCircuit && rng() < variation.splitCircuit * rate) splitCircuit(c, rng);
   c.size = clamp(c.size + gauss(rng) * 0.22 * rate, 2, 12);
   c.sense = clamp(c.sense + gauss(rng) * 6 * rate, 30, 200);
   c.diet = clamp(c.diet + gauss(rng) * 0.035 * rate, 0, 1);
@@ -636,8 +641,24 @@ export function physiology(g, size = g.size, kleiber = true) {
 // Curated starting conditions. `opts` override DEFAULTS; `setup` runs once
 // on a brand-new world (before the first tick).
 export const OCEAN = {}; // (the defaults are the ocean; kept for tools that compare builds)
+const NURSERY = {
+  origin: 'nursery', branching: 0.5, pointScale: 0.1, localMotion: true, gifts: false, brood: 4,
+  width: 2000, height: 1200, islands: 1, boulderFields: 6, atoll: false,
+  kelp: 2, bushes: 4, pebbles: 64, vents: 2, plumes: 1, geysers: 1,
+  fertility: 1.6, inlet: 1.5, upwellings: 5, minPop: 0, krill: false,
+};
 export const SCENARIOS = {
   open: { name: 'Open ocean', blurb: 'One cell by a vent. Everything else evolves.', opts: {} },
+  nursery: {
+    name: 'Nursery',
+    blurb: 'Hunters among young filter feeders. Will schools evolve?',
+    opts: NURSERY,
+  },
+  estuary: {
+    name: 'Tidal estuary',
+    blurb: 'Three ways to feed as the tide brings fresh plankton.',
+    opts: { ...NURSERY, localInlet: true, tides: true, splitCircuit: 0.2, niches: true },
+  },
   soup: {
     name: 'Primordial soup',
     blurb: 'Hundreds of random organisms at once.',
@@ -838,7 +859,9 @@ export class World {
     this.rebuildSources();
     this.fields.settle();
     this.rebuildSmell();
-    if (this.opts.origin === 'cell') {
+    if (this.opts.origin === 'nursery') {
+      this.seedNursery();
+    } else if (this.opts.origin === 'cell') {
       // Life begins once: a single cell by a vent. Everything descends from it.
       this.firstCell = firstCellGenome(this.rng);
       const v = this.vents[0];
@@ -869,6 +892,30 @@ export class World {
       for (let i = 0; i < this.opts.initialPop; i++) this.spawnCreature(randomGenome(this.rng), this.ventSpot());
       this.log(`Life floods a new sea. ${this.creatures.length} random organisms drift in the water, each the seed of its own lineage.`, 'info');
     }
+  }
+
+  seedNursery() {
+    this.flags.firstPredator = true; // present from the start
+    // Each line begins with the same foraging reflex as the first cell.
+    // Clear even the faint random responses to neighbours and danger.
+    // All animals start scattered independently, with random headings.
+    for (let line = 0; line < 5; line++) {
+      const g = firstCellGenome(this.rng), hunter = line === 4;
+      for (let h = 0; h < N_HID; h++) g.w.fill(0, h * N_IN + IN.peer, h * N_IN + IN.energy);
+      g.mouth = this.opts.niches && !hunter ? [0.1, 0.1, 0.5, 0.9][line] : 0.1;
+      g.size = hunter ? 5.2 : 3.2;
+      g.diet = hunter ? 0.9 : 0.05;
+      g.tOpt = 0.5;
+      const sp = this.newSpecies(g, null, (line * 137.5 + 28) % 360);
+      sp.announced = true;
+      const founders = hunter ? 3 : 32;
+      this.stats.spawns += founders;
+      for (let i = 0; i < founders; i++) {
+        this.spawnCreature(cloneGenome(g), { species: sp, ...this.terrain.waterSpot(this.rng, 0.08, 0.55, 15) });
+      }
+    }
+    this.updateSpecies();
+    this.log(this.opts.niches ? 'Filter feeders, grazers, sifters and hunters enter the estuary.' : 'Four filter-feeding families and a line of hunters enter the nursery.', 'milestone');
   }
 
   log(text, kind = 'info', extra = {}) {
@@ -1115,9 +1162,8 @@ export class World {
     // harsh water is mutagenic: the young of stressed parents mutate more
     const exposure = this.opts.environment ? Math.min(1.5, p.toxHere * (1 - 0.5 * p.genome.tox) + p.heatStress * 1.5) : 0;
     const rate = this.opts.mutation * (1 + STRESS_MUTAGEN * exposure);
-    const g = mate
-      ? mutate(crossover(p.genome, mate.genome, this.rng, this.opts.inherit), this.rng, rate)
-      : mutate(p.genome, this.rng, rate);
+    const parent = mate ? crossover(p.genome, mate.genome, this.rng, this.opts.inherit) : p.genome;
+    const g = mutate(parent, this.rng, rate, this.opts);
     if (this.opts.leaps > 0 && this.rng() < this.opts.leaps) {
       // a leap: a whole new way of feeding at once (most fail; now and then one founds a guild)
       if (this.rng() < 0.5) g.diet = this.rng();
@@ -1126,6 +1172,10 @@ export class World {
     let clutch = 1;
     // (hunters are few and often breed in pairs, so theirs come from pairs as well)
     const hunts = g.diet > 0.3;
+    // A nursery brood shares a single mutation *and* the parent's investment.
+    // A rare new response can meet peers with it before a whole line spreads.
+    const brood = !hunts && this.opts.brood > 1;
+    if (brood) clutch = this.opts.brood;
     if ((!mate || hunts) && !g.gift && this.opts.gifts !== false && this.rng() < (hunts ? GIFT_RATE_MEAT : GIFT_RATE) * rate) {
       const pool = hunts ? [GIFT.lure, GIFT.shock, GIFT.venom, GIFT.suction, GIFT.echo, GIFT.mask, GIFT.sting, GIFT.punch, GIFT.spear] : [GIFT.bubbles, GIFT.mask, GIFT.shock, GIFT.jet, GIFT.tail, GIFT.ink, GIFT.sting, GIFT.slime, GIFT.shell, GIFT.leap];
       // one the sea does not have yet, so that many kinds live side by side
@@ -1170,9 +1220,10 @@ export class World {
     // the young are born small and grow up; energy they can't hold goes back to the parent
     const childSize = this.opts.growth ? Math.max(1.6, g.size * (this.opts.birthSize ?? BIRTH_SIZE)) : g.size;
     const childCap = 30 + childSize * childSize * 5;
-    let childEnergy = invest * 0.8;
+    const shares = brood ? clutch : 1;
+    let childEnergy = invest * 0.8 / shares;
     if (childEnergy > childCap * 0.9) {
-      p.energy = Math.min(p.cap, p.energy + (childEnergy - childCap * 0.9) / 0.8);
+      p.energy = Math.min(p.cap, p.energy + (childEnergy - childCap * 0.9) * shares / 0.8);
       childEnergy = childCap * 0.9;
     }
     const child = this.spawnCreature(g, {
@@ -1196,11 +1247,13 @@ export class World {
         size: childSize,
         x: this.clampX(p.x + Math.cos(a) * d),
         y: this.clampY(p.y + Math.sin(a) * d),
-        energy: childCap * 0.6,
+        energy: brood ? childEnergy : childCap * 0.6,
         gen: child.gen,
         parentId: p.id,
+        mateId: brood ? child.mateId : null,
+        immune: brood ? child.immune : 0,
       });
-      twin.angle = a;
+      if (!brood) twin.angle = a;
       this.stats.births++;
     }
   }
@@ -1334,6 +1387,11 @@ export class World {
 
     // the living water: a few rows of plankton, algae, detritus and nutrients each tick
     this.fields.step(this.tick, this.sun(), this.opts.fertility);
+    if (this.opts.inlet) {
+      const stock = this.opts.inlet * this.opts.fertility * this.tide();
+      if (this.opts.localInlet) this.fields.mixLocal(stock);
+      else this.fields.mixPlankton(stock);
+    }
 
     // meat and krill drift in the current (update a rotating slice to keep it cheap)
     const food = this.food;
@@ -1460,7 +1518,13 @@ export class World {
     this.compact();
 
     // keep life going: reseed from the archive of successful genomes
-    if (this.firstCell) {
+    if (this.opts.origin === 'nursery') {
+      if (cs.length === 0) {
+        this.stats.restarts = (this.stats.restarts || 0) + 1;
+        this.log('The nursery fell silent. A new generation of founders has arrived.', 'death');
+        this.seedNursery();
+      }
+    } else if (this.firstCell) {
       // A single-origin world never invents new life: only if everything dies
       // does life restart, from its own best descendant (or the first cell).
       if (cs.length === 0) this.rekindle();
@@ -1484,6 +1548,11 @@ export class World {
       this.recordHistory();
       this.detectCrash();
     }
+  }
+
+  // Two incoming plankton pulses per day. No changes to a swimmer's controls.
+  tide() {
+    return this.opts.tides ? 1 + 0.4 * Math.sin(2 * TAU * this.dayPhase()) : 1;
   }
 
   // ------------------------------------------------------------ environment
@@ -2227,6 +2296,8 @@ export class World {
     let tdx = 0, tdy = 0, qdx = 0, qdy = 0;
     // the kin around me: how many, where their centre is, which way they swim, how bright
     let kinN = 0, kx = 0, ky = 0, khx = 0, khy = 0, kglow = 0;
+    const motion = this.opts.localMotion;
+    let kinWeight = 0;
     // kin packed close around me (a school confuses predators), and kin just
     // ahead of me (swimming in their wake saves energy)
     let kinClose = 0, draft = 0;
@@ -2302,10 +2373,21 @@ export class World {
             }
             if (!foreign) {
               kinN++;
-              kx += dx;
-              ky += dy;
-              khx += o.hx;
-              khy += o.hy;
+              if (motion) {
+                // Near swimmers make stronger signals. Measure actual swimming
+                // in the water, so drift and a stationary body's pose are silent.
+                const weight = (1 - d2 / s2) ** 2;
+                kinWeight += weight;
+                kx += dx * weight;
+                ky += dy * weight;
+                khx += o.vx * weight;
+                khy += o.vy * weight;
+              } else {
+                kx += dx;
+                ky += dy;
+                khx += o.hx;
+                khy += o.hy;
+              }
               kglow += o.glow;
               if (d2 < SCHOOL_R2) {
                 kinClose++;
@@ -2391,12 +2473,19 @@ export class World {
     if (kinN > 0) {
       const kd = Math.sqrt(kx * kx + ky * ky);
       if (kd > 1e-3) {
-        inp[24] = (ky * ch - kx * sh) / kd;
-        inp[25] = (kx * ch + ky * sh) / kd;
+        const strength = motion ? Math.min(1, kinWeight) : 1;
+        inp[24] = ((ky * ch - kx * sh) / kd) * strength;
+        inp[25] = ((kx * ch + ky * sh) / kd) * strength;
       } else inp[24] = inp[25] = 0;
-      // mean heading of kin in my frame; its length is how aligned they are
-      inp[26] = (khy * ch - khx * sh) / kinN;
-      inp[27] = (khx * ch + khy * sh) / kinN;
+      if (motion) {
+        const norm = Math.max(1, kinWeight) * c.maxSpeed;
+        inp[26] = clamp((khy * ch - khx * sh) / norm, -1, 1);
+        inp[27] = clamp((khx * ch + khy * sh) / norm, -1, 1);
+      } else {
+        // mean heading of kin in my frame; its length is how aligned they are
+        inp[26] = (khy * ch - khx * sh) / kinN;
+        inp[27] = (khx * ch + khy * sh) / kinN;
+      }
       inp[28] = kglow / kinN;
     } else inp[24] = inp[25] = inp[26] = inp[27] = inp[28] = 0;
     c.seeMate = mate;
