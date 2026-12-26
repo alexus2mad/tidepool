@@ -1,5 +1,7 @@
 # When schools persist in an older ocean
 
+These experiments and the commands below describe revision `d2cff5e`. See [schooling, diversity and descendants](selection.md) for the follow-up with a visual aiming delay and independent variation in body traits.
+
 **Schools recurred in all ten mature seas.** They remained rare, and many groups could still travel together after the movement signal went silent. In a separate experiment across eight fresh seas, access to the motion signal did not consistently give families more living descendants. We have evidence of persistence and inherited responses. We have yet to establish that selection favours schooling itself.
 
 ## Why did the first schools disappear?
