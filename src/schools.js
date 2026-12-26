@@ -55,6 +55,7 @@ export class SchoolMeter {
   reset() {
     this.n = { samples: 0, gaps: 0, prey: 0, mature: 0, moving: 0, grouped: 0, schooling: 0, plain: 0, plainSchooling: 0, oneSpecies: 0, neighbours: 0, pairs: 0, align: 0, sizeSum: 0, schools: 0, largest: 0 };
     this.bySpecies = new Map();
+    this.adultPlain = 0;
     this.firstTick = null;
   }
 
@@ -240,6 +241,7 @@ export class SchoolMeter {
       if (!c.genome.gift) {
         n.plain++;
         n.plainSchooling += s;
+        if (s && c.age > 150) this.adultPlain++;
       }
       const sp = this.bySpecies.get(c.species) ?? { observations: 0, schooling: 0 };
       sp.observations++;

@@ -16,7 +16,7 @@ const opts = { ...OCEAN, ...JSON.parse(process.argv[4] ?? '{}') };
 const world = new World(seed, opts), meter = new SchoolMeter();
 const rng = mulberry32(seed ^ 0x72531), generations = [], samples = [];
 let prev = new Set(), first = null, events = 0, plain = 0, adults = 0;
-let schoolDonor, evader, best, encounters = 0, minAfterWarmup = null;
+let schoolDonor, lateDonor, evader, best, encounters = 0, minAfterWarmup = null;
 const eligible = c => !c.genome.gift && !c.heldBy && c.genome.diet <= 0.3 && c.gen > 0;
 const scores = c => probe(c.genome);
 const start = performance.now();
@@ -34,6 +34,9 @@ for (let t = 1; t <= ticks; t++) {
         plain++;
         if (group.filter(c => c.age > 150).length >= 4) adults++;
         for (const c of group) if (!schoolDonor || scores(c).align > scores(schoolDonor).align) schoolDonor = c;
+        // No response ranking for this sample. Take the first eligible
+        // adult in a sighting during the final fifth of the experiment.
+        if (t > ticks * 0.8 && !lateDonor) lateDonor = group.find(c => c.age > 150);
       }
     }
     prev = new Set(ids);
@@ -55,6 +58,8 @@ for (let t = 1; t <= ticks; t++) {
   if (prey.length) for (let i = 0; i < 4; i++) generations.push(prey[Math.floor(rng() * prey.length)].gen);
   const predators = world.creatures.filter(c => c.genome.diet > 0.5).length;
   samples.push({ t, pop: world.creatures.length, predators, prey: prey.length, align, flee, approach, events, plain, adults, kills: world.stats.kills,
+    seen: meter.n.prey, swimming: meter.n.schooling, ungifted: meter.n.plain, schoolPlain: meter.n.plainSchooling,
+    adultPlain: meter.adultPlain, grouped: meter.n.grouped, restarts: (world.stats.spawns - 1) / 3,
     established: world.living.filter(s => s.count >= 3).length, gen: world.stats.maxGen });
   if (t % 10000 === 0) console.error(JSON.stringify(samples.at(-1)));
 }
@@ -78,7 +83,7 @@ function testSchool(c) {
   for (let i = 0; i < 4; i++) {
     const row = {};
     for (const mute of [null, 'kin', 'heading']) {
-      const trial = new Trial(c.genome, trialSeed(seed ^ 0xa8d, i), { mute, hunters: 0, confusion: false, drafting: false });
+      const trial = new Trial(c.genome, trialSeed(seed ^ 0xa8d, i), { mute, hunters: 0, confusion: false, drafting: false, lateral: opts.lateral });
       for (let j = 0; j < TRIAL_TICKS; j++) trial.step();
       row[mute || 'intact'] = trial.result().schooling;
     }
@@ -90,7 +95,7 @@ const escape = evader && evasion(evader.genome, seed ^ 0x8aff, { trials: 32, loo
 const report = {
   seed, ticks, opts, ms, first, events, plain, adults, largest, observations, schooling, grouped, schoolingUngifted,
   restarts: (world.stats.spawns - 1) / 3, minAfterWarmup, samples, reference, encounters,
-  observed: testSchool(schoolDonor), strongest: testSchool(best),
+  observed: testSchool(schoolDonor), strongest: testSchool(best), late: testSchool(lateDonor),
   avoidance: evader ? { ...describe(evader), intact: escape.intact, muted: escape.muted } : null,
 };
 console.log(JSON.stringify(report));

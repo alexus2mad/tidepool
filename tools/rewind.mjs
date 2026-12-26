@@ -1,4 +1,5 @@
-// node tools/rewind.mjs 7 12000 [--frames] [--jitter]
+// node tools/rewind.mjs 7 12000 [--frames] [--jitter] [--mature]
+// --mature waits past tick 20000 and requires four members aged over 150.
 // Observe the first ungifted travelling group, then replay the whole sea
 // from the same origin. Mute ONLY those animals' movement sense 110 ticks
 // before detection. No genome, inherited weight or random draw is edited.
@@ -15,6 +16,7 @@ os.setPriority(0, os.constants.priority.PRIORITY_BELOW_NORMAL);
 const {window: length, every} = SCHOOL_DEFAULTS;
 const lead = (length - 1) * every, after = 180;
 const saveFrames = process.argv.includes('--frames');
+const mature = process.argv.includes('--mature');
 const eligible = c => c.gen > 0 && !c.genome.gift;
 const pose = c => [c.id, c.x, c.y, c.angle, c.vx, c.vy, c.size, +!!c.heldBy];
 const rounded = row => row.map(n => Math.round(n * 100) / 100);
@@ -23,13 +25,15 @@ function observe() {
   const w = new World(seed), meter = new SchoolMeter(), history = [];
   for (let t = 1; t <= limit; t++) {
     w.step();
+    if (mature && t <= 20000 - lead) continue;
     history.push(w.creatures.map(pose));
     if (history.length > lead + 1) history.shift();
     if (w.tick % every) continue;
     meter.sample(w);
-    if (!meter.members.length) continue;
+    if (!meter.members.length || (mature && t <= 20000)) continue;
     const group = w.creatures.filter(c => meter.members.includes(c.id));
     if (!group.every(eligible)) continue;
+    if (mature && group.filter(c => c.age > 150).length < 4) continue;
     const members = group.map(c => ({id:c.id, species:c.species, gen:c.gen, age:c.age, parent:c.parentId}));
     const ids = new Set(meter.members);
     // Use established individuals only, so IDs still refer to the same
@@ -109,7 +113,7 @@ function score(frames, record = saveFrames) {
 }
 
 const event = observe();
-const result = { seed, limit, lead, after, detection:event?.t ?? null };
+const result = { seed, limit, mature, lead, after, detection:event?.t ?? null };
 if (event) {
   const start = rewind(event);
   result.members = event.members;
