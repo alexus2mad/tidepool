@@ -1,8 +1,12 @@
 // Observe one unassisted open sea, then replay genomes in separate matched
 // challenges. No sampling decision below can affect births, deaths or the RNG.
 // node tools/open-ocean.mjs 7 20000 [optional JSON overrides]
+// node tools/open-ocean.mjs 101 100000 learning ./lab 30000,60000,100000
+import fs from 'node:fs';
+import { join } from 'node:path';
+import { gzipSync } from 'node:zlib';
 import os from 'node:os';
-import { World, OCEAN, mutate } from '../src/sim.js';
+import { World, OCEAN, SCENARIOS, mutate } from '../src/sim.js';
 import { probe } from '../src/probe.js';
 import { SchoolMeter } from '../src/schools.js';
 import { Trial, TRIAL_TICKS, trialSeed } from '../src/trial.js';
@@ -12,7 +16,19 @@ import { evasion } from './evasion.mjs';
 const seed = Number(process.argv[2] ?? 1), ticks = Number(process.argv[3] ?? 20000);
 if (!Number.isSafeInteger(seed) || !Number.isSafeInteger(ticks) || ticks < 1) throw Error('Expected a seed and positive tick count');
 os.setPriority(0, os.constants.priority.PRIORITY_BELOW_NORMAL);
-const opts = { ...OCEAN, ...JSON.parse(process.argv[4] ?? '{}') };
+const [profile = 'open', folder, at] = process.argv.slice(4);
+const preset = ['open', 'learning', 'shared'].includes(profile);
+const opts = preset ? { ...SCENARIOS[profile].opts } : { ...OCEAN, ...JSON.parse(profile) };
+const checkpoints = new Map();
+if (folder) {
+  fs.mkdirSync(folder, { recursive: true });
+  for (const t of (at ?? String(ticks)).split(',').map(Number)) {
+    if (!Number.isSafeInteger(t) || t < 1 || t > ticks) throw Error('Checkpoint outside run');
+    const file = join(folder, [preset ? profile : 'custom', seed, t].join('-') + '.gz');
+    if (fs.existsSync(file)) throw Error('Checkpoint already exists: ' + file);
+    checkpoints.set(t, file);
+  }
+}
 const world = new World(seed, opts), meter = new SchoolMeter();
 const rng = mulberry32(seed ^ 0x72531), generations = [], samples = [];
 let prev = new Set(), first = null, events = 0, plain = 0, adults = 0;
@@ -23,21 +39,32 @@ const scores = c => probe(c.genome);
 // Sample evenness and feeding niches separately, using living bodies.
 function diversity(creatures) {
   const counts = new Map(), guilds = [0, 0, 0, 0, 0];
-  let sizes = 0;
+  let sizes = 0, learners = 0, carriers = 0, neurons = 0, slow = 0, students = 0;
   for (const c of creatures) {
     const { mouth, diet } = c.genome;
     counts.set(c.species, (counts.get(c.species) || 0) + 1);
     guilds[diet > 0.5 ? 4 : diet > 0.3 ? 3 : mouth < 1 / 3 ? 0 : mouth < 2 / 3 ? 1 : 2]++;
     sizes += c.size;
+    if (c.trace) learners++;
+    if (c.shared) students++;
+    if (c.genome.extra) {
+      carriers++;
+      neurons += c.genome.extra.length;
+      for (const unit of c.genome.extra) if (unit.slow) slow++;
+    }
   }
   let squared = 0;
   for (const n of counts.values()) squared += n * n;
-  return { guilds, effective: squared ? creatures.length ** 2 / squared : 0,
+  return { guilds, learners, carriers, neurons, slow, students,
+    effective: squared ? creatures.length ** 2 / squared : 0,
     meanSize: sizes / (creatures.length || 1) };
 }
 const start = performance.now();
 for (let t = 1; t <= ticks; t++) {
   world.step();
+  if (checkpoints.has(t)) {
+    fs.writeFileSync(checkpoints.get(t), gzipSync(JSON.stringify(world.serialize())), { flag: 'wx' });
+  }
   if (t > 20000) minAfterWarmup = Math.min(minAfterWarmup ?? Infinity, world.creatures.length);
   if (world.tick % meter.o.every === 0) {
     meter.sample(world);
