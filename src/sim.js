@@ -1,5 +1,6 @@
 // tidepool — simulation core. Pure logic, no DOM: runs in the browser and in Node.
 import { mulberry32, gauss, f32ToB64, b64ToF32, quantToB64, b64ToQuant } from './rng.js?v=202612262339';
+import { Experience, WINDOW, modulate } from './experience.js?v=202612262339';
 import { cloneUnits, inheritUnits, mutateUnits, decodeUnits, encodeUnits, UNIT_COST } from './circuits.js?v=202612262339';
 import { think, transposeInputs, migrateWeights, branchSense, splitCircuit, N_IN, N_HID, N_OUT, N_WEIGHTS, IN, OUT, DEFAULT_BIAS, V2_INPUTS, V2_OUTPUTS, outputBiasIndex, N_BLOCKS, BLOCK_OF } from './brain.js?v=202612262339';
 import { instil } from './nature.js?v=202612262339';
@@ -483,7 +484,7 @@ export function firstCellGenome(rng) {
 }
 
 export function cloneGenome(g) {
-  return { w: new Float32Array(g.w), size: g.size, sense: g.sense, diet: g.diet, osc: g.osc, sexual: g.sexual, imm: g.imm, tOpt: g.tOpt, tWidth: g.tWidth, tox: g.tox, learn: g.learn, explore: g.explore, extra: cloneUnits(g.extra), poison: g.poison ?? 0, armour: g.armour ?? 0, grow: g.grow ?? 0.04, eyes: g.eyes ?? 0, mouth: g.mouth ?? 0.5, gift: g.gift ?? 0, leak: g.leak ? Float32Array.from(g.leak) : new Float32Array(N_HID) };
+  return { w: new Float32Array(g.w), size: g.size, sense: g.sense, diet: g.diet, osc: g.osc, sexual: g.sexual, imm: g.imm, tOpt: g.tOpt, tWidth: g.tWidth, tox: g.tox, learn: g.learn, explore: g.explore, attune: g.attune, extra: cloneUnits(g.extra), poison: g.poison ?? 0, armour: g.armour ?? 0, grow: g.grow ?? 0.04, eyes: g.eyes ?? 0, mouth: g.mouth ?? 0.5, gift: g.gift ?? 0, leak: g.leak ? Float32Array.from(g.leak) : new Float32Array(N_HID) };
 }
 
 export function mutate(g, rng, rate, variation = {}, neural = rng) {
@@ -534,6 +535,11 @@ export function mutate(g, rng, rate, variation = {}, neural = rng) {
     c.imm = (c.imm & ~(3 << k)) | (((rng() * 4) | 0) << k);
   }
   if (variation.circuits && rate > 0) mutateUnits(c, neural, rate, variation);
+  // A signed gene can amplify, damp, or completely ignore a change
+  // in the forecast. No mutation ever writes an acquired model to DNA.
+  if (variation.collective && rate > 0 && neural() < 0.10 * rate) {
+    c.attune = clamp((c.attune || 0) + 0.35 * gauss(neural), -1, 1);
+  }
   return c;
 }
 
@@ -572,6 +578,10 @@ export function crossover(a, b, rng, mode = 'blocks', neural = rng) {
     tox: either(a.tox, b.tox),
     learn: either(a.learn, b.learn),
     extra: inheritUnits(a.extra, b.extra, neural),
+    // Segregate with an ordinary heritable block. A neutral marker
+    // must not reroll any of the other traits or their mutations.
+    attune: pick ? (pick[N_HID] ? b.attune : a.attune) :
+      (a.attune == null && b.attune == null ? undefined : ((a.attune ?? 0) + (b.attune ?? 0)) * 0.5),
     explore: a.explore == null && b.explore == null ? undefined :
       (neural() < 0.5 ? a.explore ?? a.learn : b.explore ?? b.learn),
     poison: either(a.poison ?? 0, b.poison ?? 0),
@@ -618,11 +628,11 @@ export function geneticDistance(a, b) {
 export function encodeGenome(g) {
   // weights as 16-bit steps of 1/2048 (half the size of float32; older saves use w)
   const r4 = (v) => Math.round(v * 10000) / 10000;
-  return { q: quantToB64(g.w), size: r4(g.size), sense: r4(g.sense), diet: r4(g.diet), osc: r4(g.osc), s: r4(g.sexual), m: g.imm, tO: r4(g.tOpt), tW: r4(g.tWidth), tx: r4(g.tox), l: r4(g.learn), ex: g.explore == null ? undefined : r4(g.explore), circuits: encodeUnits(g.extra), po: r4(g.poison ?? 0), ar: r4(g.armour ?? 0), gr: r4(g.grow ?? 0.04), ey: r4(g.eyes ?? 0), mo: r4(g.mouth ?? 0.5), ...(g.gift ? { gi: g.gift } : {}), ...(g.leak && g.leak.some((v) => v > 0) ? { lk: Array.from(g.leak, (v) => Math.round(v * 1000) / 1000) } : {}) };
+  return { q: quantToB64(g.w), size: r4(g.size), sense: r4(g.sense), diet: r4(g.diet), osc: r4(g.osc), s: r4(g.sexual), m: g.imm, tO: r4(g.tOpt), tW: r4(g.tWidth), tx: r4(g.tox), l: r4(g.learn), ex: g.explore == null ? undefined : r4(g.explore), atn: g.attune == null ? undefined : r4(g.attune), circuits: encodeUnits(g.extra), po: r4(g.poison ?? 0), ar: r4(g.armour ?? 0), gr: r4(g.grow ?? 0.04), ey: r4(g.eyes ?? 0), mo: r4(g.mouth ?? 0.5), ...(g.gift ? { gi: g.gift } : {}), ...(g.leak && g.leak.some((v) => v > 0) ? { lk: Array.from(g.leak, (v) => Math.round(v * 1000) / 1000) } : {}) };
 }
 export function decodeGenome(o) {
   const w = migrateWeights(o.q ? b64ToQuant(o.q) : b64ToF32(o.w));
-  return { w, size: +o.size, sense: +o.sense, diet: +o.diet, osc: +o.osc, sexual: clamp(+(o.s ?? 0), 0, 1), imm: (o.m ?? 0) & 255, tOpt: clamp(+(o.tO ?? 0.5), 0, 1), tWidth: clamp(+(o.tW ?? 0.18), 0.05, 0.5), tox: clamp(+(o.tx ?? 0), 0, 1), learn: clamp(+(o.l ?? 0), 0, 1), extra: decodeUnits(o.circuits), explore: Number.isFinite(o.ex) ? clamp(o.ex, 0, 1) : undefined, poison: clamp(+(o.po ?? 0), 0, 1), armour: clamp(+(o.ar ?? 0), 0, 1), grow: clamp(+(o.gr ?? 0.04), 0, 0.3), eyes: clamp(+(o.ey ?? 0), 0, 1), mouth: clamp(+(o.mo ?? 0.5), 0, 1), gift: GIFTS[o.gi] ? +o.gi : 0, leak: Float32Array.from({ length: N_HID }, (_, h) => clamp(+((o.lk && o.lk[h]) ?? 0), 0, 0.95)) };
+  return { w, size: +o.size, sense: +o.sense, diet: +o.diet, osc: +o.osc, sexual: clamp(+(o.s ?? 0), 0, 1), imm: (o.m ?? 0) & 255, tOpt: clamp(+(o.tO ?? 0.5), 0, 1), tWidth: clamp(+(o.tW ?? 0.18), 0.05, 0.5), tox: clamp(+(o.tx ?? 0), 0, 1), learn: clamp(+(o.l ?? 0), 0, 1), attune: Number.isFinite(o.atn) ? clamp(o.atn, -1, 1) : undefined, extra: decodeUnits(o.circuits), explore: Number.isFinite(o.ex) ? clamp(o.ex, 0, 1) : undefined, poison: clamp(+(o.po ?? 0), 0, 1), armour: clamp(+(o.ar ?? 0), 0, 1), grow: clamp(+(o.gr ?? 0.04), 0, 0.3), eyes: clamp(+(o.ey ?? 0), 0, 1), mouth: clamp(+(o.mo ?? 0.5), 0, 1), gift: GIFTS[o.gi] ? +o.gi : 0, leak: Float32Array.from({ length: N_HID }, (_, h) => clamp(+((o.lk && o.lk[h]) ?? 0), 0, 0.95)) };
 }
 
 // Shareable DNA codes: a creature's genome plus its species' name and colour.
@@ -834,7 +844,8 @@ export class World {
     this.creatures = [];
     this.food = []; // meat and krill adrift: {x, y, e, alive, t: 2 meat, 3 krill}
     this.species = new Map();
-    this.living = []; // the species alive now, in the order they arose
+    this.living = [];
+    this.experience = this.opts.collective ? new Experience() : null; // the species alive now, in the order they arose
     this.events = [];
     this.eventSeq = 0;
     this.history = [];
@@ -1219,6 +1230,8 @@ export class World {
       burden: opts.burden ?? 0, // toxins accumulated in its body
       w: genome.w, // the working brain: shared with the genome until it starts to learn
       trace: null, // eligibility traces of the plastic weights
+      lesson: null, // one pending sample, available to future hatchlings only
+      shared: genome.attune && this.experience ? this.experience.teach(sp.id, this.tick) : null,
       rAvg: 0, // the reward it usually gets
       gain: 0, // energy from food since its last thought
       pain: 0, // energy lost to the world since its last thought
@@ -1238,7 +1251,7 @@ export class World {
     const rate = this.opts.mutation * (1 + STRESS_MUTAGEN * exposure);
     // Extra genetic draws must not reroll a sibling's body, the weather
     // or a hunt. One private stream per unique birth (shared by twins).
-    const neural = this.opts.circuits || this.opts.exploration != null || this.opts.context
+    const neural = this.opts.circuits || this.opts.exploration != null || this.opts.context || this.opts.collective
       ? mulberry32(this.seed ^ Math.imul(this.nextId, 0x9e3779b1) ^ 0x4a5b39d1) : this.rng;
     const parent = mate ? crossover(p.genome, mate.genome, this.rng, this.opts.inherit, neural) : p.genome;
     const g = mutate(parent, this.rng, rate, this.opts, neural);
@@ -1566,6 +1579,7 @@ export class World {
       if (c.fresh || (this.tick + c.id) % every === 0) this.senseAndThink(c, i, every);
       else c.pushX = c.pushY = 0;
     }
+    if (this.experience && this.tick % WINDOW === 0) this.experience.sample(this);
     for (let i = 0; i < cs.length; i++) if (cs[i].alive && !cs[i].heldBy) this.act(cs[i], i);
 
     // reproduction & death
@@ -2798,6 +2812,7 @@ export class World {
   // code. Outcomes belong to the previous decision, never the next one.
   decide(c, every = 1) {
     const start = !c.trace;
+    if (c.lesson) c.lesson.gain += c.gain;
     if (this.opts.learning && c.genome.learn > 0.005) this.learn(c, every);
     c.hurt = Math.max(Math.min(1, c.pain / every / (0.04 * c.cap)), (c.hurt || 0) * Math.pow(0.92, every));
     c.intake += (c.gain / every - c.intake) * 0.02 * every; // what it eats, on average (energy per tick)
@@ -2806,6 +2821,7 @@ export class World {
     c.pain = 0;
     c.fresh = false;
     think(c.w, c.input, c.hid, c.out, c.genome.leak, c.wT, c.genome.extra);
+    if (c.shared && this.opts.collective !== 'muted') modulate(c, every);
     if (c.trace) {
       // Only centre the credit assignment. Innate decisions still have
       // access to tonic (persistent) signals and the full range of motion.
@@ -4544,6 +4560,7 @@ export class World {
       }
       if (sp.count === 0) {
         sp.extinct = this.tick;
+        this.experience?.forget(sp.id);
         gone = true;
         sp.rep = null; // only living species need a reference genome
         const span = this.tick - sp.born;
@@ -5016,6 +5033,7 @@ export class World {
       food,
       bodies,
       fields: this.fields.serialize(),
+      experience: this.experience?.serialize(),
       // species records without their per-tick scratch fields (_n, _diet...), numbers rounded
       species: [...this.species.values()].map(({ rep, ...s }) => {
         const o = {};
@@ -5027,7 +5045,8 @@ export class World {
       creatures: this.creatures.map((c) => ({
         g: encodeGenome(c.genome),
         // Preserve running neural state separately from inheritable DNA.
-        neural: c.genome.extra || this.opts.circuits || this.opts.exploration != null || this.opts.centered ?
+        shared: c.shared ? { ...c.shared } : undefined,
+        neural: this.experience || c.genome.extra || this.opts.circuits || this.opts.exploration != null || this.opts.centered ?
           [f32ToB64(c.hid), c.out[2], c.out[3], c.rAvg, c.gain, c.pain] : undefined,
         id: c.id, size: r4(c.size), x: r1(c.x), y: r1(c.y), angle: r4(c.angle), energy: r4(c.energy), age: c.age, lifespan: r1(c.lifespan), baseLife: r1(c.baseLife ?? c.lifespan), sick: c.sick, immune: c.immune,
         gen: c.gen, species: c.species, parentId: c.parentId, children: c.children, kills: c.kills, eaten: c.eaten,
@@ -5085,6 +5104,7 @@ export class World {
       const cr = w.spawnCreature(decodeGenome(c.g), { ...c, species: sp });
       cr.id = c.id;
       cr.marks = c.marks ?? 0;
+      if (w.experience && c.shared) cr.shared = { ...c.shared };
       if (c.neural) {
         const [hidden, a, b, avg, gain, pain] = c.neural;
         const hid = b64ToF32(hidden);
@@ -5110,6 +5130,7 @@ export class World {
     }
     // strikes and meals that were under way
     const byId = new Map(w.creatures.map((c) => [c.id, c]));
+    if (w.experience && o.experience) w.experience.restore(o.experience, byId);
     o.creatures.forEach((c, i) => {
       const prey = c.hunt && byId.get(c.hunt.o);
       if (!prey) return;
