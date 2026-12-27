@@ -156,8 +156,10 @@ export function splitCircuit(g, rng, mirror = false, context = false) {
 // neurons in one tight loop. The sums come out exactly the same.
 // Append the indices of connected senses once at birth. Retain the
 // dense prefix so controlled replays can silence an input in place.
-const ROWS = N_IN * N_HID;
-export const TRANSPOSE_SIZE = ROWS + 1 + N_IN;
+const ROWS = N_IN * N_HID, OUTPUT_MASK = ROWS + 1 + N_IN;
+export const TRANSPOSE_SIZE = OUTPUT_MASK + 1;
+// Plastic outputs can be wired up during life even if born silent.
+const LEARNABLE = (1 << OUT.turn) | (1 << OUT.thrust) | (1 << OUT.bite) | (1 << OUT.sprint);
 export function transposeInputs(w, wT = new Float32Array(TRANSPOSE_SIZE)) {
   let end = ROWS + 1;
   for (let i = 0; i < N_IN; i++) {
@@ -169,7 +171,18 @@ export function transposeInputs(w, wT = new Float32Array(TRANSPOSE_SIZE)) {
     }
     if (active && wT.length >= TRANSPOSE_SIZE) wT[end++] = i;
   }
-  if (wT.length >= TRANSPOSE_SIZE) wT[ROWS] = end;
+  if (wT.length >= TRANSPOSE_SIZE) {
+    wT[ROWS] = end;
+    let mask = LEARNABLE;
+    for (let o = 0; o < N_OUT; o++) {
+      const offset = outputBiasIndex(o) + 1;
+      for (let h = 0; h < N_HID; h++) if (w[offset + h] !== 0) {
+        mask |= 1 << o;
+        break;
+      }
+    }
+    wT[OUTPUT_MASK] = mask;
+  }
   return wT;
 }
 const ACC = new Float64Array(N_HID);
@@ -257,10 +270,12 @@ export function think(w, input, hid, out, leak, wT, extra) {
     hid[h] = l > 0 ? hid[h] * l + a * (1 - l) : a;
   }
   if (extra) combine(extra, hid, leak);
+  const mask = wT && wT.length >= TRANSPOSE_SIZE ? wT[OUTPUT_MASK] | 0 : -1;
   let k = N_IN * N_HID;
   for (let o = 0; o < N_OUT; o++) {
     let s = w[k++];
-    for (let h = 0; h < N_HID; h++) s += hid[h] * w[k++];
+    if (mask & (1 << o)) for (let h = 0; h < N_HID; h++) s += hid[h] * w[k++];
+    else k += N_HID;
     out[o] = Math.tanh(extra ? s + DELTA[o] : s);
   }
 }
