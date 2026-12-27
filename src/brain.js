@@ -58,6 +58,10 @@ const DIRECTIONS = [
   IN.heat, IN.toxinDir, IN.alarm + 1, IN.cover + 1, IN.preyMove, IN.smell + 1,
   IN.pebble, IN.blood + 1, IN.current, IN.shallows,
 ];
+// In the context mutation each scalar and each two-component direction
+// has one chance. The constant bias is not a sense.
+const CHANNELS = Array.from({ length: N_IN }, (_, i) => i)
+  .filter(i => i !== IN.bias && !DIRECTIONS.includes(i - 1));
 
 export function branchSense(w, rng) {
   let total = 0, source = -1;
@@ -97,7 +101,7 @@ export function mirrorPair(g, src, dst) {
 // for one extra input to the new copy. With that input silent the split preserves
 // the donor's contribution. The replaced neuron's old contribution is lost.
 // Nothing selects a specific cue, motor output or desirable response.
-export function splitCircuit(g, rng, mirror = false) {
+export function splitCircuit(g, rng, mirror = false, context = false) {
   const { w, leak } = g;
   let least = Infinity, dst = 0, src = -1, total = 0;
   const power = new Float64Array(N_HID);
@@ -106,7 +110,7 @@ export function splitCircuit(g, rng, mirror = false) {
     for (let i = 0; i < N_IN; i++) incoming += w[h * N_IN + i] ** 2;
     for (let o = 0; o < N_OUT; o++) outgoing += w[outputBiasIndex(o) + 1 + h] ** 2;
     power[h] = incoming * outgoing;
-    if (power[h] < least) {
+    if (power[h] < least && !(context && g.extra?.some(e => e.a === h || e.b === h))) {
       least = power[h];
       dst = h;
     }
@@ -116,12 +120,25 @@ export function splitCircuit(g, rng, mirror = false) {
     total += power[h];
     if (rng() * total < power[h]) src = h;
   }
-  if (src < 0) return;
+  if (src < 0 || (context && least > 0.001 * (total + least))) return;
   if (mirror) return mirrorPair(g, src, dst);
-  let cue = Math.floor(rng() * (N_IN - 1));
-  if (cue >= IN.bias) cue++; // skip the constant
   w.copyWithin(dst * N_IN, src * N_IN, (src + 1) * N_IN);
-  w[dst * N_IN + cue] += (rng() < 0.5 ? -1 : 1) * (0.5 + 2 * rng());
+  if (context) {
+    // Keep the useful pathway. Only its duplicate sees an additional
+    // measurement, with a random orientation and no preferred polarity.
+    let scale = 0;
+    for (let i = 0; i < N_IN; i++) scale = Math.max(scale, Math.abs(w[src * N_IN + i]));
+    const cue = CHANNELS[(rng() * CHANNELS.length) | 0];
+    const gain = 0.6 * scale * (rng() < 0.5 ? -1 : 1);
+    const pair = DIRECTIONS.includes(cue);
+    const angle = pair ? 2 * Math.PI * rng() : 0;
+    w[dst * N_IN + cue] += gain * Math.cos(angle);
+    if (pair) w[dst * N_IN + cue + 1] += gain * Math.sin(angle);
+  } else {
+    let cue = Math.floor(rng() * (N_IN - 1));
+    if (cue >= IN.bias) cue++; // skip the constant
+    w[dst * N_IN + cue] += (rng() < 0.5 ? -1 : 1) * (0.5 + 2 * rng());
+  }
   leak[dst] = leak[src];
   for (let o = 0; o < N_OUT; o++) {
     const k = outputBiasIndex(o) + 1;

@@ -496,7 +496,10 @@ export function mutate(g, rng, rate, variation = {}) {
     if (rng() < p) w[i] += gauss(rng) * 0.4;
     else if (rng() < 0.002 * point) w[i] = gauss(rng) * 0.8;
   }
-  if (variation.branching && rng() < variation.branching * rate) branchSense(w, rng);
+  if (variation.branching && rng() < variation.branching * rate) {
+    if (variation.context && rng() < variation.context) splitCircuit(c, rng, false, true);
+    else branchSense(w, rng);
+  }
   if (variation.splitCircuit && rng() < variation.splitCircuit * rate) splitCircuit(c, rng);
   if (variation.mirror && rng() < variation.mirror * rate) splitCircuit(c, rng, true);
   const step = rate * (variation.traitScale ?? 1);
