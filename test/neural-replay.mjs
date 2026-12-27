@@ -39,4 +39,20 @@ for (const effect of ['sham', 'units', 'slow', 'learning', 'memory']) {
   }
 }
 assert.equal(JSON.stringify(save), raw);
+
+const juvenile = JSON.parse(raw);
+juvenile.opts.collective = true;
+for (const c of juvenile.creatures.slice(0, 4)) {
+  c.age = 40;
+  c.g.atn = 0.95;
+  c.shared = { model: { n: 20, weights: [0.8], pick: [17], base: 0.2 },
+    average: 0.01, value: 0, gain: 0 };
+}
+const active = compare(juvenile, 'experience', 45);
+const z = active.rows[0];
+assert.equal(z.intact.n, 4);
+assert.equal(z.muted.n, 4);
+assert.deepEqual(active, compare(juvenile, 'experience', 45));
+assert.equal(juvenile.creatures[0].shared.average, 0.01);
+assert.equal(compare(save, 'experience', 45).rows[0].intact.n, 0);
 console.log('Neural replays passed. Swapped arms, births, primary descent, identical sham, unmodified source.');

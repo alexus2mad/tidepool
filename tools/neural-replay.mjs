@@ -4,6 +4,7 @@
 // No selection by performance. Treat seas, not siblings, as replicates.
 // node tools/neural-replay.mjs save.json.gz units 4000
 // node tools/neural-replay.mjs save.json.gz memory 360 0,1,5
+// node tools/neural-replay.mjs save.json.gz experience 4000
 import fs from 'node:fs';
 import os from 'node:os';
 import { gunzipSync } from 'node:zlib';
@@ -13,6 +14,7 @@ import { mulberry32 } from '../src/rng.js';
 import { STRIDE } from '../src/fields.js';
 
 function eligible(c, effect) {
+  if (effect === 'experience') return c.gen && c.age < 150 && !c.heldBy && !!c.shared;
   if (!c.gen || c.age < 150 || c.heldBy) return false;
   switch (effect) {
     case 'units': return !!c.genome.extra;
@@ -20,7 +22,7 @@ function eligible(c, effect) {
     case 'learning': return c.genome.learn > 0.005;
     case 'memory': return c.genome.diet <= 0.3 && !c.genome.gift;
     case 'sham': return true;
-    default: throw new Error('Select units, slow, learning, memory or sham');
+    default: throw new Error('Select units, slow, learning, memory, experience or sham');
   }
 }
 
@@ -65,6 +67,10 @@ function replay(save, effect, ticks, suspension, flip, salt) {
   const lines = new Map();
   const result = { intact: arm(), muted: arm() };
   function tag(c, root, depth) {
+    // For the experience test only the starting juveniles lose their
+    // lessons. Their future offspring still see a normal species history.
+    // They retained everything they did before this checkpoint.
+    if (effect === 'experience' && root.muted && !depth) c.shared = null;
     const instant = effect === 'slow' ? c.genome.extra?.map(e => ({ ...e, slow: false })) : undefined;
     lines.set(c.id, { c, root, depth, instant, before: c.eaten, pain: -c.pain });
     if (depth) root.arm.births++;
