@@ -60,6 +60,12 @@ for (const o of [OUT.turn, OUT.thrust, OUT.sprint, OUT.bite]) {
   assert.ok(Math.hypot(...diff) <= 0.05 * Math.max(1, Math.hypot(...base)) + 1e-6);
 }
 assert.deepEqual(World.deserialize(JSON.parse(JSON.stringify(limited.w.serialize()))).creatures[0].trace, limited.c.trace);
+const sticky = decide(0.1, 0.3, 10, { centered: true, persistence: 0.8, efference: 0.12, learningCap: 0.05 });
+assert.deepEqual(sticky.first, centered.first);
+assert.equal(sticky.trace.length, centered.trace.length + 8);
+assert.deepEqual(World.deserialize(JSON.parse(JSON.stringify(sticky.w.serialize()))).creatures[0].trace, sticky.c.trace);
+assert.equal(sticky.w.rng.getState(), centered.w.rng.getState());
+assert.equal(decide(0.1, 0.3, 0, { centered: true, persistence: 0.8, efference: 0.12 }).shift, 0);
 
 // An isolated positive control has one detector for a signed signal and
 // no inherited steering. A constant bias cannot solve both cue polarities.

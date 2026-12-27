@@ -358,7 +358,8 @@ const PLASTIC = Int32Array.from(LEARN_OUTS.flatMap((o) => Array.from({ length: N
 // Scratch space for one decision. The history itself is private to each
 // animal, in the tail of its eligibility trace.
 const CHANGE = new Float64Array(N_HID);
-const traceLength = opts => PLASTIC.length + (opts.centered ? N_HID : 0);
+const traceLength = opts => PLASTIC.length + (opts.centered ? N_HID : 0) +
+  LEARN_OUTS.length * ((opts.persistence ? 1 : 0) + (opts.efference ? 1 : 0));
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 // round an object's numbers to 3 decimals (history entries are kept for the whole run)
@@ -2821,13 +2822,30 @@ export class World {
         hid = CHANGE;
       }
       const sd = EXPLORE * (c.genome.explore ?? c.genome.learn), decay = Math.pow(TRACE_DECAY, every);
-      let k = 0;
+      let k = 0, cursor = PLASTIC.length + (centered ? N_HID : 0);
+      const rho = this.opts.persistence, feedback = this.opts.efference;
+      const scale = rho && !start ? Math.sqrt(1 - rho * rho) : 1;
       for (const o of LEARN_OUTS) {
-        const xi = GAUSS_TABLE[(this.rng() * 1024) | 0] * sd;
+        let xi = GAUSS_TABLE[(this.rng() * 1024) | 0] * sd;
+        // Correlated exploration changes course over several decisions
+        // at the same marginal variance and with the same random draws.
+        if (rho) {
+          xi = rho * tr[cursor] + scale * xi;
+          tr[cursor++] = xi;
+        }
+        let tag = xi;
+        // Optional efference copy. Credit changes in the animal's own
+        // motor commands as well as the perturbations. This is a biased
+        // estimator and can reinforce a habit, so test it against yoking.
+        if (feedback) {
+          const avg = start ? out[o] : tr[cursor];
+          tag += feedback * (out[o] - avg);
+          tr[cursor++] = avg + 0.01 * every * (out[o] - avg);
+        }
         out[o] = clamp(out[o] + xi, -1, 1);
         tr[k] = tr[k] * decay + (centered ? 0.1 * xi : xi);
         k++;
-        for (let h = 0; h < N_HID; h++, k++) tr[k] = tr[k] * decay + xi * hid[h];
+        for (let h = 0; h < N_HID; h++, k++) tr[k] = tr[k] * decay + tag * hid[h];
       }
     }
     const out = c.out;

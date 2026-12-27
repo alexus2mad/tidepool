@@ -59,7 +59,7 @@ function probeTurn(c, bearing, smell, observe) {
 
 export function reversal(tank, genome, seed, {
   credit = 1, decisions = 160, scale = 0.2, repeats = 2, bearing = 0,
-  centered = false, learningCap = 0,
+  centered = false, learningCap = 0, persistence = 0, efference = 0,
   interaction = false, delay = 1, span = 1, pulses = false, testBearing = bearing,
   smell = 0.3, range = 0.2, testRange = range,
 } = {}) {
@@ -68,6 +68,8 @@ export function reversal(tank, genome, seed, {
     throw new RangeError('Invalid decision schedule');
   tank.opts.centered = centered;
   tank.opts.learningCap = learningCap;
+  tank.opts.persistence = persistence;
+  tank.opts.efference = efference;
   const species = tank.species.get(1) || tank.newSpecies(genome, null, 0);
   const response = c => {
     const contrast = level => (probeTurn(c, testBearing, level) - probeTurn(c, -testBearing, level)) / 2;
