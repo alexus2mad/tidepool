@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { growUnit, inheritUnits, decodeUnits, encodeUnits, MAX_UNITS } from '../src/circuits.js';
 import { World, OCEAN, cloneGenome, crossover, mutate, firstCellGenome, physiology, geneticDistance, genomeToDNA, dnaToGenome } from '../src/sim.js';
 import { N_HID, N_IN, N_OUT, OUT, IN, think, outputBiasIndex, transposeInputs, RETAIN } from '../src/brain.js';
+import { Trial } from '../src/trial.js';
 import { mulberry32 } from '../src/rng.js';
 import { probe } from '../src/probe.js';
 
@@ -53,6 +54,24 @@ const target = Math.tanh(h[0] * e.u + h[1] * e.v + e.bias);
 assert.ok(Math.abs(h[N_HID] - (1 - RETAIN) * target) < 1e-6);
 e.weight = 0.8;
 const next = run(g, h);
+const intact = new Trial(g, 81), silent = new Trial(g, 81, { mute: 'layer' });
+const rapid = new Trial(g, 81, { mute: 'slow' });
+for (let i = 0; i < intact.prey.length; i++) {
+  const a = intact.prey[i], b = silent.prey[i], d = rapid.prey[i];
+  assert.equal(a.basal, b.basal);
+  assert.equal(a.basal, d.basal);
+  assert.equal(a.x, b.x);
+  assert.equal(a.angle, d.angle);
+  assert.equal(b.genome.extra[0].weight, 0);
+  assert.equal(d.genome.extra[0].weight, e.weight);
+  assert.equal(d.genome.extra[0].slow, false);
+  assert.equal(a.genome.extra[0].slow, true);
+}
+for (const t of [intact, silent, rapid]) t.step();
+assert.ok(intact.prey.some((a, i) => a.turn !== silent.prey[i].turn));
+assert.ok(intact.prey.some((a, i) => a.turn !== rapid.prey[i].turn));
+assert.equal(e.weight, 0.8);
+assert.equal(e.slow, true);
 assert.notEqual(next[0], baseline[0]);
 assert.deepEqual(next.slice(1), baseline.slice(1));
 assert.ok(Math.abs(h[N_HID] - (1 - RETAIN ** 2) * target) < 1e-6);

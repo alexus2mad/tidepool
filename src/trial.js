@@ -62,7 +62,13 @@ export class Trial {
     this.prey = [];
     for (let i = 0; i < COPIES; i++) {
       const g = cloneGenome(genome);
-      if (mute) muteCue(g.w, mute);
+      // Both copies still pay for the same number of neurons.
+      if (mute === 'layer' || mute === 'slow') {
+        for (const e of g.extra || []) {
+          if (mute === 'layer') e.weight = 0;
+          else e.slow = false;
+        }
+      } else if (mute) muteCue(g.w, mute);
       else if (rotate) rotateKin(g.w, rngAngle(offset));
       this.prey.push(w.spawnCreature(g, {
         species: sp, x: w.W / 2 + 100 * (rng() - 0.5), y: w.H / 2 + 100 * (rng() - 0.5),

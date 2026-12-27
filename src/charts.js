@@ -224,7 +224,10 @@ export function drawBrain(canvas, c, hue) {
   if (!c) return;
   const wts = c.w || c.genome.w; // the live brain, including anything it has learned
   const labelW = 62;
-  const colX = [labelW + 6, w * 0.6, w - 58];
+  const extra = c.genome.extra;
+  const left = labelW + 6, right = w - 58;
+  const colX = [left, extra ? left + (right - left) * 0.40 : w * 0.6, right];
+  const second = left + (right - left) * 0.71;
   const ys = (n, i) => 8 + ((h - 16) * (i + 0.5)) / n;
   // inputs are drawn in groups (food, peer, threat, prey, self, kin, mate & body)
   const gap = 7;
@@ -310,6 +313,44 @@ export function drawBrain(canvas, c, hue) {
       ctx.fillText(INPUT_GROUP_NAMES[g], colX[0] - 10, (y0 + y1) / 2);
       i += n;
     });
+  }
+  if (extra) {
+    // These paths supplement the direct connections. Keep even quiet
+    // pathways traceable, including units with a very small initial gain.
+    const wire = (x0, y0, x1, y1, signal) => {
+      const dx = (x1 - x0) * 0.45;
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.bezierCurveTo(x0 + dx, y0, x1 - dx, y1, x1, y1);
+      ctx.strokeStyle = 'rgba(3,21,31,0.7)';
+      ctx.lineWidth = 3.5;
+      ctx.stroke();
+      ctx.strokeStyle = act(signal);
+      ctx.lineWidth = 1.1 + Math.min(1, Math.abs(signal));
+      ctx.stroke();
+    };
+    for (let i = 0; i < extra.length; i++) {
+      const e = extra[i], y = ys(extra.length, i);
+      wire(colX[1], ys(N_HID, e.a), second, y, c.hid[e.a] * e.u);
+      wire(colX[1], ys(N_HID, e.b), second, y, c.hid[e.b] * e.v);
+      wire(second, y, right, ys(N_OUT, e.out), c.hid[N_HID + i] * e.weight);
+    }
+    ctx.lineWidth = 1;
+    for (let i = 0; i < extra.length; i++) {
+      const y = ys(extra.length, i);
+      ctx.beginPath();
+      ctx.moveTo(second, y - 6);
+      ctx.lineTo(second + 6, y);
+      ctx.lineTo(second, y + 6);
+      ctx.lineTo(second - 6, y);
+      ctx.closePath();
+      ctx.fillStyle = '#061e29';
+      ctx.fill();
+      ctx.fillStyle = act(c.hid[N_HID + i]);
+      ctx.fill();
+      ctx.strokeStyle = '#f0d7a0';
+      ctx.stroke();
+    }
   }
   for (let i = 0; i < N_HID; i++) node(colX[1], ys(N_HID, i), c.hid[i], 4.5);
   for (let o = 0; o < N_OUT; o++) {

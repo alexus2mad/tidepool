@@ -1177,6 +1177,17 @@ function updateInspector() {
   const sexual = c.genome.sexual;
   $('iMood').textContent = mood;
   phone.updateCard(c, sp, mood);
+  const extra = c.genome.extra;
+  const n = extra?.length ?? 0;
+  const slow = (extra?.filter(e => e.slow).length ?? 0) +
+    (c.genome.leak?.filter(v => v > 0.3).length ?? 0);
+  const caption = n ? `· second layer · ${n} neuron${n === 1 ? '' : 's'}` : '';
+  if ($('iLayer').textContent !== caption) {
+    $('iLayer').textContent = caption;
+    $('brain').setAttribute('aria-label', 'Live signals from senses to actions ' + caption);
+  }
+  const learns = world.opts.learning && c.genome.learn > 0.005 && world.opts.credit !== 0;
+  const shift = world.learnedShift(c) * 100;
   // the essentials stay in view; the rest folds away, so the live brain fits on screen
   const vitals = [
     ['size', c.size < c.genome.size * 0.98 ? `${c.size.toFixed(1)}, growing to ${c.genome.size.toFixed(1)}` : c.size.toFixed(1)],
@@ -1207,8 +1218,9 @@ function updateInspector() {
     ['likes', `${celsius(c.genome.tOpt - c.genome.tWidth)}–${celsius(c.genome.tOpt + c.genome.tWidth)}°C`],
     ['toxins', `${Math.round(c.toxHere * 100)}% here · resists ${Math.round(c.genome.tox * 100)}%`],
     ['in its body', c.burden > 0.03 ? `${Math.round(c.burden * 100)}% toxic` : 'clean'],
-    ['learns', c.genome.learn < 0.02 ? 'no' : `${Math.round(c.genome.learn * 100)}% · rewired ${Math.round(world.learnedShift(c) * 100)}%`],
-    ['memory', (() => { const n = c.genome.leak ? Array.from(c.genome.leak).filter((v) => v > 0.3).length : 0; return n ? `${n} slow neuron${n > 1 ? 's' : ''}` : 'none'; })()],
+    ['learning', learns ? `${shift > 0 && shift < 0.1 ? '&lt;0.1' : shift.toFixed(1)}% weight change` : 'off'],
+    ...(learns && c.genome.explore != null ? [['exploration', `${Math.round(c.genome.explore * 100)}%`]] : []),
+    ['memory', slow ? `${slow} slow neuron${slow > 1 ? 's' : ''}` : 'feedback only'],
   ];
   const dl = (rows) => rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
   $('iTraits').innerHTML = dl(vitals);

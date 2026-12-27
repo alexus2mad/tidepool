@@ -122,8 +122,10 @@ export class SimHost {
           if (!c && !this.schoolDonor) return this.post({ type: 'warn', message: 'Waiting for young prey without gifts.' });
           const escape = c && pool.reduce((a, b) => probe(b.genome).flee > probe(a.genome).flee ? b : a);
           const selected = pool.includes(this.sel) ? family(w, this.sel) : null;
+          // First eligible carrier in birth order, without ranking its response.
+          const carrier = pool.reduce((a, b) => b.genome.extra && (!a || b.id < a.id) ? b : a, null);
           this.post({ type: 'trial', seed: w.seed, kin: c && family(w, c), escape: escape && family(w, escape),
-            selected, last: this.schoolDonor, loom: !!w.opts.loom, lateral: w.opts.lateral,
+            selected, layer: carrier && family(w, carrier), last: this.schoolDonor, loom: !!w.opts.loom, lateral: w.opts.lateral,
             visualLock: w.opts.visualLock });
           return;
         }

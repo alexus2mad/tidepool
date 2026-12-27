@@ -113,8 +113,8 @@
       <dl class="traits" id="iTraits"></dl>
       <h3 title="Found by putting this brain in synthetic test situations (food to one side, a threat approaching…) and reading its response">Instincts</h3>
       <div class="instincts" id="iInstincts"></div>
-      <h3 title="Live. Blue signals excite, orange ones inhibit">Brain</h3>
-      <canvas id="brain" class="brain"></canvas>
+      <h3 title="Blue signals excite, orange signals inhibit. Diamonds show inherited extra neurons.">Brain <span id="iLayer"></span></h3>
+      <canvas id="brain" class="brain" role="img" aria-label="Live signals from senses to actions"></canvas>
       <details class="fold more" id="moreFold"><summary>More</summary><div class="sp-line" id="iSpecies"></div><dl class="traits" id="iMore"></dl>
       <button id="copyDna" class="wide" title="Copy this creature's genome as a code you can share">Copy its DNA</button></details>
     </div>
@@ -170,6 +170,7 @@
         <option value="kin">Motion response</option>
         <option value="escape">Threat response</option>
         <option value="selected">Following</option>
+        <option value="layer">Second layer</option>
         <option value="last">Last school</option>
       </select>
       <span id="trialSubject"></span>
@@ -177,22 +178,24 @@
     </div>
     <div class="tanks">
       <figure>
-        <figcaption>Inherited senses</figcaption>
+        <figcaption>Inherited brain</figcaption>
         <canvas width="900" height="600" aria-label="Prey with inherited senses"></canvas>
         <div><b></b><span></span></div>
       </figure>
       <figure>
         <figcaption>
-          <select id="trialCue" aria-label="Change a sense in the second tank">
+          <select id="trialCue" aria-label="Change the brain or senses in the second tank">
             <option value="kin">No group directions</option>
             <option value="heading">No local motion</option>
             <option value="bearing">No kin position</option>
             <option value="threat">No threat direction</option>
             <option value="duel">Duel · no threat cues</option>
             <option value="rotate">Rotated group directions</option>
+            <option value="layer">Silence second layer</option>
+            <option value="slow">No second-layer delay</option>
           </select>
         </figcaption>
-        <canvas width="900" height="600" aria-label="Family with one change to its senses"></canvas>
+        <canvas width="900" height="600" aria-label="Family with one change to its brain or senses"></canvas>
         <div><b></b><span></span></div>
       </figure>
     </div>
@@ -204,6 +207,7 @@
     <details class="fold">
       <summary>How the test works</summary>
       <p>Motion and Threat pick the strongest turns in a probe. Following tests the prey you follow. Last school keeps one ungifted swimmer from a sighting until you change seas or reload.</p>
+      <p id="trialLayerHelp">Second layer picks the earliest-born eligible carrier. Silence its added neurons or remove their delay. Both tanks use inherited weights and pay the same upkeep.</p>
       <p>A duel pairs one prey with one hunter. The second prey loses the hunter’s direction, distance and closing speed but can still see a neighbour. New positions alternates the side of approach.</p>
       <p>Other trials start with 16 copies in matching positions. The second tank can hide the direction of nearby movement, the position of kin, or both. Rotation shifts both cues by a fixed random angle for each swimmer.</p>
       <p>Schooling measures how often free prey travel in step with at least three steady companions. Free means alive and out of a hunter’s jaws. One trial shows what a line can do. The whole sea may behave differently.</p>

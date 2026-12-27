@@ -46,6 +46,7 @@ export function showTrial(subject, resume) {
   const cue = $('trialCue'), hunters = $('trialHunters');
   const family = $('trialFamily');
   for (const option of family.options) option.disabled = !subject[option.value];
+  family.querySelector('[value="layer"]').hidden = !subject.layer;
   family.value = subject.selected ? 'selected' : subject.last ? 'last' : 'kin';
   cue.value = 'kin';
   hunters.checked = true;
@@ -86,6 +87,14 @@ export function showTrial(subject, resume) {
       cue.querySelector('[value="' + value + '"]').disabled = !hunters.checked;
     }
     const donor = subject[family.value];
+    const units = donor.genome.extra;
+    const slow = units?.some(e => e.slow);
+    for (const value of ['layer', 'slow']) {
+      const option = cue.querySelector('[value="' + value + '"]');
+      option.hidden = option.disabled = value === 'layer' ? !units : !slow;
+      if (cue.value === value && option.disabled) cue.value = 'kin';
+    }
+    $('trialLayerHelp').hidden = !subject.layer && !units;
     $('trialSubject').title = $('trialSubject').textContent = donor.name + ' · Gen ' + donor.gen;
     if (cue.value === 'duel') {
       const approach = trialSeed(subject.seed, Math.floor(position / 2));
@@ -112,7 +121,7 @@ export function showTrial(subject, resume) {
   hunters.onchange = cue.onchange = () => start(running || (!paused && time >= clock.max));
   family.onchange = () => {
     hunters.checked = true;
-    cue.value = family.value === 'escape' ? 'duel' : 'kin';
+    cue.value = family.value === 'escape' ? 'duel' : family.value === 'layer' ? 'layer' : 'kin';
     start(!paused);
   };
   $('trialNew').onclick = () => { position++; start(!paused); };
