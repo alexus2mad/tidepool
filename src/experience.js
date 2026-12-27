@@ -1,7 +1,7 @@
 // Each species estimates a relationship between the amount of food its
 // members sensed and what they actually gained over the following 24 ticks.
 // Fitting costs one small regression per changed book, on demand at birth.
-import { IN } from './brain.js?v=202612262339';
+import { IN } from './brain.js?v=202612271347';
 
 export const WINDOW = 24;
 const BATCH = 6, LIMIT = 64, REMEMBER = 1536;

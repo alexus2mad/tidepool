@@ -2,15 +2,15 @@
 // creatures, the plants that hide them, light, and a last pass that adds bloom
 // and the bend of moving water. What matters for smoothness is that every layer
 // is worked out afresh for the exact moment of the frame.
-import { OceanGL } from './ocean-gl.js?v=202612262339';
-import { Bodies, speciesLook, drawPortrait, fishLength } from './bodies.js?v=202612262339';
-import { tintRGB } from './color.js?v=202612262339';
-import { GIFT_FX, STAYS, giftMoment } from './gift-fx.js?v=202612262339';
-import { ease } from './motion.js?v=202612262339';
+import { OceanGL } from './ocean-gl.js?v=202612271347';
+import { Bodies, speciesLook, drawPortrait, fishLength } from './bodies.js?v=202612271347';
+import { tintRGB } from './color.js?v=202612271347';
+import { GIFT_FX, STAYS, giftMoment } from './gift-fx.js?v=202612271347';
+import { ease } from './motion.js?v=202612271347';
 import {
   QUAD_VS, SLOPE_FS, RAYS_VS, RAYS_FS, RAYS_N, FISH_VS, FISH_FS, ANIMAL_VS, ANIMAL_FS, BLADE_VS, BLADE_FS, SPRITE_VS, SPRITE_FS,
   WAKE_FADE_FS, SPLAT_VS, SPLAT_FS, BLUR_DOWN_FS, BLUR_UP_FS, FINISH_FS,
-} from './shaders.js?v=202612262339';
+} from './shaders.js?v=202612271347';
 
 const TAU = Math.PI * 2;
 const HAB_SEAGRASS = 2;

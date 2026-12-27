@@ -1,8 +1,8 @@
 // Optional second hidden layer. A slot is an inherited unit and its
 // wiring. Slots may be empty, and a child may lose the whole layer.
 // The original sensor -> hidden -> output paths are always available.
-import { N_HID, N_OUT, outputWeight } from './brain.js?v=202612262339';
-import { gauss } from './rng.js?v=202612262339';
+import { N_HID, N_OUT, outputWeight } from './brain.js?v=202612271347';
+import { gauss } from './rng.js?v=202612271347';
 
 export const MAX_UNITS = 4;
 export const UNIT_COST = 0.00015;

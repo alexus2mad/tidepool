@@ -1,6 +1,6 @@
 // Both plates run on the same clock. Only the two isolated tanks advance.
-import { Trial, TRIAL_TICKS, trialSeed, startEncounter } from './trial.js?v=202612262339';
-import { trialArt } from './trial-art.js?v=202612262339';
+import { Trial, TRIAL_TICKS, trialSeed, startEncounter } from './trial.js?v=202612271347';
+import { trialArt } from './trial-art.js?v=202612271347';
 
 const $ = (id) => document.getElementById(id);
 

@@ -2,13 +2,13 @@
 // the page with compact snapshots, applies the page's commands, and saves the
 // pool. It runs inside a Web Worker (worker.js) so simulating never blocks the
 // page, or on the page itself where workers are unavailable.
-import { World, SCENARIOS, HUNT, dnaToGenome, GIFT } from './sim.js?v=202612262339';
-import { saveRecord, loadRecord, storageAvailable } from './store.js?v=202612262339';
-import { F_CELL } from './fields.js?v=202612262339';
-import { hashString } from './rng.js?v=202612262339';
-import { SchoolMeter } from './schools.js?v=202612262339';
-import { candidates } from './trial.js?v=202612262339';
-import { probe } from './probe.js?v=202612262339';
+import { World, SCENARIOS, HUNT, dnaToGenome, GIFT } from './sim.js?v=202612271347';
+import { saveRecord, loadRecord, storageAvailable } from './store.js?v=202612271347';
+import { F_CELL } from './fields.js?v=202612271347';
+import { hashString } from './rng.js?v=202612271347';
+import { SchoolMeter } from './schools.js?v=202612271347';
+import { candidates } from './trial.js?v=202612271347';
+import { probe } from './probe.js?v=202612271347';
 
 // floats per creature in a snapshot:
 // id, x, y, angle, size, species, energy/cap, glow, thrust, phase, diet, flags (1 sick, 2 seeking), parasites, age, mouth,

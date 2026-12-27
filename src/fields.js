@@ -10,8 +10,8 @@
 // uneaten plankton never stops growth elsewhere (a global cap on food once left
 // a whole sea dead with 6,000 uneaten pellets in it).
 // Each tick updates a few rows, so every cell is brought up to date once in STRIDE ticks.
-import { HAB } from './terrain.js?v=202612262339';
-import { quantToB64, b64ToQuant, f32ToB64, b64ToF32 } from './rng.js?v=202612262339';
+import { HAB } from './terrain.js?v=202612271347';
+import { quantToB64, b64ToQuant, f32ToB64, b64ToF32 } from './rng.js?v=202612271347';
 
 export const F_CELL = 25; // px per cell
 export const STRIDE = 30; // ticks between updates of a cell

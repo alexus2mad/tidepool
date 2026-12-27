@@ -1,18 +1,18 @@
-import { genomeToDNA, dnaToGenome, guildWord, GIFTS, SCENARIOS } from './sim.js?v=202612262339';
-import { Engine } from './view.js?v=202612262339';
-import { Renderer } from './render.js?v=202612262339';
-import { SpeciesRiver, TreeOfLife, TraitChart, InstinctChart, drawBrain, markAt } from './charts.js?v=202612262339';
-import { probe, INSTINCTS, INSTINCT_THRESHOLD } from './probe.js?v=202612262339';
-import { Soundscape } from './sound.js?v=202612262339';
-import { hashString } from './rng.js?v=202612262339';
-import { drawAlmanac, partOfDay } from './almanac.js?v=202612262339';
-import { FieldGuide } from './fieldguide.js?v=202612262339';
-import { Minimap } from './minimap.js?v=202612262339';
-import { Phone, PHONE, swipeDown } from './phone.js?v=202612262339';
-import { portrait } from './scene-gl.js?v=202612262339';
-import { giftAnimal } from './gift-fx.js?v=202612262339';
-import { tint, retint } from './color.js?v=202612262339';
-import { showTrial } from './trial-view.js?v=202612262339';
+import { genomeToDNA, dnaToGenome, guildWord, GIFTS, SCENARIOS } from './sim.js?v=202612271347';
+import { Engine } from './view.js?v=202612271347';
+import { Renderer } from './render.js?v=202612271347';
+import { SpeciesRiver, TreeOfLife, TraitChart, InstinctChart, drawBrain, markAt } from './charts.js?v=202612271347';
+import { probe, INSTINCTS, INSTINCT_THRESHOLD } from './probe.js?v=202612271347';
+import { Soundscape } from './sound.js?v=202612271347';
+import { hashString } from './rng.js?v=202612271347';
+import { drawAlmanac, partOfDay } from './almanac.js?v=202612271347';
+import { FieldGuide } from './fieldguide.js?v=202612271347';
+import { Minimap } from './minimap.js?v=202612271347';
+import { Phone, PHONE, swipeDown } from './phone.js?v=202612271347';
+import { portrait } from './scene-gl.js?v=202612271347';
+import { giftAnimal } from './gift-fx.js?v=202612271347';
+import { tint, retint } from './color.js?v=202612271347';
+import { showTrial } from './trial-view.js?v=202612271347';
 
 const $ = (id) => document.getElementById(id);
 // The app never scrolls as a page; if focus or anything else nudges it sideways, snap back.
