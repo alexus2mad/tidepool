@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { firstCellGenome, encodeGenome } from '../src/sim.js';
 import { mulberry32 } from '../src/rng.js';
 import { growUnit } from '../src/circuits.js';
-import { conflict, challenge } from '../tools/brain-challenge.mjs';
+import { conflict, challenge, calibrateLinks } from '../tools/brain-challenge.mjs';
+import { N_HID, outputBiasIndex } from '../src/brain.js';
 
 const rng = mulberry32(28), g = firstCellGenome(rng);
 for (const side of [1, -1]) {
@@ -36,4 +37,17 @@ const readout = challenge({ seed: 18, creatures: [{ id: 4, species: 9, gen: 2, a
 assert.equal(readout.donors, 1);
 assert.equal(readout.rows.length, 8);
 assert.ok(readout.rows.every(r => r.changed === (r.slot === slot)));
+g.extra.find(u => u.slot === slot).weight = 0.002;
+const baseline = structuredClone(g);
+const link = calibrateLinks(g, 53).get(slot);
+assert.ok(link.rms > 0 && link.removed > 0 && link.removed <= 1);
+const idx = outputBiasIndex(0) + 1 + link.h;
+assert.equal(link.genome.w[idx], Math.fround(g.w[idx] * (1 - link.removed)));
+assert.equal(link.genome.w.filter((v, i) => g.w[i] !== v).length, 1);
+assert.deepEqual(g, baseline);
+const pairs = challenge({ seed: 18, creatures: [{ id: 4, species: 9, gen: 2, age: 151, g: encodeGenome(g) }] }, 1, 'matched');
+assert.equal(pairs.rows.filter(r => r.comparison).length, 4);
+const start = outputBiasIndex(0) + 1;
+g.w.fill(0, start, start + N_HID);
+assert.equal(calibrateLinks(g, 53).size, 0);
 console.log('Conflicting cues passed. Matched approaches, brief occlusion, null and active interventions.');
