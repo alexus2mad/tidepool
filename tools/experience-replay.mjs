@@ -23,13 +23,65 @@ const shuffle = (values, rng) => {
   return values;
 };
 
+// The main measure follows the first parent. For source trials, also
+// count both parents, once per founding litter even at a cousin mating.
+// A survivor may belong to several litters. Record that overlap and a
+// fractional count in which all the founding litters divide one credit.
+export class Ancestry {
+  constructor(follow) {
+    this.follow = follow;
+    this.lines = new Map();
+    this.founders = new Map();
+  }
+
+  enter(row, children) {
+    const family = { row, offspring: [] };
+    row.anyFirstBirth = 0;
+    for (const c of children) {
+      this.lines.set(c.id, [family]);
+      this.founders.set(c.id, row);
+    }
+    return family;
+  }
+
+  inherit(p, mate, children, tick) {
+    const a = this.lines.get(p.id), b = mate && this.lines.get(mate.id);
+    if (!a && !b) return false;
+    const family = a && b && a !== b ? [...new Set([...a, ...b])] : a || b;
+    for (const c of [p, mate]) {
+      const row = c && this.founders.get(c.id);
+      if (row && tick <= row.t + this.follow) {
+        row.anyFirstBirth++;
+        this.founders.delete(c.id);
+      }
+    }
+    // Never re-enrol descendants of a cohort whose follow-up ended.
+    for (const c of children) this.lines.set(c.id, family);
+    for (const f of family) if (tick <= f.row.t + this.follow) f.offspring.push(...children);
+    return true;
+  }
+
+  close({ row, offspring }) {
+    row.eitherParent = row.splitCredit = row.overlap = row.crossArm = 0;
+    for (const c of offspring) if (c.alive) {
+      const families = this.lines.get(c.id);
+      row.eitherParent++;
+      row.splitCredit += 1 / families.length;
+      if (families.length > 1) row.overlap++;
+      if (families.some(f => f.row.key !== row.key)) row.crossArm++;
+    }
+    offspring.length = 0;
+  }
+}
+
 export function aggregate(rows, conditions = CONDITIONS) {
   const totals = {};
   for (const key of conditions) {
     const selected = rows.filter(r => r.key === key);
     const stats = { litters: selected.length };
     for (const name of ['readers', 'n', 'fed', 'food', 'hurt', 'alive', 'firstBirth', 'offspring',
-      'grandchildren', 'descendants', 'liveGrandchildren', 'sensitive']) {
+      'grandchildren', 'descendants', 'liveGrandchildren', 'sensitive',
+      ...(rows[0]?.eitherParent != null ? ['anyFirstBirth', 'eitherParent', 'overlap', 'crossArm', 'splitCredit'] : [])]) {
       stats[name] = selected.reduce((s, r) => s + r[name], 0);
     }
     totals[key] = stats;
@@ -53,6 +105,7 @@ export function compare(save, {
   const start = w.tick;
   const old = new Map(w.living.map(sp => [sp.id, w.experience.teach(sp.id, start)?.model]));
   const calibration = sourceTest ? calibrate(w, warmup) : null;
+  const ancestry = sourceTest ? new Ancestry(follow) : null;
   if (!sourceTest) for (let i = 0; i < warmup; i++) w.step();
   const opened = w.tick, closed = opened + enrol;
   const blocks = new Map(), rng = mulberry32(w.seed ^ salt);
@@ -112,6 +165,7 @@ export function compare(save, {
     spawn.call(this, p, mate);
     const children = this.creatures.slice(first);
     if (!children.length) return;
+    const related = ancestry?.inherit(p, mate, children, w.tick);
     const parent = labels.get(p.id);
     if (parent) {
       const { row, family, depth } = parent;
@@ -126,7 +180,7 @@ export function compare(save, {
       }
       return;
     }
-    if (w.tick > closed) return;
+    if (related || w.tick > closed) return;
     const sample = children[0], species = sample.species;
     // The source study admits a litter only if all four conditions are
     // possible. Find its alternative before drawing an assignment, using
@@ -161,7 +215,7 @@ export function compare(save, {
     }
     rows.push(row);
     schedule(visits, w.tick + 150, { row, children });
-    schedule(finish, w.tick + follow, { row, family });
+    schedule(finish, w.tick + follow, { row, family, both: ancestry?.enter(row, children) });
   };
 
   while (w.tick < closed + follow) {
@@ -177,7 +231,8 @@ export function compare(save, {
     }
     visits.delete(w.tick);
     const done = finish.get(w.tick);
-    if (done) for (const { row, family } of done) {
+    if (done) for (const { row, family, both } of done) {
+      if (both) ancestry.close(both);
       for (const c of family) if (c.alive) {
         row.descendants++;
         row.liveGrandchildren += +(labels.get(c.id).depth === 2);

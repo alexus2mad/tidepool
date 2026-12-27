@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { World, firstCellGenome, cloneGenome } from '../src/sim.js';
 import { mulberry32 } from '../src/rng.js';
-import { compare } from '../tools/experience-replay.mjs';
+import { Ancestry, compare } from '../tools/experience-replay.mjs';
 import { calibrate, equalize } from '../tools/forecast-source.mjs';
 
 const rng = mulberry32(347);
@@ -76,4 +76,27 @@ assert.equal(direct.rows.length, 8);
 for (const k of direct.conditions) assert.equal(direct.exposed[k].litters, 2);
 assert.ok(direct.rows.every(x => x.n === x.readers && x.offered === ['live', 'foreign'].includes(x.key)));
 assert.ok(direct.missingLesson > 0);
+for (const k of direct.conditions) {
+  const t = direct.totals[k];
+  assert.equal(t.eitherParent, t.descendants); // no mating in this basin
+  assert.equal(t.anyFirstBirth, t.firstBirth);
+}
+// Sexual paths. One founder is the mate, two lines overlap, a survivor
+// inherits the same line twice, and a late child cannot re-enter.
+const tracker = new Ancestry(10);
+const [a, b, c, outsider, d, e, f, late, later] = Array.from({ length: 9 }, (_, id) => ({ id, alive: true }));
+const x = { t: 1, key: 'live' }, y = { t: 4, key: 'individual' };
+const tx = tracker.enter(x, [a, b]), ty = tracker.enter(y, [c]);
+assert.equal(tracker.inherit(outsider, a, [d], 6), true);
+assert.equal(tracker.inherit(b, c, [e], 7), true);
+assert.equal(tracker.inherit(e, d, [f], 11), true);
+d.alive = false;
+tracker.close(tx);
+assert.deepEqual([x.anyFirstBirth, x.eitherParent, x.overlap, x.crossArm, x.splitCredit], [2, 2, 2, 2, 1]);
+assert.equal(tracker.inherit(b, null, [late], 12), true);
+assert.equal(tracker.inherit(outsider, late, [later], 13), true);
+e.alive = false;
+tracker.close(ty);
+assert.deepEqual([y.anyFirstBirth, y.eitherParent, y.overlap, y.splitCredit], [1, 1, 1, 0.5]);
+assert.equal(x.eitherParent, 2);
 console.log('Experience replay passed. Whole litters, six balanced arms, unexposed siblings and unchanged source.');
