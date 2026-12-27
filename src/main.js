@@ -163,13 +163,13 @@ function onReady(m) {
   $('tidalStock').hidden = !m.opts.tides;
   const lab = m.opts.scenario === 'learning' || m.opts.scenario === 'shared';
   $('returnSea').hidden = m.opts.origin !== 'nursery' && !lab;
-  $('switchLab').hidden = !lab;
-  if (lab) {
-    const next = m.opts.scenario === 'learning' ? 'shared' : 'learning';
-    $('switchLab').dataset.next = next;
-    $('switchLab').textContent = 'Open ' + SCENARIOS[next].name;
-    $('switchLab').title = SCENARIOS[next].blurb + ' Each experiment has its own save.';
-  }
+  // Opening a lab always resumes it when possible. Only the explicit
+  // "Start this world" action should start the experiment over.
+  const next = m.opts.scenario === 'learning' ? 'shared' : 'learning';
+  $('switchLab').dataset.next = next;
+  $('switchLab').textContent = 'Open ' + SCENARIOS[next].name;
+  $('switchLab').title = SCENARIOS[next].blurb + ' Each experiment has its own save.';
+  $('switchLab').hidden = false;
   $('saved').textContent = '';
   showSchoolChoice();
   seedName = m.seedName;
@@ -293,8 +293,9 @@ function defaultZoom() {
   return renderer.clamp(Math.max(renderer.coverZoom(), Math.min(1.6, renderer.vw / 1500)));
 }
 
-$('seed').value = seedName;
-syncUrl();
+// Keep the incoming scenario and seed in the address bar until onReady.
+// The initial view has no scenario yet and would erase a shared lab link.
+$('seed').value = seedName ?? '';
 syncSliders();
 renderer.cam.zoom = defaultZoom();
 

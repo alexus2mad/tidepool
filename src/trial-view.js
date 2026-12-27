@@ -45,7 +45,8 @@ export function showTrial(subject, resume) {
   let tanks, draw, last, frame, running, time, zoom, position = 0;
   const paused = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const cue = $('trialCue'), hunters = $('trialHunters');
-  const family = $('trialFamily');
+  const family = $('trialFamily'), source = $('trialSource'), reference = $('trialReference');
+  source.value = 'species';
   for (const option of family.options) option.disabled = !subject[option.value];
   family.querySelector('[value="layer"]').hidden = !subject.layer;
   family.querySelector('[value="learner"]').hidden = !subject.learner;
@@ -106,8 +107,9 @@ export function showTrial(subject, resume) {
     const practice = cue.value === 'freeze';
     $('trialLearnHelp').hidden = !practice;
     $('trialMemoryHelp').hidden = !memory;
-    figures[0].querySelector('figcaption').textContent =
-      memory ? 'With species memory' : practice ? 'Learning' : 'Inherited brain';
+    reference.hidden = memory;
+    source.hidden = !memory;
+    reference.textContent = practice ? 'Learning' : 'Inherited brain';
     $('trialSubject').title = $('trialSubject').textContent = donor.name + ' · Gen ' + donor.gen;
     if (cue.value === 'duel') {
       const approach = trialSeed(subject.seed, Math.floor(position / 2));
@@ -123,7 +125,9 @@ export function showTrial(subject, resume) {
         lesson: memory ? donor.lesson : null, collective: subject.collective,
       };
       const change = cue.value === 'rotate' ? { rotate: true } : { mute: cue.value };
-      tanks = [new Trial(donor.genome, seed, options), new Trial(donor.genome, seed, { ...options, ...change })];
+      const speciesOnly = memory && source.value === 'species';
+      tanks = [new Trial(donor.genome, seed, { ...options, speciesOnly }),
+        new Trial(donor.genome, seed, { ...options, ...change })];
       clock.max = TRIAL_TICKS;
       zoom = 1;
     }
@@ -133,7 +137,7 @@ export function showTrial(subject, resume) {
     runningState(on);
   }
   play.onclick = () => time >= clock.max ? start(true) : runningState(!running);
-  hunters.onchange = cue.onchange = () => start(running || (!paused && time >= clock.max));
+  hunters.onchange = cue.onchange = source.onchange = () => start(running || (!paused && time >= clock.max));
   family.onchange = () => {
     hunters.checked = family.value !== 'learner' && family.value !== 'student';
     cue.value = family.value === 'escape' ? 'duel' : family.value === 'layer' ? 'layer' :
@@ -144,7 +148,7 @@ export function showTrial(subject, resume) {
   $('trialClose').onclick = () => dialog.close();
   dialog.onclose = () => {
     cancelAnimationFrame(frame);
-    family.onchange = hunters.onchange = cue.onchange = null;
+    family.onchange = hunters.onchange = cue.onchange = source.onchange = null;
     dialog.onclose = play.onclick = $('trialNew').onclick = $('trialClose').onclick = null;
     resume();
   };

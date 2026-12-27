@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import { World, SCENARIOS, cloneGenome, genomeToDNA, dnaToGenome } from '../src/sim.js';
 import { Trial, TRIAL_TICKS } from '../src/trial.js';
+import { IN } from '../src/brain.js';
+import { forecast, evidence } from '../src/experience.js';
 import { SimHost, saveSlot } from '../src/host.js';
 
 assert.equal(saveSlot('open'), 'sea2');
 assert.equal(saveSlot('learning'), 'learning1');
 assert.equal(saveSlot('shared'), 'shared1');
+assert.ok(SCENARIOS.learning.labOnly && SCENARIOS.shared.labOnly);
 assert.ok(!SCENARIOS.open.opts.circuits && !SCENARIOS.open.opts.collective);
 assert.ok(!SCENARIOS.learning.opts.collective);
 const opts = SCENARIOS.shared.opts;
@@ -45,18 +48,33 @@ const options = { hunters: 0, lesson: message.student.lesson, collective: messag
 const make = opts => new Trial(message.student.genome, 551, opts);
 const a = make(options), b = make({ ...options, mute: 'experience' }), again = make(options);
 const personal = make({ ...options, mute: 'personal' });
+const species = make({ ...options, speciesOnly: true });
+const sameSpecies = make({ ...options, speciesOnly: true });
 assert.ok(a.foraging && b.foraging && personal.foraging);
 assert.ok(personal.prey.every(c => c.shared && c.shared.model === null));
 const initial = t => t.prey.map(c => [c.x, c.y, c.angle, c.energy]);
 assert.deepEqual(initial(a), initial(b));
 assert.deepEqual(initial(a), initial(personal));
+assert.deepEqual(initial(a), initial(species));
+assert.equal(a.prey[0].shared.source, undefined);
+assert.deepEqual(species.prey[0].shared.source, { offset: 0, scale: 1 });
+// Raw species trials must be independent of the swimmer's own consumption.
+for (const intake of [0, 5]) {
+  const c = species.prey[0], input = c.input.slice();
+  input[IN.dense] = 0.7;
+  const test = { ...c, input, age: 10, intake, shared: { ...c.shared } };
+  assert.equal(evidence(test, 2).value, forecast(options.lesson, input[IN.dense]));
+}
 assert.deepEqual(a.world.fields.D, b.world.fields.D);
 assert.equal(a.prey[0].shared.mass, 0);
 assert.notEqual(a.prey[0].shared, a.prey[1].shared);
 assert.ok(b.prey.every(c => c.shared === null));
-for (let j = 0; j < TRIAL_TICKS; j++) for (const t of [a, b, personal, again]) t.step();
+for (let j = 0; j < TRIAL_TICKS; j++) for (const t of [a, b, personal, again, species, sameSpecies]) t.step();
 assert.equal(a.world.stats.births, 0);
 assert.deepEqual(a.result(), again.result());
+assert.deepEqual(species.result(), sameSpecies.result());
+assert.notDeepEqual(initial(species), initial(personal));
+assert.notDeepEqual(initial(species), initial(a));
 assert.ok(a.result().food > 0 && b.result().food > 0);
 assert.notDeepEqual(initial(a), initial(b));
 assert.notDeepEqual(initial(a), initial(personal));
@@ -87,4 +105,7 @@ assert.equal(JSON.stringify(w.serialize()), signature);
 const copy = World.deserialize(JSON.parse(signature));
 assert.equal(copy.opts.scenario, 'shared');
 assert.deepEqual(copy.creatures[1].shared, child.shared);
+child.genome.attune = 0;
+await host.handle({ type: 'trial' });
+assert.equal(message.student, null);
 console.log('Learning experiments passed. Isolated saves, paired exploration, private forecasts and an unmodified sea.');

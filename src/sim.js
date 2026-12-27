@@ -709,6 +709,7 @@ export const SCENARIOS = {
   learning: {
     name: 'Learning ocean',
     blurb: 'Evolve a second layer and test how a family learns.',
+    labOnly: true,
     opts: LEARNING,
   },
   shared: {

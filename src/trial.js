@@ -57,7 +57,8 @@ class PracticeTank extends World {
 
 export class Trial {
   constructor(genome, seed, { rotate = false, mute = null, hunters = 2, confusion = true, drafting = true,
-    loom = false, lateral = 0, visualLock = 0, lesson = null, collective = false, plastic = null } = {}) {
+    loom = false, lateral = 0, visualLock = 0, lesson = null, collective = false, plastic = null,
+    speciesOnly = false } = {}) {
     const Tank = plastic ? PracticeTank : World;
     const w = this.world = new Tank(seed, {
       ...SCENARIOS.nursery.opts, width: 900, height: 600, basin: true,
@@ -106,6 +107,9 @@ export class Trial {
       });
       if (lesson && mute !== 'experience') {
         c.shared = newLesson(mute === 'personal' ? null : lesson, g);
+        // A tank has no pre-birth calibration population. Show the raw
+        // value for both sources using the same inherited connection.
+        if (speciesOnly && c.shared.model) c.shared.source = { offset: 0, scale: 1 };
       }
       this.prey.push(c);
     }

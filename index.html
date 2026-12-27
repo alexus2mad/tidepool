@@ -180,7 +180,13 @@
     </div>
     <div class="tanks">
       <figure>
-        <figcaption>Inherited brain</figcaption>
+        <figcaption>
+          <span id="trialReference">Inherited brain</span>
+          <select id="trialSource" aria-label="Food information in the first tank" hidden>
+            <option value="species">Species only</option>
+            <option value="blend">Species + self</option>
+          </select>
+        </figcaption>
         <canvas width="900" height="600" aria-label="Prey with inherited senses"></canvas>
         <div><b></b><span></span></div>
       </figure>
@@ -214,7 +220,7 @@
       <p>Motion and Threat pick the strongest turns in a probe. Following tests the prey you follow. Last school keeps one ungifted swimmer from a sighting until you change seas or reload.</p>
       <p id="trialLayerHelp">Second layer picks the earliest-born eligible carrier. Silence its added neurons or remove their delay. Both tanks use inherited weights and pay the same upkeep.</p>
       <p id="trialLearnHelp" hidden>Both groups start with the same instincts and try the same random movements. Only the first can update its weights after food or pain. Food is averaged over all 16, including any that died.</p>
-      <p id="trialMemoryHelp" hidden>The first group combines its own meals with what its species learned. Personal only keeps the same connection. Silence forecast switches it off. Green shows food. The average includes swimmers that died.</p>
+      <p id="trialMemoryHelp" hidden>Both groups start alike. Change what one connection carries. Species only uses a forecast learned before birth. Personal only uses each swimmer’s own meals. The original family evolved with the blend. Signal strength can differ. Green shows food. Try new positions before drawing conclusions.</p>
       <p>A duel pairs one prey with one hunter. The second prey loses the hunter’s direction, distance and closing speed but can still see a neighbour. New positions alternates the side of approach.</p>
       <p>Other trials start with 16 copies in matching positions. The second tank can hide the direction of nearby movement, the position of kin, or both. Rotation shifts both cues by a fixed random angle for each swimmer.</p>
       <p>Schooling measures how often free prey travel in step with at least three steady companions. Free means alive and out of a hunter’s jaws. One trial shows what a line can do. The whole sea may behave differently.</p>

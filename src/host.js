@@ -40,7 +40,11 @@ export const seedFromName = (name) => (/^\d+$/.test(name) ? Number(name) >>> 0 :
 
 function family(w, c) {
   return { id: c.id, gen: c.gen, name: w.species.get(c.species).name, genome: c.genome,
-    lesson: c.shared?.model };
+    lesson: canUseForecast(c) ? c.shared.model : null };
+}
+
+function canUseForecast(c) {
+  return c.shared?.model && c.genome.attune && c.genome.ear != null;
 }
 
 function defaultScheduler() {
@@ -127,7 +131,7 @@ export class SimHost {
           const selected = pool.includes(this.sel) ? family(w, this.sel) : null;
           // First eligible carrier in birth order, without ranking its response.
           const carrier = pool.reduce((a, b) => b.genome.extra && (!a || b.id < a.id) ? b : a, null);
-          const student = w.experience && pool.reduce((a, b) => b.shared && (!a || b.id < a.id) ? b : a, null);
+          const student = w.experience && pool.reduce((a, b) => canUseForecast(b) && (!a || b.id < a.id) ? b : a, null);
           const { learning, credit, centered, learningCap, persistence, efference } = w.opts;
           const plastic = learning && centered && credit ? { credit, centered, learningCap, persistence, efference } : null;
           const learner = plastic && pool.reduce((a, b) =>
