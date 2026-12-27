@@ -295,6 +295,7 @@ export class WorldView {
     c.hid = d.hid;
     c.out = d.out;
     c.shift = d.shift;
+    c.samples = d.samples;
     if (d.genome) {
       c.genome = d.genome; // the whole genome, while it is followed
       c.w = d.genome.w;

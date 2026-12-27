@@ -128,8 +128,36 @@ function fish(ctx, c, s) {
   ctx.restore();
 }
 
+// Resample the food for the donor's main feeding guild on a tiny tile.
+// Both plates show the live field, including patches already grazed away.
+function foodMap(trial) {
+  const { fields: f, W, H } = trial.world, mouth = trial.prey[0].genome.mouth ?? 0.5;
+  const [layer, full] = mouth < 1 / 3 ? [f.P, 7] : mouth < 2 / 3 ? [f.A, 22] : [f.D, 15];
+  const tile = document.createElement('canvas');
+  tile.width = f.C;
+  tile.height = f.R;
+  const brush = tile.getContext('2d'), data = brush.createImageData(f.C, f.R);
+  let last = -10;
+  return (ctx, tick) => {
+    if (tick - last >= 4) {
+      last = tick;
+      for (let k = 0, j = 0; k < layer.length; k++, j += 4) {
+        data.data[j] = 130;
+        data.data[j + 1] = 211;
+        data.data[j + 2] = 130;
+        const i = k % f.C, y = Math.floor(k / f.C);
+        const edge = Math.min(i, y, f.C - 1 - i, f.R - 1 - y, 2) / 2;
+        data.data[j + 3] = 62 * edge * Math.min(1, layer[k] / full);
+      }
+      brush.putImageData(data, 0, 0);
+    }
+    ctx.drawImage(tile, 0, 0, W, H);
+  };
+}
+
 export function trialArt(canvas, trial) {
   const ctx = canvas.getContext('2d'), w = trial.world;
+  const food = trial.foraging && foodMap(trial);
   const scale = (canvas.height - 44) / w.H;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const swimmers = new Map();
@@ -143,6 +171,7 @@ export function trialArt(canvas, trial) {
     ctx.drawImage(water, 0, 0, canvas.width, canvas.height);
     const factor = scale * zoom;
     ctx.setTransform(factor, 0, 0, factor, (canvas.width - factor * w.W) / 2, (canvas.height - factor * w.H) / 2);
+    if (food) food(ctx, tick);
     for (const c of w.creatures) {
       let s = swimmers.get(c.id);
       if (!s) {

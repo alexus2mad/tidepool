@@ -687,6 +687,12 @@ const NURSERY = {
 };
 export const SCENARIOS = {
   open: { name: 'Open ocean', blurb: 'One cell by a vent. Everything else evolves.', opts: OCEAN },
+  learning: {
+    name: 'Learning ocean',
+    blurb: 'Extra neurons can evolve. Young may learn from their species.',
+    opts: { ...OCEAN, exploration: 0.15, credit: 30, learningCap: 0.05, centered: true,
+      circuits: 0.025, context: 0.2, collective: true },
+  },
   nursery: {
     name: 'Nursery',
     blurb: 'Hunters among young filter feeders. Will schools evolve?',

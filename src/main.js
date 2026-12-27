@@ -161,7 +161,7 @@ function onReady(m) {
   seekingSchool = false;
   $('nursery').hidden = m.opts.origin !== 'nursery' && !m.opts.freeResponses;
   $('tidalStock').hidden = !m.opts.tides;
-  $('returnSea').hidden = m.opts.origin !== 'nursery';
+  $('returnSea').hidden = m.opts.origin !== 'nursery' && m.opts.scenario !== 'learning';
   $('saved').textContent = '';
   showSchoolChoice();
   seedName = m.seedName;
@@ -1220,6 +1220,8 @@ function updateInspector() {
     ['in its body', c.burden > 0.03 ? `${Math.round(c.burden * 100)}% toxic` : 'clean'],
     ['learning', learns ? `${shift > 0 && shift < 0.1 ? '&lt;0.1' : shift.toFixed(1)}% weight change` : 'off'],
     ...(learns && c.genome.explore != null ? [['exploration', `${Math.round(c.genome.explore * 100)}%`]] : []),
+    ...(world.opts.collective ? [['species memory', c.samples ? `${c.samples} examples at birth` :
+      c.genome.attune ? 'no examples at birth' : 'unused']] : []),
     ['memory', slow ? `${slow} slow neuron${slow > 1 ? 's' : ''}` : 'feedback only'],
   ];
   const dl = (rows) => rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');

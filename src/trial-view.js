@@ -32,7 +32,8 @@ function plate(figure, trial) {
     if (lastSample !== trial.meter.lastTick || trial.elapsed === TRIAL_TICKS) {
       lastSample = trial.meter.lastTick;
       const stats = trial.result();
-      school.textContent = Math.round(stats.schooling * 100) + '% schooling';
+      school.textContent = trial.foraging ? stats.food.toFixed(1) + ' food per fish' :
+        Math.round(stats.schooling * 100) + '% schooling';
       free.textContent = stats.free + ' free';
     }
   };
@@ -47,6 +48,7 @@ export function showTrial(subject, resume) {
   const family = $('trialFamily');
   for (const option of family.options) option.disabled = !subject[option.value];
   family.querySelector('[value="layer"]').hidden = !subject.layer;
+  family.querySelector('[value="student"]').hidden = !subject.student;
   family.value = subject.selected ? 'selected' : subject.last ? 'last' : 'kin';
   cue.value = 'kin';
   hunters.checked = true;
@@ -89,12 +91,16 @@ export function showTrial(subject, resume) {
     const donor = subject[family.value];
     const units = donor.genome.extra;
     const slow = units?.some(e => e.slow);
-    for (const value of ['layer', 'slow']) {
+    for (const value of ['layer', 'slow', 'experience']) {
       const option = cue.querySelector('[value="' + value + '"]');
-      option.hidden = option.disabled = value === 'layer' ? !units : !slow;
+      option.hidden = option.disabled = value === 'experience' ? !donor.lesson :
+        value === 'layer' ? !units : !slow;
       if (cue.value === value && option.disabled) cue.value = 'kin';
     }
     $('trialLayerHelp').hidden = !subject.layer && !units;
+    const memory = cue.value === 'experience';
+    $('trialMemoryHelp').hidden = !memory;
+    figures[0].querySelector('figcaption').textContent = memory ? 'With species memory' : 'Inherited brain';
     $('trialSubject').title = $('trialSubject').textContent = donor.name + ' · Gen ' + donor.gen;
     if (cue.value === 'duel') {
       const approach = trialSeed(subject.seed, Math.floor(position / 2));
@@ -106,6 +112,7 @@ export function showTrial(subject, resume) {
       const options = {
         hunters: hunters.checked ? 2 : 0, loom: subject.loom, lateral: subject.lateral,
         drafting: !subject.lateral, visualLock: subject.visualLock,
+        lesson: memory ? donor.lesson : null, collective: subject.collective,
       };
       const change = cue.value === 'rotate' ? { rotate: true } : { mute: cue.value };
       tanks = [new Trial(donor.genome, seed, options), new Trial(donor.genome, seed, { ...options, ...change })];
@@ -121,7 +128,8 @@ export function showTrial(subject, resume) {
   hunters.onchange = cue.onchange = () => start(running || (!paused && time >= clock.max));
   family.onchange = () => {
     hunters.checked = true;
-    cue.value = family.value === 'escape' ? 'duel' : family.value === 'layer' ? 'layer' : 'kin';
+    cue.value = family.value === 'escape' ? 'duel' : family.value === 'layer' ? 'layer' :
+      family.value === 'student' ? 'experience' : 'kin';
     start(!paused);
   };
   $('trialNew').onclick = () => { position++; start(!paused); };

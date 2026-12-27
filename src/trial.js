@@ -46,7 +46,8 @@ export function muteCue(w, cue = 'kin') {
 }
 
 export class Trial {
-  constructor(genome, seed, { rotate = false, mute = null, hunters = 2, confusion = true, drafting = true, loom = false, lateral = 0, visualLock = 0 } = {}) {
+  constructor(genome, seed, { rotate = false, mute = null, hunters = 2, confusion = true, drafting = true,
+    loom = false, lateral = 0, visualLock = 0, lesson = null, collective = false } = {}) {
     const w = this.world = new World(seed, {
       ...SCENARIOS.nursery.opts, width: 900, height: 600, basin: true,
       origin: 'soup', initialPop: 0, environment: false, parasites: false,
@@ -55,6 +56,22 @@ export class Trial {
     }, { empty: true });
     w.tick = 270; // daylight throughout
     w.fields.P.fill(w.opts.inlet * w.opts.fertility);
+    this.foraging = !!lesson;
+    if (lesson) {
+      // A common food gradient, with food for all three plant guilds.
+      // No new teaching samples, births or learned weights in the trial.
+      w.opts.collective = collective;
+      w.opts.inlet = 0;
+      const f = w.fields;
+      for (let j = 0; j < f.R; j++) for (let i = 0; i < f.C; i++) {
+        const v = 0.5 + 0.5 * Math.sin(i * 0.48 + 1.6 * Math.cos(j * 0.5));
+        const k = j * f.C + i;
+        f.P[k] = 0.2 + 7 * v;
+        f.A[k] = 0.5 + 22 * v;
+        f.D[k] = 0.2 + 15 * v;
+      }
+      w.rebuildSmell();
+    }
     this.meter = new SchoolMeter();
     this.elapsed = 0;
     const rng = mulberry32(seed), offset = mulberry32(seed ^ 0xa75ed);
@@ -68,12 +85,16 @@ export class Trial {
           if (mute === 'layer') e.weight = 0;
           else e.slow = false;
         }
-      } else if (mute) muteCue(g.w, mute);
+      } else if (mute && mute !== 'experience') muteCue(g.w, mute);
       else if (rotate) rotateKin(g.w, rngAngle(offset));
-      this.prey.push(w.spawnCreature(g, {
+      const c = w.spawnCreature(g, {
         species: sp, x: w.W / 2 + 100 * (rng() - 0.5), y: w.H / 2 + 100 * (rng() - 0.5),
         angle: rngAngle(rng),
-      }));
+      });
+      if (lesson && mute !== 'experience') {
+        c.shared = { model: lesson, average: null, value: 0, gain: 0 };
+      }
+      this.prey.push(c);
     }
     const hunter = firstCellGenome(rng);
     hunter.size = hunterSize(genome);
@@ -99,6 +120,7 @@ export class Trial {
     return {
       schooling: r.schooling, largest: r.largest, grouped: r.grouped,
       free: this.prey.filter((c) => c.alive && !c.heldBy).length,
+      food: this.prey.reduce((sum, c) => sum + c.eaten, 0) / this.prey.length,
       kills: this.world.stats.kills,
     };
   }

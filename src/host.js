@@ -29,6 +29,7 @@ const SAVE_MS = 20000;
 // other rules. They stay in the browser's storage: never opened, never overwritten.
 // Opening an experiment link must never replace the viewer's regular sea.
 export function saveSlot(scenario) {
+  if (scenario === 'learning') return 'learning1';
   if (scenario === 'nursery') return 'nursery1';
   if (scenario === 'estuary') return 'estuary1';
   return 'sea2';
@@ -37,7 +38,8 @@ export function saveSlot(scenario) {
 export const seedFromName = (name) => (/^\d+$/.test(name) ? Number(name) >>> 0 : hashString(name));
 
 function family(w, c) {
-  return { id: c.id, gen: c.gen, name: w.species.get(c.species).name, genome: c.genome };
+  return { id: c.id, gen: c.gen, name: w.species.get(c.species).name, genome: c.genome,
+    lesson: c.shared?.model };
 }
 
 function defaultScheduler() {
@@ -124,7 +126,9 @@ export class SimHost {
           const selected = pool.includes(this.sel) ? family(w, this.sel) : null;
           // First eligible carrier in birth order, without ranking its response.
           const carrier = pool.reduce((a, b) => b.genome.extra && (!a || b.id < a.id) ? b : a, null);
+          const student = w.experience && pool.reduce((a, b) => b.shared && (!a || b.id < a.id) ? b : a, null);
           this.post({ type: 'trial', seed: w.seed, kin: c && family(w, c), escape: escape && family(w, escape),
+            student: student && family(w, student), collective: w.opts.collective,
             selected, layer: carrier && family(w, carrier), last: this.schoolDonor, loom: !!w.opts.loom, lateral: w.opts.lateral,
             visualLock: w.opts.visualLock });
           return;
@@ -519,11 +523,13 @@ export class SimHost {
         mate: c.seeking > 0 && c.seeMate && c.seeMate.alive ? [c.seeMate.x, c.seeMate.y] : null,
       },
       shift: w.learnedShift(c),
+      samples: c.shared?.model.n ?? 0,
     };
     if (this.selGenome !== g) {
       this.selGenome = g;
       d.genome = { w: Float32Array.from(g.w), size: g.size, sense: g.sense, diet: g.diet, osc: g.osc, sexual: g.sexual, imm: g.imm, tOpt: g.tOpt, tWidth: g.tWidth, tox: g.tox, learn: g.learn, explore: g.explore, extra: g.extra, poison: g.poison ?? 0, armour: g.armour ?? 0, grow: g.grow ?? 0.04, eyes: g.eyes ?? 0, mouth: g.mouth ?? 0.5, gift: g.gift ?? 0, leak: g.leak ? Float32Array.from(g.leak) : null };
     }
+    if (d.genome) d.genome.attune = g.attune;
     const now = performance.now();
     if (c.w !== g.w && (d.genome || now - this.selWAt > 400)) {
       this.selWAt = now;
