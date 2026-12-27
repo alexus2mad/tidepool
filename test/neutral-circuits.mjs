@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { World, SCENARIOS } from '../src/sim.js';
-import { inherit, record, replay } from '../tools/neutral-circuits.mjs';
+import { inherit, record, replay, summarize } from '../tools/neutral-circuits.mjs';
 
 const fixed = n => () => n;
 assert.equal(inherit(15, null, 1, 1, fixed(0.75)), 15);
@@ -27,5 +27,21 @@ assert.equal(trial.surveys.length, 8);
 assert.ok(trial.rows.length > 1);
 assert.equal(trial.observed.n, trial.rows.reduce((sum, r) => sum + r.observations, 0));
 assert.deepEqual(a.serialize(), b.serialize());
+assert.equal(Object.hasOwn(a, 'reproduce'), false);
 assert.ok(replay(trial, 64).results.every(([c, u]) => c <= u && c <= trial.observed.n));
+const restarted = new World(13, SCENARIOS.learning.opts);
+restarted.archive = [{ genome: restarted.firstCell, species: restarted.creatures[0].species, score: 1 }];
+restarted.step = () => restarted.rekindle();
+assert.throws(() => record(restarted, 1), /restart/);
+assert.equal(Object.hasOwn(restarted, 'reproduce'), false);
+const small = { seed: 7, observed: { n: 2, carriers: 2, neurons: 4 },
+  surveys: [{ t: 2000 }], results: [[0, 0], [1, 1], [2, 4]] };
+const large = { ...small, seed: 8, observed: { n: 1000, carriers: 0, neurons: 0 } };
+const report = summarize([small, large]);
+assert.equal(report.carriers.observed, 0.5);
+assert.equal(report.units.observed, 1);
+assert.equal(report.carriers.high, 0.501);
+assert.equal(report.carriers.low, 0);
+assert.throws(() => summarize([small, small]));
+assert.throws(() => summarize([small, { ...large, results: [] }]));
 console.log('Neutral inheritance passed. Private draws, shared clutches, slot occupancy and an unchanged pedigree.');

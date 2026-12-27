@@ -27,6 +27,8 @@ const shuffle = (values, rng) => {
 // count both parents, once per founding litter even at a cousin mating.
 // A survivor may belong to several litters. Record that overlap and a
 // fractional count in which all the founding litters divide one credit.
+// Each litter closes on its own date. Shares across different observation
+// dates need not sum to one, even when they concern the same descendant.
 export class Ancestry {
   constructor(follow) {
     this.follow = follow;

@@ -1,5 +1,6 @@
 // Counterfactual neutral inheritance on a *fixed* Learning ocean pedigree.
 // node tools/neutral-circuits.mjs 101 100000 4096 [final-save.gz]
+// node tools/neutral-circuits.mjs --summary markers101.json markers102.json ...
 // Tables can be combined across independent seas by replicate index.
 import { strict as assert } from 'node:assert';
 import { isDeepStrictEqual } from 'node:util';
@@ -34,12 +35,18 @@ export function inherit(a, b, rate, gain, rng) {
 // clutch share it even if they later have very different reproductive lives.
 export function record(w, ticks, every = 1000, span = 20000, progress = () => {}) {
   const rows = [{ observations: 0 }], index = new WeakMap(), surveys = [];
-  const original = w.reproduce;
+  const original = w.reproduce, ownMethod = Object.hasOwn(w, 'reproduce');
+  // The archive stores the genome but loses the identity of the particular
+  // litter it came from. A restarted sea cannot supply a complete pedigree.
+  const initialSpawns = w.stats.spawns;
+  for (const founder of w.creatures) {
+    assert.ok(!founder.gen && !founder.genome.extra, 'Record from the original founders');
+    index.set(founder, 0);
+  }
   function parent(p) {
     const i = index.get(p);
-    if (i !== undefined) return i;
-    assert.ok(!p.gen && !p.genome.extra, 'Missing birth in pedigree');
-    return 0;
+    assert.notEqual(i, undefined, 'Missing birth in pedigree');
+    return i;
   }
   w.reproduce = function (p, mate) {
     const row = { a: parent(p), b: mate ? parent(mate) : null,
@@ -54,6 +61,7 @@ export function record(w, ticks, every = 1000, span = 20000, progress = () => {}
   try {
     for (let t = 1; t <= ticks; t++) {
       w.step();
+      if (w.stats.spawns !== initialSpawns) throw Error('New founders or archived restart in pedigree');
       if (t % every && t !== ticks) continue;
       let carriers = 0, neurons = 0;
       for (const c of w.creatures) {
@@ -74,7 +82,8 @@ export function record(w, ticks, every = 1000, span = 20000, progress = () => {}
       progress(sample);
     }
   } finally {
-    w.reproduce = original;
+    if (ownMethod) w.reproduce = original;
+    else delete w.reproduce;
   }
   return { rows, surveys, observed, rate: w.opts.circuits, seed: w.seed };
 }
@@ -108,7 +117,39 @@ export function replay({ rows, observed, rate, seed }, rounds) {
   return { seed, observed, litters: rows.length - 1, ancestors: ancestors.length, results };
 }
 
+// Pool by replicate number, so enormous family trees cannot dominate a
+// small sea. Each replicate was drawn independently of the real wiring.
+export function summarize(runs) {
+  if (!runs.length || new Set(runs.map(r => r.seed)).size !== runs.length) throw Error('Supply distinct seas');
+  const rounds = runs[0].results.length;
+  const times = runs[0].surveys.map(s => s.t).join();
+  for (const r of runs) {
+    if (!rounds || r.results.length !== rounds || !(r.observed.n > 0) ||
+        !times || r.surveys.map(s => s.t).join() !== times) throw Error('Incompatible marker trials');
+  }
+  const mean = f => runs.reduce((s, r) => s + f(r) / r.observed.n, 0) / runs.length;
+  function distribution(key, k) {
+    const observed = mean(r => r.observed[key]);
+    const values = Array.from({ length: rounds }, (_, i) => mean(r => r.results[i][k]));
+    if (!Number.isFinite(observed) || !values.every(Number.isFinite)) throw Error('Incomplete observations');
+    values.sort((x, y) => x - y);
+    const tail = test => (1 + values.filter(test).length) / (1 + rounds);
+    const p = Math.min(1, 2 * Math.min(tail(x => x <= observed), tail(x => x >= observed)));
+    return { observed, mean: values.reduce((s, x) => s + x, 0) / rounds,
+      low: values[Math.floor(0.025 * rounds)], high: values[Math.ceil(0.975 * rounds) - 1], p };
+  }
+  return { seeds: runs.map(r => r.seed), rounds,
+    carriers: distribution('carriers', 0), units: distribution('neurons', 1) };
+}
+
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  if (process.argv[2] === '--summary') {
+    const runs = process.argv.slice(3).map(f => JSON.parse(fs.readFileSync(f, 'utf8')));
+    console.log(JSON.stringify(summarize(runs)));
+  } else run();
+}
+
+function run() {
   const [s = '101', t = '100000', n = '4096', file] = process.argv.slice(2);
   assert.ok([+s, +t, +n].every(Number.isSafeInteger) && +t > 0 && +n > 0);
   os.setPriority(0, os.constants.priority.PRIORITY_BELOW_NORMAL);
