@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { World, firstCellGenome, cloneGenome } from '../src/sim.js';
 import { mulberry32 } from '../src/rng.js';
 import { compare } from '../tools/experience-replay.mjs';
+import { calibrate, equalize } from '../tools/forecast-source.mjs';
 
 const rng = mulberry32(347);
 const w = new World(9, { origin: 'soup', initialPop: 0, minPop: 0, width: 600,
@@ -46,4 +47,33 @@ assert.throws(() => compare(save, { follow: 0 }), RangeError);
 assert.throws(() => compare(save, { conditions: ['old', 'old'] }), RangeError);
 assert.throws(() => compare({ ...save, opts: { ...save.opts, collective: false } }, opts),
   /shared experience/);
+// The affine maps match moments without clipping. Fitting them must
+// not change a single future decision in the original warmup.
+for (const [a, b] of [[{ mean: 0.9, sd: 0.1 }, { mean: 0.05, sd: 0.1 }],
+  [{ mean: 0.2, sd: 0.1 }, { mean: 0.18, sd: 0.29 }]]) {
+  const fit = equalize(a, b);
+  for (const [source, map] of [[a, fit.species], [b, fit.personal]]) {
+    assert.ok(map.offset >= -1e-12 && map.offset + map.scale <= 1 + 1e-12);
+    assert.ok(Math.abs(map.offset + map.scale * source.mean - fit.mean) < 1e-10);
+    assert.ok(Math.abs(map.scale * source.sd - fit.sd) < 1e-10);
+  }
+}
+assert.throws(() => equalize({ mean: 0, sd: 0 }, { mean: 0.4, sd: 0.2 }), RangeError);
+assert.throws(() => compare(save, { ...opts, sourceTest: true, conditions: ['live'] }), RangeError);
+// Stagger the second cohort's maturity until the first group of readers
+// has supplied the warmup data. The empty basin cannot support rebirth.
+const staggered = JSON.parse(raw);
+for (let i = 0; i < staggered.creatures.length; i++) if (i % 6 >= 2) staggered.creatures[i].age = 120;
+const measured = World.deserialize(structuredClone(staggered)), clean = World.deserialize(structuredClone(staggered));
+const fit = calibrate(measured, 30);
+for (let i = 0; i < 30; i++) clean.step();
+assert.equal(JSON.stringify(measured.serialize()), JSON.stringify(clean.serialize()));
+assert.ok(fit.sd > 0);
+const direct = compare(staggered, { sourceTest: true, warmup: 30, enrol: 1, follow: 160 });
+assert.deepEqual(direct.calibration, fit);
+assert.deepEqual(direct.conditions, ['live', 'individual', 'constant', 'foreign']);
+assert.equal(direct.rows.length, 8);
+for (const k of direct.conditions) assert.equal(direct.exposed[k].litters, 2);
+assert.ok(direct.rows.every(x => x.n === x.readers && x.offered === ['live', 'foreign'].includes(x.key)));
+assert.ok(direct.missingLesson > 0);
 console.log('Experience replay passed. Whole litters, six balanced arms, unexposed siblings and unchanged source.');

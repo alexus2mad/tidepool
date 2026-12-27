@@ -43,6 +43,14 @@ const lesson = evidence(c, 2);
 assert.equal(lesson.mass, 0.02);
 assert.ok(Math.abs(ownForecast(c.intake, c.cap, lesson.mass) - 0.6) < 1e-12);
 assert.ok(lesson.gain > 0);
+// The species-only signal changes with the current sense, independently
+// of remembered intake. A personal-only wire ignores that sense.
+const msg = model => ({ ...lesson, model, source: { offset: 0, scale: 1 } });
+const read = (model, d, intake) => evidence({ ...c, shared: msg(model), input: input(d), intake }, 2).value;
+assert.equal(read(good, 1, 0), read(good, 1, 10));
+assert.notEqual(read(good, 1, 0), read(good, 0, 0));
+assert.equal(read(null, 1, 0.001), read(null, 0, 0.001));
+assert.notEqual(read(null, 1, 0.001), read(null, 1, 0.002));
 const hid = new Float32Array(N_HID), out = new Float32Array(N_OUT);
 think(new Float32Array(N_WEIGHTS), c.input, hid, out, null, null, null, lesson);
 assert.ok(hid[4] > 0);

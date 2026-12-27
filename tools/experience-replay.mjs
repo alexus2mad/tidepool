@@ -9,6 +9,7 @@ import { pathToFileURL } from 'node:url';
 import { World } from '../src/sim.js';
 import { fitExperience } from '../src/experience.js';
 import { mulberry32 } from '../src/rng.js';
+import { calibrate } from './forecast-source.mjs';
 
 const CONDITIONS = ['live', 'constant', 'old', 'foreign', 'shuffled', 'individual'];
 // 'constant' holds the learned input at zero. 'flat' keeps the mean
@@ -37,18 +38,22 @@ export function aggregate(rows, conditions = CONDITIONS) {
 }
 
 export function compare(save, {
-  salt = 0x727a2, warmup = 1800, enrol = 2000, follow = 3000, conditions = CONDITIONS, fixed = null,
+  salt = 0x727a2, warmup = 1800, enrol = 2000, follow = 3000, sourceTest = false,
+  conditions = sourceTest ? ['live', 'individual', 'constant', 'foreign'] : CONDITIONS, fixed = null,
 } = {}) {
   if (!conditions.length || new Set(conditions).size !== conditions.length ||
       !conditions.every(k => ARMS.includes(k)) || ![warmup, enrol, follow].every(Number.isSafeInteger) ||
       warmup < 0 || enrol < 1 || follow < 150) throw new RangeError('Invalid assignment or time window');
   if (conditions.includes('fixed') && !(Array.isArray(fixed) && fixed.length === 2 && fixed.every(Number.isFinite)))
     throw new RangeError('Supply fixed coefficients from independent seas');
+  if (sourceTest && (conditions.length !== 4 || !['live', 'individual', 'constant', 'foreign'].every(k => conditions.includes(k))))
+    throw new RangeError('Source test requires species, personal, silent and foreign conditions');
   const w = World.deserialize(structuredClone(save));
   if (!w.experience) throw new Error('A sea with shared experience is required');
   const start = w.tick;
   const old = new Map(w.living.map(sp => [sp.id, w.experience.teach(sp.id, start)?.model]));
-  for (let i = 0; i < warmup; i++) w.step();
+  const calibration = sourceTest ? calibrate(w, warmup) : null;
+  if (!sourceTest) for (let i = 0; i < warmup; i++) w.step();
   const opened = w.tick, closed = opened + enrol;
   const blocks = new Map(), rng = mulberry32(w.seed ^ salt);
   const labels = new Map(), rows = [], visits = new Map(), finish = new Map();
@@ -100,6 +105,7 @@ export function compare(save, {
     return other;
   }
 
+  let missingLesson = 0, missingMatch = 0;
   const spawn = w.reproduce;
   w.reproduce = function(p, mate) {
     const first = this.creatures.length;
@@ -122,12 +128,22 @@ export function compare(save, {
     }
     if (w.tick > closed) return;
     const sample = children[0], species = sample.species;
+    // The source study admits a litter only if all four conditions are
+    // possible. Find its alternative before drawing an assignment, using
+    // randomness independent of the treatment, weather and other births.
+    const draw = mulberry32(salt ^ sample.id ^ w.seed);
+    let foreign;
+    if (sourceTest) {
+      if (!sample.shared?.model) { missingLesson++; return; }
+      foreign = intervention('foreign', sample, draw);
+      if (!foreign) { missingMatch++; return; }
+    }
     // Block on pre-assignment covariates. Do not let unexposed litters
     // or a different clutch size displace a control in a reader block.
     const block = species + '/' + children.length + '/' + !!sample.shared;
     if (!blocks.get(block)?.length) blocks.set(block, shuffle(conditions.slice(), rng));
     const key = blocks.get(block).pop();
-    const teachers = intervention(key, sample, mulberry32(salt ^ sample.id ^ w.seed));
+    const teachers = sourceTest && key === 'foreign' ? foreign : intervention(key, sample, draw);
     const row = { t: w.tick, species, key, offered: !!teachers, n: children.length, readers: 0, sensitive: 0, fed: 0, food: 0,
       hurt: 0, alive: 0, firstBirth: 0, offspring: 0, grandchildren: 0, descendants: 0, liveGrandchildren: 0 };
     const family = [];
@@ -137,6 +153,9 @@ export function compare(save, {
       if (c.shared) {
         if (teachers || key === 'individual') c.shared.model = teachers;
         else c.shared = null;
+        if (sourceTest && c.shared) {
+          c.shared.source = key === 'individual' ? calibration.personal : calibration.species;
+        }
       }
       labels.set(c.id, { row, family, depth: 0 });
     }
@@ -167,6 +186,7 @@ export function compare(save, {
     finish.delete(w.tick);
   }
   return { seed: w.seed, start, warmup, enrol, follow, salt, conditions, fixed,
+    ...(sourceTest ? { calibration, missingLesson, missingMatch } : {}),
     totals: aggregate(rows, conditions), exposed: aggregate(rows.filter(r => r.readers), conditions), rows };
 }
 

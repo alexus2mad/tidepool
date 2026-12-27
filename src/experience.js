@@ -42,7 +42,9 @@ export function evidence(c, every) {
   const own = ownForecast(c.intake, c.cap, m.mass);
   // A trial can leave the link wired but supply only personal evidence.
   const prior = m.model ? forecast(m.model, c.input[IN.dense]) : own;
-  m.value = 0.5 * (own + prior);
+  // Isolated source trials supply a pre-fitted scale and keep just one
+  // message. A null model means the same wire reads personal intake.
+  m.value = m.source ? clip(m.source.offset + m.source.scale * prior) : 0.5 * (own + prior);
   m.gain = c.genome.attune * (2 * m.value - 1);
   return m;
 }
