@@ -1,7 +1,7 @@
 // Brain probing: put a creature's neural network in controlled, synthetic
 // situations and read off how it responds. This turns an opaque bundle of
 // weights into legible instincts ("chases food", "flees threats").
-import { think, transposeInputs, N_IN, N_HID, N_OUT, IN, OUT } from './brain.js?v=202612262339';
+import { think, transposeInputs, TRANSPOSE_SIZE, N_IN, N_HID, N_OUT, IN, OUT } from './brain.js?v=202612262339';
 
 import { MAX_UNITS } from './circuits.js?v=202612262339';
 
@@ -9,7 +9,7 @@ const inp = new Float32Array(N_IN);
 const hid = new Float32Array(N_HID + MAX_UNITS);
 let extra;
 const out = new Float32Array(N_OUT);
-const wT = new Float32Array(N_IN * N_HID); // the probed brain's sense weights, laid out for its quick path
+const wT = new Float32Array(TRANSPOSE_SIZE); // the probed brain's sense weights, laid out for its quick path
 
 const SIN60 = Math.sin(Math.PI / 3);
 const COS60 = 0.5;

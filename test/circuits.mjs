@@ -16,6 +16,31 @@ const run = (g, h = fresh()) => {
   return out.slice();
 };
 const baseline = run(plain);
+// Exercise disconnected rows, dense DNA, old rectangular transposes,
+// zeroed interventions and the optional layer against the scalar path.
+for (const density of [0, 0.01, 0.1, 1]) {
+  const genome = cloneGenome(plain);
+  growUnit(genome, rng, 'both');
+  genome.w = genome.w.map(() => rng() < density ? rng() * 4 - 2 : 0);
+  const scalar = fresh(), fast = fresh(), old = fresh();
+  const expected = new Float32Array(N_OUT), actual = new Float32Array(N_OUT);
+  const packed = transposeInputs(genome.w), dense = transposeInputs(genome.w, new Float32Array(N_IN * N_HID));
+  for (let t = 0; t < 40; t++) {
+    const input = x.map(() => rng() < 0.3 ? 0 : rng() * 2 - 1);
+    if (t > 19) {
+      packed.fill(0, IN.kinHead * N_HID, (IN.kinHead + 2) * N_HID);
+      input[IN.kinHead] = input[IN.kinHead + 1] = 0;
+    }
+    think(genome.w, input, scalar, expected, genome.leak, null, genome.extra);
+    think(genome.w, input, old, actual, genome.leak, dense, genome.extra);
+    assert.deepEqual(actual, expected);
+    assert.deepEqual(old, scalar);
+    if (t > 19) input[IN.kinHead] = input[IN.kinHead + 1] = 0.75;
+    think(genome.w, input, fast, actual, genome.leak, packed, genome.extra);
+    assert.deepEqual(actual, expected);
+    assert.deepEqual(fast, scalar);
+  }
+}
 const g = cloneGenome(plain);
 const h = fresh();
 growUnit(g, rng);

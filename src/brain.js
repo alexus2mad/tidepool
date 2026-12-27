@@ -137,8 +137,22 @@ export function splitCircuit(g, rng, mirror = false) {
 // touches its decisions), so it keeps them laid out sense by sense as well
 // (wT, worked out once): each active sense then adds into all the hidden
 // neurons in one tight loop. The sums come out exactly the same.
-export function transposeInputs(w, wT = new Float32Array(N_IN * N_HID)) {
-  for (let h = 0; h < N_HID; h++) for (let i = 0; i < N_IN; i++) wT[i * N_HID + h] = w[h * N_IN + i];
+// Append the indices of connected senses once at birth. Retain the
+// dense prefix so controlled replays can silence an input in place.
+const ROWS = N_IN * N_HID;
+export const TRANSPOSE_SIZE = ROWS + 1 + N_IN;
+export function transposeInputs(w, wT = new Float32Array(TRANSPOSE_SIZE)) {
+  let end = ROWS + 1;
+  for (let i = 0; i < N_IN; i++) {
+    let active = false;
+    for (let h = 0; h < N_HID; h++) {
+      const v = w[h * N_IN + i];
+      wT[i * N_HID + h] = v;
+      if (v !== 0) active = true;
+    }
+    if (active && wT.length >= TRANSPOSE_SIZE) wT[end++] = i;
+  }
+  if (wT.length >= TRANSPOSE_SIZE) wT[ROWS] = end;
   return wT;
 }
 const ACC = new Float64Array(N_HID);
@@ -160,12 +174,14 @@ function combine(extra, hid, temporal) {
 }
 
 export function think(w, input, hid, out, leak, wT, extra) {
-  if (wT && N_HID === 16) {
+  if (wT && N_HID === 16 && wT.length >= TRANSPOSE_SIZE) {
     // (sixteen running sums kept in locals: about a third faster than an array)
     let a0 = 0, a1 = 0, a2 = 0, a3 = 0, a4 = 0, a5 = 0, a6 = 0, a7 = 0, a8 = 0, a9 = 0, a10 = 0, a11 = 0, a12 = 0, a13 = 0, a14 = 0, a15 = 0;
-    for (let i = 0, b = 0; i < N_IN; i++, b += 16) {
+    for (let pos = ROWS + 1, end = wT[ROWS] | 0; pos < end; pos++) {
+      const i = wT[pos] | 0;
       const x = input[i];
       if (x === 0) continue;
+      const b = i * 16;
       a0 += x * wT[b + 0];
       a1 += x * wT[b + 1];
       a2 += x * wT[b + 2];
