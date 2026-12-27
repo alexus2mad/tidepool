@@ -282,7 +282,9 @@ All three groups cleared the cost budget on average. The local build was faster 
 
 </details>
 
-The two experiments use separate browser slots, `learning1` and `shared1`. A species model travels with a swimmer's save, never with its DNA. Earlier saves use the existing format (version 6) and retain their original options. Four regular checkpoints also matched the reference after 500 ticks, including the full serialized state. Performance measurements cover the simulation thread on a single machine, excluding rendering, profiling, save loading and file I/O.
+Performance measurements cover the simulation thread on a single machine, excluding rendering, profiling, save loading and file I/O. The two experiments use separate browser slots, `learning1` and `shared1`. A species model travels with a swimmer's save, never with its DNA. Earlier saves use the existing format (version 6) and retain their original options.
+
+**Regular ocean regression.** We replayed the published Open ocean seeds 101–110 from the first cell on the optimized build. All 30 complete serialized states matched the published build at ticks 20,000, 60,000 and 100,000. In all 1,000 surveys the population, highest generation, births, kills, established species, learner and carrier counts and schooling counters also agreed. A separate check loaded four regular saves into both builds and found identical serialized states after another 500 ticks. These comparisons cover the regular rules on the tested seeds.
 
 ## Repeat a test
 
