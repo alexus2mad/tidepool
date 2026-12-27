@@ -52,7 +52,7 @@ modulate(c, 2);
 assert.deepEqual(c.out, initial);
 
 function mock(i) {
-  return { id: i + 1, parentId: i % 8, species: 1, cap: 100, input: cue(i % 2 ? 1 : -1), alive: true };
+  return { id: i + 1, parentId: i % 8, species: 1, cap: 100, gain: 0, input: cue(i % 2 ? 1 : -1), alive: true };
 }
 const pool = new Experience();
 const creatures = Array.from({ length: 60 }, (_, i) => mock(i));
@@ -72,6 +72,21 @@ for (let t = 2; t <= 54; t++) {
 }
 assert.equal(pool.books.get(1).rows.length, 64);
 assert.ok(forecast(pool.teach(1, test.tick).model, cue(1)) > 0.95);
+
+// An interval starts and ends between decisions. Exclude food before the
+// interval and include the last partial outcome even if its reporter dies.
+const late = new Experience(), fish = [mock(1), mock(2)];
+for (const c of fish) c.gain = 1;
+late.sample({ tick: WINDOW, creatures: fish });
+fish[0].gain = 4;
+late.finish(fish[0]);
+fish[0].alive = false;
+fish[1].lesson.gain += fish[1].gain + 2;
+fish[1].gain = 3;
+const after = new Experience();
+after.restore(JSON.parse(JSON.stringify(late.serialize())), new Map([[fish[1].id, fish[1]]]));
+after.sample({ tick: 2 * WINDOW, creatures: fish });
+assert.deepEqual(after.books.get(1).rows.map(r => r.y), [0.3, 0.5]);
 
 const g = firstCellGenome(mulberry32(11));
 const marked = cloneGenome(g);

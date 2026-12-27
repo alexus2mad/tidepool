@@ -120,6 +120,15 @@ export class Experience {
     this.books.delete(id);
   }
 
+  // Decisions clear each animal's gain on its own staggered clock. Include
+  // food between its last decision and death, even across a save / reload.
+  finish(c) {
+    const r = c.lesson;
+    r.gain += c.gain;
+    r.c = null;
+    c.lesson = null;
+  }
+
   // Called after all decisions and before any movement. Four groups
   // stagger observations. At most one reporter per family per sample
   // and at most six reports per species. Death ends an observation early,
@@ -128,7 +137,7 @@ export class Experience {
     const t = w.tick;
     for (const r of this.pending) {
       const b = this.books.get(r.species);
-      if (r.c) r.c.lesson = null;
+      if (r.c) this.finish(r.c);
       if (!b) continue;
       b.rows.push({ time: t, family: r.family, x: r.x, y: clamp(r.gain / (0.10 * r.cap)) });
       if (b.rows.length > LIMIT) b.rows.shift();
@@ -151,7 +160,8 @@ export class Experience {
       if (ids.length > BATCH) ids.sort((a, b) => rank(a, t) - rank(b, t));
       for (let i = 0; i < Math.min(ids.length, BATCH); i++) {
         const family = ids[i], c = families.get(family);
-        const r = { c, id: c.id, species, family, cap: c.cap, x: c.input.slice(), gain: 0 };
+        // Discard the part of this decision's income before the sample.
+        const r = { c, id: c.id, species, family, cap: c.cap, x: c.input.slice(), gain: 0 - c.gain };
         c.lesson = r;
         this.pending.push(r);
       }

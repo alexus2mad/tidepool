@@ -845,7 +845,7 @@ export class World {
     this.food = []; // meat and krill adrift: {x, y, e, alive, t: 2 meat, 3 krill}
     this.species = new Map();
     this.living = [];
-    this.experience = this.opts.collective ? new Experience() : null; // the species alive now, in the order they arose
+    this.experience = this.opts.collective ? new Experience() : null;
     this.events = [];
     this.eventSeq = 0;
     this.history = [];
@@ -1377,6 +1377,7 @@ export class World {
   }
 
   die(c, cause, killer = null) {
+    if (c.lesson) this.experience.finish(c);
     c.killer = killer;
     if (c.carrying >= 0) this.dropPebble(c);
     if (c.hunt) this.endHunt(c);
