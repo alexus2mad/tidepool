@@ -1,7 +1,7 @@
 // Optional second hidden layer. A slot is an inherited unit and its
 // wiring. Slots may be empty, and a child may lose the whole layer.
 // The original sensor -> hidden -> output paths are always available.
-import { N_HID, N_OUT } from './brain.js?v=202612262339';
+import { N_HID, N_OUT, outputWeight } from './brain.js?v=202612262339';
 import { gauss } from './rng.js?v=202612262339';
 
 export const MAX_UNITS = 4;
@@ -39,15 +39,33 @@ function initialWeight(u, v, bias, curve, gain) {
   return gain / Math.sqrt(energy / 4);
 }
 
+// A new branch can reuse one outgoing connection of its first source.
+// Sample by absolute weight at that source only. One fifth of mutations
+// try any destination, including silent paths. The two policies consume
+// exactly the same genetic draws, even if a has no outgoing connections.
+function destination(w, a, draw, graft) {
+  if (!graft) return (draw * N_OUT) | 0;
+  let total = 0;
+  for (let i = 0; i < N_OUT; i++) total += Math.abs(outputWeight(w, a, i));
+  if (!total) return (draw * N_OUT) | 0;
+  if (draw >= 0.8) return ((draw - 0.8) * 5 * N_OUT) | 0;
+  let r = draw * 1.25 * total;
+  for (let i = 0; i < N_OUT; i++) {
+    r -= Math.abs(outputWeight(w, a, i));
+    if (r < 0) return i;
+  }
+  return N_OUT - 1;
+}
+
 // The four fixed modes are experimental controls. In mixed populations
 // both properties are heritable, reversible and independent of age.
-export function growUnit(g, rng, mode = 'mixed') {
+export function growUnit(g, rng, mode = 'mixed', graft = false) {
   if (g.extra?.length === MAX_UNITS) return;
   const units = g.extra ??= [];
   let slot = index(rng, MAX_UNITS);
   while (units.some(e => e.slot === slot)) slot = (slot + 1) % MAX_UNITS;
   const a = index(rng, N_HID), b = other(rng, a);
-  const out = index(rng, N_OUT);
+  const out = destination(g.w, a, rng(), graft);
   const u = sign(rng) * (0.7 + rng()), v = sign(rng) * (0.7 + rng());
   const bias = rng() * 1.3 - 0.65;
   const curved = rng() < 0.5, delayed = rng() < 0.5;
@@ -81,7 +99,7 @@ export function mutateUnits(g, rng, rate, options) {
     }
     if (!g.extra.length) g.extra = undefined;
   }
-  if (rng() < options.circuits * rate) growUnit(g, rng, mode);
+  if (rng() < options.circuits * rate) growUnit(g, rng, mode, options.graft);
 }
 
 // Keep the original 1,373-weight DNA block unchanged. Extra units never

@@ -7,13 +7,14 @@ import { mulberry32 } from '../src/rng.js';
 import { probe } from '../src/probe.js';
 
 const plain = firstCellGenome(mulberry32(2));
+const reference = { ...OCEAN, circuits: 0, exploration: undefined, context: 0 };
 // A strictly neutral extra draw cannot reroll any ordinary trait.
 for (let seed = 1; seed <= 25; seed++) {
   const r1 = mulberry32(seed), r2 = mulberry32(seed);
   const parent = cloneGenome(plain);
   parent.explore = 0.25;
-  const a = mutate(plain, r1, 1, OCEAN);
-  const b = mutate(parent, r2, 1, { ...OCEAN, exploration: 0.25, circuits: 1 }, mulberry32(seed * 3));
+  const a = mutate(plain, r1, 1, reference);
+  const b = mutate(parent, r2, 1, { ...reference, exploration: 0.25, circuits: 1 }, mulberry32(seed * 3));
   assert.ok(b.extra);
   b.explore = b.extra = undefined;
   assert.deepEqual(a, b);
@@ -25,6 +26,25 @@ for (let seed = 1; seed <= 25; seed++) {
   assert.deepEqual(c, d);
   assert.equal(r1.getState(), r2.getState());
 }
+// A source can only copy its own existing path. Neither its polarity nor
+// the meaning of that particular output changes the selection odds.
+let grafts = 0;
+const wired = cloneGenome(plain);
+wired.w.fill(0);
+for (let h = 0; h < N_HID; h++) wired.w[outputBiasIndex(h % N_OUT) + 1 + h] = h % 2 ? -1 : 1;
+for (let i = 1; i <= 1000; i++) {
+  const g1 = cloneGenome(wired), g2 = cloneGenome(wired), silent = cloneGenome(wired);
+  silent.w.fill(0);
+  growUnit(g1, mulberry32(i), 'mixed', true);
+  growUnit(g2, mulberry32(i));
+  growUnit(silent, mulberry32(i), 'mixed', true);
+  assert.deepEqual(silent.extra, g2.extra);
+  const unit = g1.extra[0];
+  grafts += +(unit.out === unit.a % N_OUT);
+  assert.ok(unit.out >= 0 && unit.out < N_OUT);
+  assert.deepEqual({ ...unit, out: g2.extra[0].out }, g2.extra[0]);
+}
+assert.ok(grafts > 750 && grafts < 880, grafts);
 const rng = mulberry32(12);
 const fresh = () => new Float32Array(N_HID + MAX_UNITS);
 const x = new Float32Array(N_IN), out = new Float32Array(N_OUT);
