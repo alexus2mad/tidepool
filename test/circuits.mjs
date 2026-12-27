@@ -7,6 +7,24 @@ import { mulberry32 } from '../src/rng.js';
 import { probe } from '../src/probe.js';
 
 const plain = firstCellGenome(mulberry32(2));
+// A strictly neutral extra draw cannot reroll any ordinary trait.
+for (let seed = 1; seed <= 25; seed++) {
+  const r1 = mulberry32(seed), r2 = mulberry32(seed);
+  const parent = cloneGenome(plain);
+  parent.explore = 0.25;
+  const a = mutate(plain, r1, 1, OCEAN);
+  const b = mutate(parent, r2, 1, { ...OCEAN, exploration: 0.25, circuits: 1 }, mulberry32(seed * 3));
+  assert.ok(b.extra);
+  b.explore = b.extra = undefined;
+  assert.deepEqual(a, b);
+  assert.equal(r1.getState(), r2.getState());
+  growUnit(parent, mulberry32(seed + 1));
+  const c = crossover(a, plain, r1);
+  const d = crossover(a, parent, r2, 'blocks', mulberry32(seed * 3));
+  d.explore = d.extra = undefined;
+  assert.deepEqual(c, d);
+  assert.equal(r1.getState(), r2.getState());
+}
 const rng = mulberry32(12);
 const fresh = () => new Float32Array(N_HID + MAX_UNITS);
 const x = new Float32Array(N_IN), out = new Float32Array(N_OUT);

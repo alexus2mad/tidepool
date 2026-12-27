@@ -485,7 +485,7 @@ export function cloneGenome(g) {
   return { w: new Float32Array(g.w), size: g.size, sense: g.sense, diet: g.diet, osc: g.osc, sexual: g.sexual, imm: g.imm, tOpt: g.tOpt, tWidth: g.tWidth, tox: g.tox, learn: g.learn, explore: g.explore, extra: cloneUnits(g.extra), poison: g.poison ?? 0, armour: g.armour ?? 0, grow: g.grow ?? 0.04, eyes: g.eyes ?? 0, mouth: g.mouth ?? 0.5, gift: g.gift ?? 0, leak: g.leak ? Float32Array.from(g.leak) : new Float32Array(N_HID) };
 }
 
-export function mutate(g, rng, rate, variation = {}) {
+export function mutate(g, rng, rate, variation = {}, neural = rng) {
   const c = cloneGenome(g);
   const w = c.w;
   // A lower point scale keeps more of a working circuit intact between
@@ -497,7 +497,7 @@ export function mutate(g, rng, rate, variation = {}) {
     else if (rng() < 0.002 * point) w[i] = gauss(rng) * 0.8;
   }
   if (variation.branching && rng() < variation.branching * rate) {
-    if (variation.context && rng() < variation.context) splitCircuit(c, rng, false, true);
+    if (variation.context && neural() < variation.context) splitCircuit(c, neural, false, true);
     else branchSense(w, rng);
   }
   if (variation.splitCircuit && rng() < variation.splitCircuit * rate) splitCircuit(c, rng);
@@ -517,7 +517,7 @@ export function mutate(g, rng, rate, variation = {}) {
   // are separate heritable traits. An older ocean consumes no extra draws.
   if (variation.exploration != null) {
     c.explore ??= variation.exploration;
-    if (rng() < 0.15 * rate) c.explore = clamp(c.explore + gauss(rng) * 0.06, 0, 1);
+    if (neural() < 0.15 * rate) c.explore = clamp(c.explore + gauss(neural) * 0.06, 0, 1);
   }
   if (rng() < 0.2 * rate) c.poison = clamp(c.poison + gauss(rng) * 0.05, 0, 1);
   if (rng() < 0.2 * rate) c.armour = clamp(c.armour + gauss(rng) * 0.05, 0, 1);
@@ -532,14 +532,14 @@ export function mutate(g, rng, rate, variation = {}) {
     const k = ((rng() * 4) | 0) * 2;
     c.imm = (c.imm & ~(3 << k)) | (((rng() * 4) | 0) << k);
   }
-  if (variation.circuits && rate > 0) mutateUnits(c, rng, rate, variation);
+  if (variation.circuits && rate > 0) mutateUnits(c, neural, rate, variation);
   return c;
 }
 
 // Sexual offspring: each hidden neuron (with its incoming and outgoing
 // weights) comes whole from one parent, so working circuits stay intact;
 // each body trait and each immune locus also comes from one parent or the other.
-export function crossover(a, b, rng, mode = 'blocks') {
+export function crossover(a, b, rng, mode = 'blocks', neural = rng) {
   const w = new Float32Array(N_WEIGHTS);
   const aw = a.w, bw = b.w;
   let pick = null;
@@ -570,8 +570,9 @@ export function crossover(a, b, rng, mode = 'blocks') {
     tWidth: either(a.tWidth, b.tWidth),
     tox: either(a.tox, b.tox),
     learn: either(a.learn, b.learn),
-    extra: inheritUnits(a.extra, b.extra, rng),
-    explore: a.explore == null && b.explore == null ? undefined : either(a.explore ?? a.learn, b.explore ?? b.learn),
+    extra: inheritUnits(a.extra, b.extra, neural),
+    explore: a.explore == null && b.explore == null ? undefined :
+      (neural() < 0.5 ? a.explore ?? a.learn : b.explore ?? b.learn),
     poison: either(a.poison ?? 0, b.poison ?? 0),
     armour: either(a.armour ?? 0, b.armour ?? 0),
     grow: either(a.grow ?? 0.04, b.grow ?? 0.04),
@@ -1234,8 +1235,12 @@ export class World {
     // harsh water is mutagenic: the young of stressed parents mutate more
     const exposure = this.opts.environment ? Math.min(1.5, p.toxHere * (1 - 0.5 * p.genome.tox) + p.heatStress * 1.5) : 0;
     const rate = this.opts.mutation * (1 + STRESS_MUTAGEN * exposure);
-    const parent = mate ? crossover(p.genome, mate.genome, this.rng, this.opts.inherit) : p.genome;
-    const g = mutate(parent, this.rng, rate, this.opts);
+    // Extra genetic draws must not reroll a sibling's body, the weather
+    // or a hunt. One private stream per unique birth (shared by twins).
+    const neural = this.opts.circuits || this.opts.exploration != null || this.opts.context
+      ? mulberry32(this.seed ^ Math.imul(this.nextId, 0x9e3779b1) ^ 0x4a5b39d1) : this.rng;
+    const parent = mate ? crossover(p.genome, mate.genome, this.rng, this.opts.inherit, neural) : p.genome;
+    const g = mutate(parent, this.rng, rate, this.opts, neural);
     if (this.opts.leaps > 0 && this.rng() < this.opts.leaps) {
       // a leap: a whole new way of feeding at once (most fail; now and then one founds a guild)
       if (this.rng() < 0.5) g.diet = this.rng();
