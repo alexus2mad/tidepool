@@ -52,6 +52,9 @@ c.age = 3;
 c.input = input(0);
 assert.ok(evidence(c, 2).gain < 0);
 assert.equal(b.mass, 0);
+const individual = { model: null, mass: 0, ear: 4 };
+assert.equal(evidence({ ...c, shared: individual }, 2).value,
+  ownForecast(c.intake, c.cap, 0.04));
 assert.deepEqual(b.model, good);
 c.genome.attune = 0;
 assert.ok(evidence(c, 2).gain === 0);

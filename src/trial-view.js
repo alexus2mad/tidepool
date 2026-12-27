@@ -91,14 +91,14 @@ export function showTrial(subject, resume) {
     const donor = subject[family.value];
     const units = donor.genome.extra;
     const slow = units?.some(e => e.slow);
-    for (const value of ['layer', 'slow', 'experience']) {
+    for (const value of ['layer', 'slow', 'experience', 'personal']) {
       const option = cue.querySelector('[value="' + value + '"]');
-      option.hidden = option.disabled = value === 'experience' ? !donor.lesson :
+      option.hidden = option.disabled = (value === 'experience' || value === 'personal') ? !donor.lesson :
         value === 'layer' ? !units : !slow;
       if (cue.value === value && option.disabled) cue.value = 'kin';
     }
     $('trialLayerHelp').hidden = !subject.layer && !units;
-    const memory = cue.value === 'experience';
+    const memory = cue.value === 'experience' || cue.value === 'personal';
     $('trialMemoryHelp').hidden = !memory;
     figures[0].querySelector('figcaption').textContent = memory ? 'With species memory' : 'Inherited brain';
     $('trialSubject').title = $('trialSubject').textContent = donor.name + ' · Gen ' + donor.gen;
@@ -129,7 +129,7 @@ export function showTrial(subject, resume) {
   family.onchange = () => {
     hunters.checked = true;
     cue.value = family.value === 'escape' ? 'duel' : family.value === 'layer' ? 'layer' :
-      family.value === 'student' ? 'experience' : 'kin';
+      family.value === 'student' ? 'personal' : 'kin';
     start(!paused);
   };
   $('trialNew').onclick = () => { position++; start(!paused); };

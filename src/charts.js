@@ -232,7 +232,8 @@ export function drawBrain(canvas, c, hue) {
   // inputs are drawn in groups (food, peer, threat, prey, self, kin, mate & body)
   const gap = 7;
   const inY = new Float32Array(N_IN);
-  const step = (h - 16 - gap * (INPUT_GROUPS.length - 1)) / N_IN;
+  const reads = c.samples && c.genome.ear != null;
+  const step = (h - 16 - (reads ? 16 : 0) - gap * (INPUT_GROUPS.length - 1)) / N_IN;
   {
     let i = 0;
     let y = 8 + step / 2;
@@ -313,6 +314,20 @@ export function drawBrain(canvas, c, hue) {
       ctx.fillText(INPUT_GROUP_NAMES[g], colX[0] - 10, (y0 + y1) / 2);
       i += n;
     });
+  }
+  if (reads) {
+    const y = h - 10;
+    ctx.fillStyle = 'rgba(200,230,240,0.85)';
+    ctx.textAlign = 'right';
+    ctx.fillText('forecast', left - 10, y);
+    ctx.strokeStyle = act(c.estimate);
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(left, y);
+    ctx.lineTo(colX[1], ys(N_HID, c.genome.ear));
+    ctx.stroke();
+    ctx.lineWidth = 1;
+    node(left, y, c.estimate, 3.4);
   }
   if (extra) {
     // These paths supplement the direct connections. Keep even quiet

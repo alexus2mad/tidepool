@@ -40,7 +40,8 @@ export function evidence(c, every) {
   const rate = 0.02 * Math.min(c.age, every);
   m.mass += (1 - m.mass) * rate;
   const own = ownForecast(c.intake, c.cap, m.mass);
-  const prior = forecast(m.model, c.input[IN.dense]);
+  // A trial can leave the link wired but supply only personal evidence.
+  const prior = m.model ? forecast(m.model, c.input[IN.dense]) : own;
   m.value = 0.5 * (own + prior);
   m.gain = c.genome.attune * (2 * m.value - 1);
   return m;

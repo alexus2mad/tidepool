@@ -523,7 +523,8 @@ export class SimHost {
         mate: c.seeking > 0 && c.seeMate && c.seeMate.alive ? [c.seeMate.x, c.seeMate.y] : null,
       },
       shift: w.learnedShift(c),
-      samples: c.shared?.model.n ?? 0,
+      samples: c.shared?.model?.n ?? 0,
+      estimate: c.shared?.gain ?? 0,
     };
     if (this.selGenome !== g) {
       this.selGenome = g;

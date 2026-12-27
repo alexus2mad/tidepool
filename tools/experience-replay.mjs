@@ -7,7 +7,7 @@ import os from 'node:os';
 import { gunzipSync } from 'node:zlib';
 import { pathToFileURL } from 'node:url';
 import { World } from '../src/sim.js';
-import { fitExperience, ownForecast } from '../src/experience.js';
+import { fitExperience } from '../src/experience.js';
 import { mulberry32 } from '../src/rng.js';
 
 const CONDITIONS = ['live', 'constant', 'old', 'foreign', 'shuffled', 'individual'];
@@ -65,14 +65,6 @@ export function compare(save, {
         r.fed += c.gain;
         r.hurt += c.pain;
       }
-      if (r.key === 'individual' && c.shared) {
-        // Replace the species estimate with the same personal evidence
-        // the learner will have after the current interval is flushed.
-        const m = c.shared, dt = every ?? 1;
-        const mean = c.intake + (c.gain / dt - c.intake) * 0.02 * dt;
-        const mass = m.mass + (1 - m.mass) * 0.02 * Math.min(c.age, dt);
-        m.model.base = ownForecast(mean, c.cap, mass);
-      }
     }
     decide.call(this, c, every);
   };
@@ -81,7 +73,7 @@ export function compare(save, {
     const m = c.shared?.model;
     if (!m || key === 'live') return m;
     if (key === 'constant') return null;
-    if (key === 'individual') return { base: 0, slope: 0, n: m.n };
+    if (key === 'individual') return null;
     if (key === 'fixed') return { base: fixed[0], slope: fixed[1], n: m.n };
     if (key === 'flat') {
       const a = w.experience.books.get(c.species).rows;
@@ -143,7 +135,7 @@ export function compare(save, {
       row.sensitive += +!!c.genome.attune;
       row.readers += +!!c.shared;
       if (c.shared) {
-        if (teachers) c.shared.model = key === 'individual' ? { ...teachers } : teachers;
+        if (teachers || key === 'individual') c.shared.model = teachers;
         else c.shared = null;
       }
       labels.set(c.id, { row, family, depth: 0 });

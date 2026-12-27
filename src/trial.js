@@ -86,14 +86,14 @@ export class Trial {
           if (mute === 'layer') e.weight = 0;
           else e.slow = false;
         }
-      } else if (mute && mute !== 'experience') muteCue(g.w, mute);
+      } else if (mute && mute !== 'experience' && mute !== 'personal') muteCue(g.w, mute);
       else if (rotate) rotateKin(g.w, rngAngle(offset));
       const c = w.spawnCreature(g, {
         species: sp, x: w.W / 2 + 100 * (rng() - 0.5), y: w.H / 2 + 100 * (rng() - 0.5),
         angle: rngAngle(rng),
       });
       if (lesson && mute !== 'experience') {
-        c.shared = newLesson(lesson, g);
+        c.shared = newLesson(mute === 'personal' ? null : lesson, g);
       }
       this.prey.push(c);
     }
