@@ -6,6 +6,7 @@ import { gauss } from './rng.js?v=202612262339';
 
 export const MAX_UNITS = 4;
 export const UNIT_COST = 0.00015;
+export const UNIT_LOSS = 0.035;
 const bounded = (x, m) => Math.max(-m, Math.min(m, x));
 const index = (rng, n) => (rng() * n) | 0;
 const sign = rng => rng() < 0.5 ? -1 : 1;
@@ -81,7 +82,7 @@ export function mutateUnits(g, rng, rate, options) {
   if (g.extra) {
     for (let i = g.extra.length - 1; i >= 0; i--) {
       const e = g.extra[i];
-      if (rng() < 0.035 * rate) {
+      if (rng() < UNIT_LOSS * rate) {
         g.extra.splice(i, 1);
         continue;
       }

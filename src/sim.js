@@ -487,6 +487,13 @@ export function cloneGenome(g) {
   return { w: new Float32Array(g.w), size: g.size, sense: g.sense, diet: g.diet, osc: g.osc, sexual: g.sexual, imm: g.imm, tOpt: g.tOpt, tWidth: g.tWidth, tox: g.tox, learn: g.learn, explore: g.explore, attune: g.attune, ear: g.ear, extra: cloneUnits(g.extra), poison: g.poison ?? 0, armour: g.armour ?? 0, grow: g.grow ?? 0.04, eyes: g.eyes ?? 0, mouth: g.mouth ?? 0.5, gift: g.gift ?? 0, leak: g.leak ? Float32Array.from(g.leak) : new Float32Array(N_HID) };
 }
 
+// The pedigree audit needs the same exposure as the real litter, taken
+// before either parent invests energy in it.
+export function mutationRate(p, opts) {
+  const exposure = opts.environment ? Math.min(1.5, p.toxHere * (1 - 0.5 * p.genome.tox) + p.heatStress * 1.5) : 0;
+  return opts.mutation * (1 + STRESS_MUTAGEN * exposure);
+}
+
 export function mutate(g, rng, rate, variation = {}, neural = rng) {
   const c = cloneGenome(g);
   const w = c.w;
@@ -1272,8 +1279,7 @@ export class World {
   // One parent splits alone, or (with a mate) bears a recombinant child.
   reproduce(p, mate = null) {
     // harsh water is mutagenic: the young of stressed parents mutate more
-    const exposure = this.opts.environment ? Math.min(1.5, p.toxHere * (1 - 0.5 * p.genome.tox) + p.heatStress * 1.5) : 0;
-    const rate = this.opts.mutation * (1 + STRESS_MUTAGEN * exposure);
+    const rate = mutationRate(p, this.opts);
     // Extra genetic draws must not reroll a sibling's body, the weather
     // or a hunt. One private stream per unique birth (shared by twins).
     const neural = this.opts.circuits || this.opts.exploration != null || this.opts.context || this.opts.collective
