@@ -46,18 +46,30 @@ export function muteCue(w, cue = 'kin') {
   }
 }
 
+// Match exploration by swimmer and decision time. A missing swimmer in
+// one tank must not shift the other swimmers' exploratory noise.
+class PracticeTank extends World {
+  decide(c, every) {
+    const noise = mulberry32(this.seed ^ Math.imul(this.tick, 0x9e3779b1) ^ Math.imul(c.id, 0x74219e71));
+    super.decide(c, every, noise);
+  }
+}
+
 export class Trial {
   constructor(genome, seed, { rotate = false, mute = null, hunters = 2, confusion = true, drafting = true,
-    loom = false, lateral = 0, visualLock = 0, lesson = null, collective = false } = {}) {
-    const w = this.world = new World(seed, {
+    loom = false, lateral = 0, visualLock = 0, lesson = null, collective = false, plastic = null } = {}) {
+    const Tank = plastic ? PracticeTank : World;
+    const w = this.world = new Tank(seed, {
       ...SCENARIOS.nursery.opts, width: 900, height: 600, basin: true,
       origin: 'soup', initialPop: 0, environment: false, parasites: false,
-      learning: false, plagues: false, whaleFalls: false, mateMood: 2,
+      ...plastic, learning: !!plastic, credit: mute === 'freeze' ? 0 : plastic?.credit,
+      plagues: false, whaleFalls: false, mateMood: 2,
       confusion, drafting, loom, lateral, visualLock,
     }, { empty: true });
     w.tick = 270; // daylight throughout
     w.fields.P.fill(w.opts.inlet * w.opts.fertility);
     this.foraging = !!lesson;
+    this.practice = !!plastic;
     if (lesson) {
       // A common food gradient, with food for all three plant guilds.
       // No new teaching samples, births or learned weights in the trial.
@@ -86,7 +98,7 @@ export class Trial {
           if (mute === 'layer') e.weight = 0;
           else e.slow = false;
         }
-      } else if (mute && mute !== 'experience' && mute !== 'personal') muteCue(g.w, mute);
+      } else if (mute && mute !== 'experience' && mute !== 'personal' && mute !== 'freeze') muteCue(g.w, mute);
       else if (rotate) rotateKin(g.w, rngAngle(offset));
       const c = w.spawnCreature(g, {
         species: sp, x: w.W / 2 + 100 * (rng() - 0.5), y: w.H / 2 + 100 * (rng() - 0.5),

@@ -1292,6 +1292,11 @@ dialog::backdrop {
 .row.wrap {
   flex-wrap: wrap;
 }
+.lab-links button {
+  flex: 1 1 130px;
+  min-height: 44px;
+  white-space: normal;
+}
 .row input {
   flex: 1;
   min-width: 0;

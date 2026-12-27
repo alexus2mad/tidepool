@@ -30,6 +30,7 @@ const SAVE_MS = 20000;
 // Opening an experiment link must never replace the viewer's regular sea.
 export function saveSlot(scenario) {
   if (scenario === 'learning') return 'learning1';
+  if (scenario === 'shared') return 'shared1';
   if (scenario === 'nursery') return 'nursery1';
   if (scenario === 'estuary') return 'estuary1';
   return 'sea2';
@@ -127,7 +128,12 @@ export class SimHost {
           // First eligible carrier in birth order, without ranking its response.
           const carrier = pool.reduce((a, b) => b.genome.extra && (!a || b.id < a.id) ? b : a, null);
           const student = w.experience && pool.reduce((a, b) => b.shared && (!a || b.id < a.id) ? b : a, null);
+          const { learning, credit, centered, learningCap, persistence, efference } = w.opts;
+          const plastic = learning && centered && credit ? { credit, centered, learningCap, persistence, efference } : null;
+          const learner = plastic && pool.reduce((a, b) =>
+            b.genome.learn > 0.005 && (!a || b.id < a.id) ? b : a, null);
           this.post({ type: 'trial', seed: w.seed, kin: c && family(w, c), escape: escape && family(w, escape),
+            learner: learner && family(w, learner), plastic,
             student: student && family(w, student), collective: w.opts.collective,
             selected, layer: carrier && family(w, carrier), last: this.schoolDonor, loom: !!w.opts.loom, lateral: w.opts.lateral,
             visualLock: w.opts.visualLock });

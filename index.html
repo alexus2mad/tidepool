@@ -170,6 +170,7 @@
         <option value="kin">Motion response</option>
         <option value="escape">Threat response</option>
         <option value="selected">Following</option>
+        <option value="learner">Lifetime learning</option>
         <option value="layer">Second layer</option>
         <option value="student">Species memory</option>
         <option value="last">Last school</option>
@@ -192,6 +193,7 @@
             <option value="threat">No threat direction</option>
             <option value="duel">Duel · no threat cues</option>
             <option value="rotate">Rotated group directions</option>
+            <option value="freeze">Freeze learning</option>
             <option value="layer">Silence second layer</option>
             <option value="slow">No second-layer delay</option>
             <option value="personal">Personal only</option>
@@ -211,6 +213,7 @@
       <summary>How the test works</summary>
       <p>Motion and Threat pick the strongest turns in a probe. Following tests the prey you follow. Last school keeps one ungifted swimmer from a sighting until you change seas or reload.</p>
       <p id="trialLayerHelp">Second layer picks the earliest-born eligible carrier. Silence its added neurons or remove their delay. Both tanks use inherited weights and pay the same upkeep.</p>
+      <p id="trialLearnHelp" hidden>Both groups start with the same instincts and try the same random movements. Only the first can update its weights after food or pain. Food is averaged over all 16, including any that died.</p>
       <p id="trialMemoryHelp" hidden>The first group combines its own meals with what its species learned. Personal only keeps the same connection. Silence forecast switches it off. Green shows food. The average includes swimmers that died.</p>
       <p>A duel pairs one prey with one hunter. The second prey loses the hunter’s direction, distance and closing speed but can still see a neighbour. New positions alternates the side of approach.</p>
       <p>Other trials start with 16 copies in matching positions. The second tank can hide the direction of nearby movement, the position of kin, or both. Rotation shifts both cues by a fixed random angle for each swimmer.</p>
@@ -232,7 +235,10 @@
           <button type="button" id="seedGo" class="on">Start this world</button>
         </div>
         <div class="saved" id="saved"></div>
-        <button type="button" id="returnSea" hidden>Return to regular sea</button>
+        <div class="row wrap lab-links">
+          <button type="button" id="returnSea" hidden>Return to regular sea</button>
+          <button type="button" id="switchLab" hidden></button>
+        </div>
       </section>
       <section>
         <h3>The water</h3>

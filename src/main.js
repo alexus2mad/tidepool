@@ -161,7 +161,15 @@ function onReady(m) {
   seekingSchool = false;
   $('nursery').hidden = m.opts.origin !== 'nursery' && !m.opts.freeResponses;
   $('tidalStock').hidden = !m.opts.tides;
-  $('returnSea').hidden = m.opts.origin !== 'nursery' && m.opts.scenario !== 'learning';
+  const lab = m.opts.scenario === 'learning' || m.opts.scenario === 'shared';
+  $('returnSea').hidden = m.opts.origin !== 'nursery' && !lab;
+  $('switchLab').hidden = !lab;
+  if (lab) {
+    const next = m.opts.scenario === 'learning' ? 'shared' : 'learning';
+    $('switchLab').dataset.next = next;
+    $('switchLab').textContent = 'Open ' + SCENARIOS[next].name;
+    $('switchLab').title = SCENARIOS[next].blurb + ' Each experiment has its own save.';
+  }
   $('saved').textContent = '';
   showSchoolChoice();
   seedName = m.seedName;
@@ -733,6 +741,7 @@ $('clearReefs').addEventListener('click', () => {
 // New world: pick a scenario
 const menu = $('scenarioMenu');
 menu.innerHTML = Object.entries(SCENARIOS)
+  .filter(([, sc]) => !sc.labOnly)
   .map(([k, sc]) => `<button type="button" role="menuitem" data-scenario="${k}"><b>${sc.name}</b><span>${sc.blurb}</span></button>`)
   .join('');
 menu.addEventListener('click', (e) => {
@@ -749,13 +758,15 @@ function openWorld() {
   $('worldDialog').showModal();
 }
 $('worldName').addEventListener('click', openWorld);
-$('returnSea').addEventListener('click', () => {
+function resumeSea(scenario) {
   $('worldDialog').close();
   select(null);
   listHover = false;
   pendingFollow = null;
-  engine.send({ type: 'init', fallbackName: randomSeedName() });
-});
+  engine.send({ type: 'init', scenario, fallbackName: randomSeedName() });
+}
+$('returnSea').addEventListener('click', () => resumeSea('open'));
+$('switchLab').addEventListener('click', () => resumeSea($('switchLab').dataset.next));
 const startSeed = () => {
   const v = $('seed').value.trim();
   if (!v) return;

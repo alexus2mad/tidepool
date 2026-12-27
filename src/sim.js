@@ -691,13 +691,24 @@ const NURSERY = {
   kelp: 2, bushes: 4, pebbles: 64, vents: 2, plumes: 1, geysers: 1,
   fertility: 1.6, inlet: 1.5, upwellings: 5, minPop: 0, krill: false,
 };
+// Learning and its species-wide variant differ by one condition. Neither
+// replaces the viewer's regular sea or changes the rules of an old save.
+const LEARNING = {
+  ...OCEAN, exploration: 0.15, credit: 30, learningCap: 0.05,
+  centered: true, circuits: 0.025, context: 0,
+};
 export const SCENARIOS = {
   open: { name: 'Open ocean', blurb: 'One cell by a vent. Everything else evolves.', opts: OCEAN },
   learning: {
     name: 'Learning ocean',
-    blurb: 'Extra neurons can evolve. Young may learn from their species.',
-    opts: { ...OCEAN, exploration: 0.15, credit: 30, learningCap: 0.05, centered: true,
-      circuits: 0.025, context: 0.2, collective: true },
+    blurb: 'Evolve a second layer and test how a family learns.',
+    opts: LEARNING,
+  },
+  shared: {
+    name: 'Species memory',
+    blurb: 'Young may use a food forecast fitted to their species’ meals.',
+    labOnly: true,
+    opts: { ...LEARNING, collective: true },
   },
   nursery: {
     name: 'Nursery',
@@ -2837,7 +2848,7 @@ export class World {
 
   // The lab and the ocean use the same decision, exploration and learning
   // code. Outcomes belong to the previous decision, never the next one.
-  decide(c, every = 1) {
+  decide(c, every = 1, noise = this.rng) {
     const start = !c.trace;
     if (c.lesson) c.lesson.gain += c.gain;
     if (this.opts.learning && c.genome.learn > 0.005) this.learn(c, every);
@@ -2869,7 +2880,7 @@ export class World {
       const rho = this.opts.persistence, feedback = this.opts.efference;
       const scale = rho && !start ? Math.sqrt(1 - rho * rho) : 1;
       for (const o of LEARN_OUTS) {
-        let xi = GAUSS_TABLE[(this.rng() * 1024) | 0] * sd;
+        let xi = GAUSS_TABLE[(noise() * 1024) | 0] * sd;
         // Correlated exploration changes course over several decisions
         // at the same marginal variance and with the same random draws.
         if (rho) {
