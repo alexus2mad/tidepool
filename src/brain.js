@@ -203,7 +203,7 @@ function combine(extra, hid, temporal) {
   }
 }
 
-export function think(w, input, hid, out, leak, wT, extra) {
+export function think(w, input, hid, out, leak, wT, extra, lesson) {
   if (wT && N_HID === 16 && wT.length >= TRANSPOSE_SIZE) {
     // (sixteen running sums kept in locals: about a third faster than an array)
     let a0 = 0, a1 = 0, a2 = 0, a3 = 0, a4 = 0, a5 = 0, a6 = 0, a7 = 0, a8 = 0, a9 = 0, a10 = 0, a11 = 0, a12 = 0, a13 = 0, a14 = 0, a15 = 0;
@@ -264,6 +264,9 @@ export function think(w, input, hid, out, leak, wT, extra) {
       ACC[h] = s;
     }
   }
+  // One inherited connection can bring a forecast into a hidden neuron.
+  // Direction, sign and all downstream connections belong to the genome.
+  if (lesson) ACC[lesson.ear] += lesson.gain;
   for (let h = 0; h < N_HID; h++) {
     const a = Math.tanh(ACC[h]);
     const l = leak ? leak[h] : 0;

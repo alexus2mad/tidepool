@@ -4,6 +4,7 @@ import { World, cloneGenome, firstCellGenome, SCENARIOS } from './sim.js?v=20261
 import { IN, N_HID, N_IN } from './brain.js?v=202612262339';
 import { mulberry32 } from './rng.js?v=202612262339';
 import { SchoolMeter } from './schools.js?v=202612262339';
+import { lesson as newLesson } from './experience.js?v=202612262339';
 import { probe } from './probe.js?v=202612262339';
 
 export const TRIAL_TICKS = 360;
@@ -92,7 +93,7 @@ export class Trial {
         angle: rngAngle(rng),
       });
       if (lesson && mute !== 'experience') {
-        c.shared = { model: lesson, average: null, value: 0, gain: 0 };
+        c.shared = newLesson(lesson, g);
       }
       this.prey.push(c);
     }

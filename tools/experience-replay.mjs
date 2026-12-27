@@ -7,10 +7,13 @@ import os from 'node:os';
 import { gunzipSync } from 'node:zlib';
 import { pathToFileURL } from 'node:url';
 import { World } from '../src/sim.js';
-import { fitExperience } from '../src/experience.js';
+import { fitExperience, ownForecast } from '../src/experience.js';
 import { mulberry32 } from '../src/rng.js';
 
 const CONDITIONS = ['live', 'constant', 'old', 'foreign', 'shuffled', 'individual'];
+// 'constant' holds the learned input at zero. 'flat' keeps the mean
+// species estimate. 'fixed' takes a calibration from independent seas.
+const ARMS = [...CONDITIONS, 'flat', 'fixed'];
 const shuffle = (values, rng) => {
   for (let i = values.length - 1; i > 0; i--) {
     const j = (rng() * (i + 1)) | 0;
@@ -34,11 +37,13 @@ export function aggregate(rows, conditions = CONDITIONS) {
 }
 
 export function compare(save, {
-  salt = 0x727a2, warmup = 1800, enrol = 2000, follow = 3000, conditions = CONDITIONS,
+  salt = 0x727a2, warmup = 1800, enrol = 2000, follow = 3000, conditions = CONDITIONS, fixed = null,
 } = {}) {
   if (!conditions.length || new Set(conditions).size !== conditions.length ||
-      !conditions.every(k => CONDITIONS.includes(k)) || ![warmup, enrol, follow].every(Number.isSafeInteger) ||
+      !conditions.every(k => ARMS.includes(k)) || ![warmup, enrol, follow].every(Number.isSafeInteger) ||
       warmup < 0 || enrol < 1 || follow < 150) throw new RangeError('Invalid assignment or time window');
+  if (conditions.includes('fixed') && !(Array.isArray(fixed) && fixed.length === 2 && fixed.every(Number.isFinite)))
+    throw new RangeError('Supply fixed coefficients from independent seas');
   const w = World.deserialize(structuredClone(save));
   if (!w.experience) throw new Error('A sea with shared experience is required');
   const start = w.tick;
@@ -60,8 +65,14 @@ export function compare(save, {
         r.fed += c.gain;
         r.hurt += c.pain;
       }
-      if (r.key === 'individual' && c.shared)
-        c.shared.model.base = Math.min(1, c.intake * 24 / (0.1 * c.cap));
+      if (r.key === 'individual' && c.shared) {
+        // Replace the species estimate with the same personal evidence
+        // the learner will have after the current interval is flushed.
+        const m = c.shared, dt = every ?? 1;
+        const mean = c.intake + (c.gain / dt - c.intake) * 0.02 * dt;
+        const mass = m.mass + (1 - m.mass) * 0.02 * Math.min(c.age, dt);
+        m.model.base = ownForecast(mean, c.cap, mass);
+      }
     }
     decide.call(this, c, every);
   };
@@ -69,7 +80,13 @@ export function compare(save, {
   function intervention(key, c, rng) {
     const m = c.shared?.model;
     if (!m || key === 'live') return m;
-    if (key === 'constant' || key === 'individual') return { base: 0, pick: [], weights: [], n: m.n };
+    if (key === 'constant') return null;
+    if (key === 'individual') return { base: 0, slope: 0, n: m.n };
+    if (key === 'fixed') return { base: fixed[0], slope: fixed[1], n: m.n };
+    if (key === 'flat') {
+      const a = w.experience.books.get(c.species).rows;
+      return { base: a.reduce((s, r) => s + r.y, 0) / a.length, slope: 0, n: a.length };
+    }
     if (key === 'old') return old.get(c.species);
     if (key === 'shuffled') {
       const a = w.experience.books.get(c.species).rows;
@@ -113,10 +130,13 @@ export function compare(save, {
     }
     if (w.tick > closed) return;
     const sample = children[0], species = sample.species;
-    if (!blocks.get(species)?.length) blocks.set(species, shuffle(conditions.slice(), rng));
-    const key = blocks.get(species).pop();
+    // Block on pre-assignment covariates. Do not let unexposed litters
+    // or a different clutch size displace a control in a reader block.
+    const block = species + '/' + children.length + '/' + !!sample.shared;
+    if (!blocks.get(block)?.length) blocks.set(block, shuffle(conditions.slice(), rng));
+    const key = blocks.get(block).pop();
     const teachers = intervention(key, sample, mulberry32(salt ^ sample.id ^ w.seed));
-    const row = { t: w.tick, species, key, n: children.length, readers: 0, sensitive: 0, fed: 0, food: 0,
+    const row = { t: w.tick, species, key, offered: !!teachers, n: children.length, readers: 0, sensitive: 0, fed: 0, food: 0,
       hurt: 0, alive: 0, firstBirth: 0, offspring: 0, grandchildren: 0, descendants: 0, liveGrandchildren: 0 };
     const family = [];
     for (const c of children) {
@@ -154,7 +174,7 @@ export function compare(save, {
     }
     finish.delete(w.tick);
   }
-  return { seed: w.seed, start, warmup, enrol, follow, salt, conditions,
+  return { seed: w.seed, start, warmup, enrol, follow, salt, conditions, fixed,
     totals: aggregate(rows, conditions), exposed: aggregate(rows.filter(r => r.readers), conditions), rows };
 }
 

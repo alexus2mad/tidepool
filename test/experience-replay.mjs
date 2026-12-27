@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { World, firstCellGenome, cloneGenome } from '../src/sim.js';
 import { mulberry32 } from '../src/rng.js';
-import { N_IN } from '../src/brain.js';
 import { compare } from '../tools/experience-replay.mjs';
 
 const rng = mulberry32(347);
@@ -10,7 +9,7 @@ const w = new World(9, { origin: 'soup', initialPop: 0, minPop: 0, width: 600,
   leaps: 0, gifts: false, collective: true, brood: 2, batch: 0 });
 for (let index = 0; index < 3; index++) {
   const g = firstCellGenome(rng);
-  if (index !== 2) g.attune = 0.5;
+  if (index !== 2) { g.attune = 0.5; g.ear = 1; }
   const species = w.newSpecies(g, null, index * 105);
   for (let i = 0; i < 6; i++) {
     const c = w.spawnCreature(cloneGenome(g), { x: 60 + i * 80, y: 100 + index * 80,
@@ -18,8 +17,7 @@ for (let index = 0; index < 3; index++) {
     c.energy = c.cap;
   }
   w.experience.books.set(species.id, { rows: Array.from({ length: 32 }, (_, i) => {
-    const x = new Float32Array(N_IN);
-    x[0] = i % 2 ? 1 : -1;
+    const x = i % 2;
     return { time: w.tick, x, y: (i + index) % 2, family: i % 3 };
   }) });
 }
@@ -39,6 +37,10 @@ for (const key of r.conditions) {
   assert.ok(t.alive <= 6 && t.firstBirth <= 6 && t.fed >= 0 && t.hurt >= 0);
   assert.ok(t.liveGrandchildren <= t.grandchildren);
 }
+assert.throws(() => compare(save, { conditions: ['fixed'] }), RangeError);
+const paired = compare(save, { ...opts, conditions: ['fixed', 'flat', 'constant'], fixed: [0.03, 0.67] });
+assert.equal(paired.exposed.fixed.litters, 4);
+assert.ok(paired.rows.every(r => r.offered === (!!r.readers && r.key !== 'constant')));
 assert.throws(() => compare(save, { conditions: ['foo'] }), RangeError);
 assert.throws(() => compare(save, { follow: 0 }), RangeError);
 assert.throws(() => compare(save, { conditions: ['old', 'old'] }), RangeError);

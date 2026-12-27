@@ -8,8 +8,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { gunzipSync } from 'node:zlib';
-import { IN, N_IN } from '../src/brain.js';
-import { Experience, WINDOW, fitExperience, forecast as predict } from '../src/experience.js';
+import { IN } from '../src/brain.js';
+import { Experience, WINDOW, fitExperience, ownForecast, forecast as predict } from '../src/experience.js';
 import { mulberry32 } from '../src/rng.js';
 import { World } from '../src/sim.js';
 
@@ -43,7 +43,7 @@ function snapshot(w) {
 function outsideFamily(c, reports) {
   const parents = new Set([c.parentId, c.mateId].filter(id => id != null));
   return r => {
-    const a = reports.get(r.x);
+    const a = reports.get(r);
     return a && !parents.has(a.id) && !parents.has(r.family) && !parents.has(a.mateId);
   };
 }
@@ -85,29 +85,33 @@ function models(w, books, c, reports, held, rng) {
   const y = draw(rows.map(r => r.y), rng);
   const shuffled = fitExperience(rows.map((r, i) => ({ ...r, y: y[i] })));
 
-  // Bound the cost of the wider sparse fit. The two-signal baseline uses
-  // the same estimator on food density and the reporter's then-current EMA.
-  const pool = draw(others.concat(rows), rng, 512);
-  const ocean = fitExperience(pool);
-  const simple = [];
-  for (const r of pool) {
-    const a = reports.get(r.x);
-    if (a) simple.push({ x: a.simple, family: r.family, y: r.y });
-  }
-  return { own, across, foreign, shuffled, ocean, densityEMA: fitExperience(simple) };
+  const ocean = fitExperience(draw(others.concat(rows), rng, 512));
+  return { own, across, foreign, shuffled, ocean };
 }
 
-function predictions(fits, c) {
-  const values = { ema: ema(c) };
-  for (const [key, m] of Object.entries(fits)) if (m)
-    values[key] = predict(m, key === 'densityEMA' ? [c.input[IN.dense], values.ema] : c.input);
+// Let each comparator see exactly the same personal experience. At age
+// zero we can assess the prior but it is not used by the living animal.
+function predictions(fits, c, mass, fixed) {
+  const d = c.input[IN.dense];
+  const values = { ema: ema(c), prior: predict(fits.own, d) };
+  const individual = ownForecast(c.intake, c.cap, mass);
+  if (mass) values.personal = individual;
+  function blend(m) {
+    const p = predict(m, d);
+    return mass ? (individual + p) * 0.5 : p;
+  }
+  if (fixed) values.fixed = blend(fixed);
+  for (const [key, m] of Object.entries(fits)) if (m) values[key] = blend(m);
   return values;
 }
 
 // Advance a private world. Expose scalar observations for alignment tests,
 // but keep per-animal data out of the CLI summary.
-export function observe(w, { warmup = 1560, enrol = 720, follow = 576, salt = 0x38bc5 } = {}) {
+export function observe(w, { warmup = 1560, enrol = 720, follow = 576, salt = 0x38bc5, fixed = null } = {}) {
   if (!w.experience) throw new Error('A v6 sea with opts.collective enabled is required');
+  if (fixed !== null && !(Array.isArray(fixed) && fixed.length === 2 && fixed.every(Number.isFinite)))
+    throw new RangeError('Expected fixed coefficients [base, slope] fitted on independent seas');
+  const reference = fixed && { base: fixed[0], slope: fixed[1] };
   const start = w.tick, opened = start + warmup, closed = opened + enrol;
   if (![warmup, enrol, follow, salt, closed + follow].every(Number.isSafeInteger) ||
       warmup < 0 || enrol < 1 || follow < WINDOW) throw new RangeError('Invalid forecast window or salt');
@@ -121,17 +125,13 @@ export function observe(w, { warmup = 1560, enrol = 720, follow = 576, salt = 0x
     undo.push(() => { if (own) obj[key] = old; else delete obj[key]; });
   }
 
-  // Experience carries the same x object from pending to completed, even
+  // Experience carries the same report object from pending to completed, even
   // after death. Attach provenance externally, before actions or growth.
   wrap(w.experience, 'sample', sample => world => {
     sample(world);
     if (w.tick > closed) return;
-    for (const { c, x } of w.experience.pending) {
-      const simple = new Float32Array(N_IN);
-      simple[0] = x[IN.dense];
-      simple[1] = ema(c);
-      reports.set(x, { id: c.id, mateId: c.mateId, simple });
-    }
+    for (const r of w.experience.pending)
+      reports.set(r, { id: r.c.id, mateId: r.c.mateId });
   });
 
   let books, date;
@@ -148,7 +148,7 @@ export function observe(w, { warmup = 1560, enrol = 720, follow = 576, salt = 0x
       coverage.qualified++;
       const held = models(w, books, c, reports, true, mulberry32(seed));
       coverage.held += +!!held;
-      enrolled.set(c, { live, held, species: c.species, until: w.tick + follow });
+      enrolled.set(c, { live, held, mass: 0, species: c.species, until: w.tick + follow });
     }
     return c;
   });
@@ -157,7 +157,9 @@ export function observe(w, { warmup = 1560, enrol = 720, follow = 576, salt = 0x
     const s = enrolled.get(c);
     if (s?.window) s.window.gain += c.gain;
     decide(c, every); // clears prior earnings and updates intake before movement
-    if (!s || s.window || w.tick > s.until) return;
+    if (!s) return;
+    s.mass += (1 - s.mass) * 0.02 * Math.min(c.age, every ?? 1);
+    if (s.window || w.tick > s.until) return;
     const end = w.tick + WINDOW - 1;
     if (end > s.until) {
       // Decline a short final interval up front, even if it would end in death.
@@ -167,7 +169,7 @@ export function observe(w, { warmup = 1560, enrol = 720, follow = 576, salt = 0x
     }
     s.window = { t: w.tick, age: c.age, id: c.id, species: s.species, family: family(c),
       reader: !!c.shared, first: !s.started, cap: c.cap, gain: 0,
-      live: predictions(s.live, c), held: s.held && predictions(s.held, c) };
+      live: predictions(s.live, c, s.mass, reference), held: s.held && predictions(s.held, c, s.mass, reference) };
     s.started = true;
     if (!due.has(end)) due.set(end, []);
     due.get(end).push(c);
@@ -180,7 +182,7 @@ export function observe(w, { warmup = 1560, enrol = 720, follow = 576, salt = 0x
     const readers = w.creatures.filter(c => c.shared);
     const sample = draw(readers, mulberry32(w.seed ^ salt), 256);
     const atOpen = { population: w.creatures.length, readers: readers.length, sampled: sample.length };
-    for (const c of sample) enrolled.set(c, { live: { own: c.shared.model }, resident: true,
+    for (const c of sample) enrolled.set(c, { live: { own: c.shared.model }, mass: c.shared.mass, resident: true,
       species: c.species, until: opened + follow });
 
     while (w.tick < closed + follow) {
@@ -197,7 +199,7 @@ export function observe(w, { warmup = 1560, enrol = 720, follow = 576, salt = 0x
       }
       due.delete(w.tick);
     }
-    return { seed: w.seed, start, warmup, enrol, follow, salt, window: WINDOW,
+    return { seed: w.seed, start, warmup, enrol, follow, salt, fixed, window: WINDOW,
       collective: w.opts.collective, birthTicks: [opened + 1, closed], end: w.tick,
       atOpen, coverage, rows, residents };
   } finally {
@@ -234,11 +236,13 @@ function score(rows, group, names) {
 }
 
 function strata(rows, group) {
-  const summarize = a => score(a, group, ['own', 'ema', 'densityEMA', 'across', 'foreign', 'shuffled', 'ocean']);
+  const summarize = a => score(a, group, ['own', 'ema', 'personal', 'prior', 'fixed', 'across', 'foreign', 'shuffled', 'ocean']);
   const families = new Map();
   for (const r of rows) if (!families.has(r.family)) families.set(r.family, r);
   return { all: summarize(rows), first: summarize(rows.filter(r => r.first)),
-    early: summarize(rows.filter(r => r.age < 150)), later: summarize(rows.filter(r => r.age >= 150)),
+    early: summarize(rows.filter(r => r.age < 150)),
+    active: summarize(rows.filter(r => r.age > 0 && r.age < 150)),
+    later: summarize(rows.filter(r => r.age >= 150)),
     firstPerFamily: summarize([...families.values()]), readers: summarize(rows.filter(r => r.reader)),
     silent: summarize(rows.filter(r => !r.reader)) };
 }
@@ -246,7 +250,7 @@ function strata(rows, group) {
 export function forecast(save, options) {
   const { rows, residents, ...run } = observe(World.deserialize(structuredClone(save)), options);
   return { ...run, live: strata(rows, 'live'), held: strata(rows.filter(r => r.held), 'held'),
-    residents: score(residents, 'live', ['own', 'ema']) };
+    residents: score(residents, 'live', ['own', 'ema', 'personal', 'prior', 'fixed']) };
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {

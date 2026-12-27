@@ -1,31 +1,29 @@
 import assert from 'node:assert/strict';
-import { Experience, WINDOW, fitExperience, forecast, modulate } from '../src/experience.js';
-import { N_IN, N_OUT } from '../src/brain.js';
+import { Experience, WINDOW, fitExperience, forecast, evidence, ownForecast } from '../src/experience.js';
+import { N_IN, N_OUT, N_HID, N_WEIGHTS, IN, think } from '../src/brain.js';
 import { World, OCEAN, cloneGenome, crossover, dnaToGenome, firstCellGenome,
   geneticDistance, genomeToDNA, mutate } from '../src/sim.js';
 import { mulberry32 } from '../src/rng.js';
 
-// A cue has the opposite meaning in the other group. Tonic and duplicate
-// signals must not cause a singular fit or require a species label in x.
-const cue = side => {
+// The same observation pays off in one species and misleads the other.
+function input(density) {
   const x = new Float32Array(N_IN);
-  x[13] = x[14] = side;
-  x[22] = 1;
+  x[IN.dense] = density;
   return x;
-};
+}
 const rows = Array.from({ length: 64 }, (_, i) => ({
-  family: i % 5, x: cue(i % 2 ? 1 : -1), y: i % 2, time: WINDOW,
+  family: i % 5, x: i % 2, y: i % 2, time: WINDOW,
 }));
 const good = fitExperience(rows), bad = fitExperience(rows.map(r => ({ ...r, y: 1 - r.y })));
 assert.equal(fitExperience(rows.slice(0, 7)), null);
 assert.equal(fitExperience(rows.map(r => ({ ...r, family: 17 }))), null);
-assert.ok(forecast(good, cue(1)) > 0.96 && forecast(bad, cue(1)) < 0.04);
-assert.equal(forecast(fitExperience(rows.map(r => ({ ...r, y: 0.5 }))), cue(1)), 0.5);
+assert.ok(forecast(good, 1) > 0.96 && forecast(bad, 1) < 0.04);
+assert.equal(forecast(fitExperience(rows.map(r => ({ ...r, y: 0.5 }))), 1), 0.5);
 const book = new Experience();
 book.books.set(1, { rows: rows.slice() });
 book.books.set(2, { rows: rows.map(r => ({ ...r, y: 1 - r.y })) });
 assert.equal(book.teach(3, WINDOW), null);
-const a = book.teach(1, WINDOW), b = book.teach(1, WINDOW);
+const a = book.teach(1, WINDOW, { ear: 4 }), b = book.teach(1, WINDOW, { ear: 10 });
 assert.notEqual(a, b);
 assert.deepEqual(a.model, good);
 assert.deepEqual(book.teach(2, WINDOW).model, bad);
@@ -33,26 +31,34 @@ book.forget(1);
 assert.equal(book.teach(1, WINDOW), null);
 assert.equal(book.teach(2, 5000), null);
 assert.deepEqual(a.model, good);
-const c = { shared: a, genome: { attune: 0.8 }, input: cue(1),
-  out: Float32Array.from({ length: N_OUT }, (_, i) => (i - 5) / N_OUT) };
-const initial = c.out.slice();
-modulate(c, 2);
-assert.deepEqual(c.out, initial);
-c.input = cue(-1);
-modulate(c, 2);
-assert.ok(c.shared.gain < 0);
-assert.equal(b.average, null);
-for (let j = 0; j < c.out.length; j++) {
-  assert.equal(Math.sign(c.out[j]), Math.sign(initial[j]));
-  assert.ok(Math.abs(c.out[j]) <= Math.abs(initial[j]));
-}
+// One inherited sensory connection. The first decision is silent and
+// without downstream weights it cannot issue a motor command.
+const c = { shared: a, genome: { attune: 0.8 }, input: input(1), age: 0, intake: 0, cap: 100 };
+assert.equal(evidence(c, 2), undefined);
+assert.equal(c.shared.mass, 0);
+assert.equal(ownForecast(1, 100, 0), 0);
+c.age = 1;
+c.intake = 0.02 * 0.25;
+const lesson = evidence(c, 2);
+assert.equal(lesson.mass, 0.02);
+assert.ok(Math.abs(ownForecast(c.intake, c.cap, lesson.mass) - 0.6) < 1e-12);
+assert.ok(lesson.gain > 0);
+const hid = new Float32Array(N_HID), out = new Float32Array(N_OUT);
+think(new Float32Array(N_WEIGHTS), c.input, hid, out, null, null, null, lesson);
+assert.ok(hid[4] > 0);
+assert.ok(hid.every((v, i) => i === 4 || v === 0));
+assert.ok(out.every(v => v === 0));
+c.age = 3;
+c.input = input(0);
+assert.ok(evidence(c, 2).gain < 0);
+assert.equal(b.mass, 0);
+assert.deepEqual(b.model, good);
 c.genome.attune = 0;
-c.out.set(initial);
-modulate(c, 2);
-assert.deepEqual(c.out, initial);
+assert.ok(evidence(c, 2).gain === 0);
+assert.equal(fitExperience(rows.map(r => ({ ...r, x: 1 }))).slope, 0);
 
 function mock(i) {
-  return { id: i + 1, parentId: i % 8, species: 1, cap: 100, gain: 0, input: cue(i % 2 ? 1 : -1), alive: true };
+  return { id: i + 1, parentId: i % 8, species: 1, cap: 100, gain: 0, input: input(i % 2), alive: true };
 }
 const pool = new Experience();
 const creatures = Array.from({ length: 60 }, (_, i) => mock(i));
@@ -60,18 +66,18 @@ const test = { tick: WINDOW, creatures };
 pool.sample(test);
 assert.equal(pool.pending.length, 6);
 assert.equal(new Set(pool.pending.map(r => r.family)).size, 6);
-const saved = pool.pending[0].x[13];
+const saved = pool.pending[0].x;
 pool.pending[0].c.input.fill(0);
-assert.equal(pool.pending[0].x[13], saved);
+assert.equal(pool.pending[0].x, saved);
 assert.equal(pool.teach(1, WINDOW), null);
 for (let t = 2; t <= 54; t++) {
-  for (const r of pool.pending) r.gain = r.x[13] > 0 ? 10 : 0;
+  for (const r of pool.pending) r.gain = r.x > 0 ? 10 : 0;
   test.tick = t * WINDOW;
   pool.sample(test);
   if (t === 5) assert.equal(pool.teach(1, test.tick), null);
 }
 assert.equal(pool.books.get(1).rows.length, 64);
-assert.ok(forecast(pool.teach(1, test.tick).model, cue(1)) > 0.95);
+assert.ok(forecast(pool.teach(1, test.tick).model, 1) > 0.95);
 
 // An interval starts and ends between decisions. Exclude food before the
 // interval and include the last partial outcome even if its reporter dies.
@@ -91,11 +97,17 @@ assert.deepEqual(after.books.get(1).rows.map(r => r.y), [0.3, 0.5]);
 const g = firstCellGenome(mulberry32(11));
 const marked = cloneGenome(g);
 marked.attune = -0.25;
+marked.ear = 9;
+assert.equal(dnaToGenome(genomeToDNA(marked)).genome.ear, 9);
 assert.equal(geneticDistance(g, marked), 0);
 assert.equal(dnaToGenome(genomeToDNA(marked)).genome.attune, -0.25);
 assert.equal(dnaToGenome(genomeToDNA(g)).genome.attune, undefined);
 const rng = mulberry32(77);
-const values = new Set(Array.from({ length: 40 }, () => crossover(g, marked, rng).attune));
+const values = new Set(Array.from({ length: 40 }, () => {
+  const child = crossover(g, marked, rng);
+  assert.equal(child.ear, child.attune == null ? undefined : 9);
+  return child.attune;
+}));
 assert.deepEqual(values, new Set([undefined, -0.25]));
 assert.equal(crossover(g, marked, rng, 'blend').attune, -0.125);
 const signs = new Set(Array.from({ length: 300 }, () => Math.sign(mutate(g, rng, 1, { collective: true }).attune || 0)));
@@ -126,4 +138,4 @@ const repeat = World.deserialize(JSON.parse(JSON.stringify(s)));
 r.opts.collective = repeat.opts.collective = true;
 for (let t = 0; t < 220; t++) { r.step(); repeat.step(); }
 assert.ok(JSON.stringify(r.serialize()) === JSON.stringify(repeat.serialize()));
-console.log('Species experience passed. Held-out cues, family limit, expiry, no action sign, inheritance, neutral marker and resume.');
+console.log('Species experience passed. Held-out cues, family limit, expiry, one evolvable sensory link, inheritance, neutral marker and resume.');

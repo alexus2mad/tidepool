@@ -527,9 +527,8 @@ export class SimHost {
     };
     if (this.selGenome !== g) {
       this.selGenome = g;
-      d.genome = { w: Float32Array.from(g.w), size: g.size, sense: g.sense, diet: g.diet, osc: g.osc, sexual: g.sexual, imm: g.imm, tOpt: g.tOpt, tWidth: g.tWidth, tox: g.tox, learn: g.learn, explore: g.explore, extra: g.extra, poison: g.poison ?? 0, armour: g.armour ?? 0, grow: g.grow ?? 0.04, eyes: g.eyes ?? 0, mouth: g.mouth ?? 0.5, gift: g.gift ?? 0, leak: g.leak ? Float32Array.from(g.leak) : null };
+      d.genome = { w: Float32Array.from(g.w), size: g.size, sense: g.sense, diet: g.diet, osc: g.osc, sexual: g.sexual, imm: g.imm, tOpt: g.tOpt, tWidth: g.tWidth, tox: g.tox, learn: g.learn, explore: g.explore, attune: g.attune, ear: g.ear, extra: g.extra, poison: g.poison ?? 0, armour: g.armour ?? 0, grow: g.grow ?? 0.04, eyes: g.eyes ?? 0, mouth: g.mouth ?? 0.5, gift: g.gift ?? 0, leak: g.leak ? Float32Array.from(g.leak) : null };
     }
-    if (d.genome) d.genome.attune = g.attune;
     const now = performance.now();
     if (c.w !== g.w && (d.genome || now - this.selWAt > 400)) {
       this.selWAt = now;

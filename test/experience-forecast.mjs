@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { IN, N_IN } from '../src/brain.js';
+import { N_IN } from '../src/brain.js';
 import { Experience, WINDOW } from '../src/experience.js';
 import { mulberry32 } from '../src/rng.js';
 import { World, firstCellGenome } from '../src/sim.js';
@@ -7,7 +7,7 @@ import { forecast, observe } from '../tools/experience-forecast.mjs';
 
 const input = () => new Float32Array(N_IN);
 const history = (n, y) => ({ rows: Array.from({ length: n }, (_, i) =>
-  ({ time: 0, x: input(), family: 50 + i, y })) });
+  ({ time: 0, x: 0, family: 50 + i, y })) });
 
 // Two real waves of receipts. Give both parents and two half siblings
 // (one via the second parent) conspicuously different earnings. The old
@@ -56,7 +56,7 @@ const clock = {
     this.creatures = this.creatures.filter(c => c.alive);
   },
 };
-const run = observe(clock, { warmup: 121, enrol: 1, follow: 53 });
+const run = observe(clock, { warmup: 121, enrol: 1, follow: 53, fixed: [0.1, 0.5] });
 assert.deepEqual(run.birthTicks, [145, 145]);
 assert.equal(run.coverage.newborns, 2);
 assert.equal(run.coverage.censored, 1);
@@ -67,10 +67,9 @@ assert.deepEqual(run.rows.map(r => [r.id, r.t, r.gain, r.y, r.terminal]), [
 assert.ok(Math.abs(run.rows[0].live.ema - 0.432) < 1e-10);
 for (const r of run.rows) {
   assert.equal(r.live.own, 7 / 13);
+  assert.equal(r.live.fixed, 0.1);
   assert.equal(r.live.foreign, 0.75);
-  assert.equal(r.live.densityEMA, 0.5);
   assert.equal(r.held.own, 0.25);
-  assert.equal(r.held.densityEMA, 0.25);
   assert.equal(r.held.ocean, 0.25);
   assert.equal(r.held.foreign, undefined);
   assert.equal(r.held.across, undefined);
@@ -84,10 +83,10 @@ const w = new World(9, { origin: 'soup', initialPop: 0, minPop: 0, width: 600, h
 const rng = mulberry32(347);
 for (let i = 0; i < 3; i++) {
   const g = firstCellGenome(rng);
-  if (!i) g.attune = 0.5;
+  if (!i) { g.attune = 0.5; g.ear = 0; }
   const species = w.newSpecies(g, null, i * 100);
   const b = history(8, 0.25 * (i + 1));
-  if (!i) b.rows.forEach((r, j) => { r.x[IN.energy] = j % 2 ? 1 : -1; r.y = j % 2; });
+  if (!i) b.rows.forEach((r, j) => { r.x = j % 2; r.y = j % 2; });
   // A real teach on the silent species would prune this row in the world.
   if (i === 1) b.rows.unshift({ ...b.rows[0], time: -2000 });
   if (i === 2) b.rows.pop();
@@ -111,10 +110,23 @@ assert.equal(result.residents.n, 1);
 assert.equal(result.held.all.n, 0);
 const observed = World.deserialize(JSON.parse(raw)), reference = World.deserialize(JSON.parse(raw));
 const { rows } = observe(observed, opts);
+const live = World.deserialize(JSON.parse(raw));
+const measured = observe(live, { ...opts, follow: 150, fixed: [0.05, 0.7] });
+const real = World.deserialize(JSON.parse(raw));
+const checks = measured.rows.filter(r => r.reader && r.age > 0);
+assert.ok(checks.length >= 2);
+while (real.tick < measured.end) {
+  real.step();
+  for (const r of checks) if (r.t === real.tick) {
+    const c = real.creatures.find(c => c.id === r.id);
+    assert.equal(r.live.own, c.shared.value);
+    assert.ok(r.live.fixed >= 0 && r.live.fixed <= 1 && Number.isFinite(r.live.personal));
+  }
+}
+assert.equal(real.rng.getState(), live.rng.getState());
+assert.deepEqual(real.serialize(), live.serialize());
 for (let i = 0; i < 1 + WINDOW; i++) {
   reference.step();
-  if (reference.tick === 2) for (const r of rows) if (r.reader)
-    assert.equal(r.live.own, reference.creatures.find(c => c.id === r.id).shared.value);
 }
 assert.equal(observed.rng.getState(), reference.rng.getState());
 assert.deepEqual(observed.serialize(), reference.serialize());
@@ -122,6 +134,7 @@ const mean = rows.reduce((s, r) => s + r.y, 0) / rows.length;
 const loss = f => rows.reduce((s, r) => s + (r.y - f(r)) ** 2, 0);
 const r2 = 1 - loss(r => r.live.own) / loss(() => mean);
 assert.ok(Math.abs(result.live.all.scores.own.r2 - r2) < 1e-9);
+assert.throws(() => forecast(save, { ...opts, fixed: [0, NaN] }), RangeError);
 assert.throws(() => forecast(save, { ...opts, follow: 23 }), RangeError);
 assert.throws(() => forecast({ ...save, opts: { ...save.opts, collective: false } }, opts), /collective/);
 console.log('Experience forecast passed. Frozen books, family exclusion, decision timing, death and replay neutrality.');
