@@ -47,7 +47,7 @@ function probeTurn(c, bearing) {
   let score = 0;
   for (let t = 0; t < 24; t++) {
     channel(copy, t, bearing);
-    think(copy.w, copy.input, copy.hid, copy.out, copy.genome.leak, copy.wT);
+    think(copy.w, copy.input, copy.hid, copy.out, copy.genome.leak, copy.wT, copy.genome.extra);
     score += copy.out[OUT.turn];
   }
   return score / 24;

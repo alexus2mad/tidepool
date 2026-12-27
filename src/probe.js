@@ -3,8 +3,11 @@
 // weights into legible instincts ("chases food", "flees threats").
 import { think, transposeInputs, N_IN, N_HID, N_OUT, IN, OUT } from './brain.js?v=202612262339';
 
+import { MAX_UNITS } from './circuits.js?v=202612262339';
+
 const inp = new Float32Array(N_IN);
-const hid = new Float32Array(N_HID);
+const hid = new Float32Array(N_HID + MAX_UNITS);
+let extra;
 const out = new Float32Array(N_OUT);
 const wT = new Float32Array(N_IN * N_HID); // the probed brain's sense weights, laid out for its quick path
 
@@ -20,7 +23,8 @@ function baseline() {
 }
 
 function run(w) {
-  think(w, inp, hid, out, null, wT);
+  // Like the first layer, use the steady response and no time history.
+  think(w, inp, hid, out, null, wT, extra);
   return { turn: out[OUT.turn], thrust: (out[OUT.thrust] + 1) / 2, glow: Math.max(0, out[OUT.glow]), give: out[OUT.give], clean: out[OUT.clean], sprint: out[OUT.sprint], attack: out[OUT.attack], bite: out[OUT.bite], puff: out[OUT.puff], carry: out[OUT.carry] };
 }
 
@@ -46,6 +50,7 @@ export function probe(genome) {
 
 function probeUncached(genome) {
   const w = genome.w;
+  extra = genome.extra;
   transposeInputs(w, wT);
   baseline();
   const rest = run(w);

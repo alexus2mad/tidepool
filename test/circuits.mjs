@@ -1,0 +1,110 @@
+import assert from 'node:assert/strict';
+import { growUnit, inheritUnits, decodeUnits, encodeUnits, MAX_UNITS } from '../src/circuits.js';
+import { World, OCEAN, cloneGenome, crossover, mutate, firstCellGenome, physiology, geneticDistance, genomeToDNA, dnaToGenome } from '../src/sim.js';
+import { N_HID, N_IN, N_OUT, OUT, IN, think, outputBiasIndex, transposeInputs, RETAIN } from '../src/brain.js';
+import { mulberry32 } from '../src/rng.js';
+import { probe } from '../src/probe.js';
+
+const plain = firstCellGenome(mulberry32(2));
+const rng = mulberry32(12);
+const fresh = () => new Float32Array(N_HID + MAX_UNITS);
+const x = new Float32Array(N_IN), out = new Float32Array(N_OUT);
+x[IN.bias] = 1;
+x[IN.food] = 0.25;
+const run = (g, h = fresh()) => {
+  think(g.w, x, h, out, g.leak, transposeInputs(g.w), g.extra);
+  return out.slice();
+};
+const baseline = run(plain);
+const g = cloneGenome(plain);
+const h = fresh();
+growUnit(g, rng);
+const e = g.extra[0];
+Object.assign(e, { a: 0, b: 1, u: 1.3, v: -0.7, bias: 0.1, out: OUT.turn, weight: 0, curve: true, slow: true });
+assert.deepEqual(run(g, h), baseline);
+assert.equal(geneticDistance(plain, g), 0);
+assert.ok(physiology(g).basal > physiology(plain).basal);
+const target = Math.tanh(h[0] * e.u + h[1] * e.v + e.bias);
+assert.ok(Math.abs(h[N_HID] - (1 - RETAIN) * target) < 1e-6);
+e.weight = 0.8;
+const next = run(g, h);
+assert.notEqual(next[0], baseline[0]);
+assert.deepEqual(next.slice(1), baseline.slice(1));
+assert.ok(Math.abs(h[N_HID] - (1 - RETAIN ** 2) * target) < 1e-6);
+assert.ok(Math.abs(next[0] - Math.tanh(Math.atanh(baseline[0]) + e.weight * h[N_HID])) < 1e-6);
+assert.deepEqual(run(plain), baseline); // no leaked contributions
+// Take out the founder's already saturated steering connection so the
+// bounded probe can distinguish the two responses.
+const probeG = cloneGenome(g), probeControl = cloneGenome(plain);
+probeG.w[outputBiasIndex(OUT.turn) + 1] = probeControl.w[outputBiasIndex(OUT.turn) + 1] = 0;
+assert.ok(probe(probeG).forage > probe(probeControl).forage + 0.5);
+assert.deepEqual(probe(cloneGenome(plain)), probe(plain));
+
+for (const mode of ['linear', 'depth', 'memory', 'both', 'mixed']) {
+  const candidate = cloneGenome(plain);
+  for (let n = 0; n < 10; n++) growUnit(candidate, rng, mode);
+  assert.equal(candidate.extra.length, MAX_UNITS);
+  assert.equal(new Set(candidate.extra.map(e => e.slot)).size, MAX_UNITS);
+  for (const unit of candidate.extra) {
+    assert.notEqual(unit.a, unit.b);
+    if (mode !== 'mixed') {
+      assert.equal(unit.curve, ['depth', 'both'].includes(mode));
+      assert.equal(unit.slow, ['memory', 'both'].includes(mode));
+    }
+  }
+  assert.deepEqual(dnaToGenome(genomeToDNA(candidate)).genome.extra, candidate.extra);
+  assert.ok(run(candidate).every(Number.isFinite));
+}
+const old = dnaToGenome(genomeToDNA(plain)).genome;
+assert.equal(old.extra, undefined);
+const rows = encodeUnits(g.extra);
+for (const [column, value] of [[0, 4], [1, 16], [2, 0], [3, Infinity], [5, NaN], [6, -1], [7, 20], [8, 2]]) {
+  const copy = structuredClone(rows);
+  copy[0][column] = value;
+  assert.throws(() => decodeUnits(copy));
+}
+assert.throws(() => decodeUnits([...rows, ...rows]));
+const clone = cloneGenome(g);
+clone.extra[0].weight = -1;
+assert.equal(e.weight, 0.8);
+assert.equal(inheritUnits(undefined, undefined, rng), undefined);
+const a = new Set();
+for (let i = 0; i < 50; i++) {
+  const child = crossover(g, plain, rng);
+  a.add(!!child.extra);
+  if (child.extra) {
+    assert.deepEqual(child.extra[0], e);
+    assert.notEqual(child.extra[0], e);
+  }
+}
+assert.equal(a.size, 2);
+let line = plain, lost = false, appeared = false;
+for (let i = 0; i < 750; i++) {
+  const before = line.extra?.length || 0;
+  line = mutate(line, rng, 1, { circuits: 0.06 });
+  appeared ||= !!line.extra;
+  lost ||= (line.extra?.length || 0) < before;
+  assert.ok((line.extra?.length || 0) <= MAX_UNITS);
+  assert.deepEqual(decodeUnits(encodeUnits(line.extra)), line.extra);
+}
+assert.ok(appeared && lost);
+
+const options = { ...OCEAN, circuits: 0.06, exploration: 0.15, credit: 10 };
+const w = new World(42, options);
+assert.equal(w.firstCell.extra, undefined);
+const donor = cloneGenome(g);
+donor.learn = 0.15;
+const c = w.spawnCreature(donor, { x: w.creatures[0].x, y: w.creatures[0].y });
+for (let i = 0; i < 10; i++) w.step();
+assert.equal(c.hid.length, N_HID + 1);
+const save = JSON.stringify(w.serialize());
+const r = World.deserialize(JSON.parse(save));
+const restored = r.creatures.find(o => o.id === c.id);
+assert.deepEqual(restored.genome.extra, c.genome.extra);
+assert.deepEqual(c.hid, restored.hid);
+assert.deepEqual(c.out.slice(2, 4), restored.out.slice(2, 4));
+assert.equal(restored.rAvg, c.rAvg);
+const again = World.deserialize(JSON.parse(save));
+for (let i = 0; i < 200; i++) { r.step(); again.step(); }
+assert.ok(JSON.stringify(r.serialize()) === JSON.stringify(again.serialize()));
+console.log('Circuits passed. Original path, delayed state, null, mixed inheritance, birth, loss, probes, DNA and replay.');

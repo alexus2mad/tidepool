@@ -1,5 +1,6 @@
 // A tiny recurrent neural net: inputs -> tanh hidden layer (16 neurons, some of
-// them slow, so it has a short memory) -> tanh outputs.
+// them slow, so it has a short memory) -> tanh outputs. Some descendants
+// also route hidden signals through a sparse second layer in parallel.
 // Two outputs are fed back as "memory" inputs on the next tick, which lets
 // creatures evolve simple stateful behaviours (persistence, wandering, ambush).
 // One output is a bioluminescent signal that neighbours can perceive, so
@@ -141,7 +142,24 @@ export function transposeInputs(w, wT = new Float32Array(N_IN * N_HID)) {
   return wT;
 }
 const ACC = new Float64Array(N_HID);
-export function think(w, input, hid, out, leak, wT) {
+const DELTA = new Float64Array(N_OUT);
+export const RETAIN = 0.85;
+
+// The first 16 entries always keep their original meaning. Additional
+// activations belong to this animal alone, even for identical twins.
+function combine(extra, hid, temporal) {
+  DELTA.fill(0);
+  for (let i = 0; i < extra.length; i++) {
+    const e = extra[i];
+    const z = hid[e.a] * e.u + hid[e.b] * e.v + e.bias;
+    const a = e.curve ? Math.tanh(z) : z;
+    const j = N_HID + i;
+    hid[j] = temporal && e.slow ? RETAIN * hid[j] + (1 - RETAIN) * a : a;
+    DELTA[e.out] += hid[j] * e.weight;
+  }
+}
+
+export function think(w, input, hid, out, leak, wT, extra) {
   if (wT && N_HID === 16) {
     // (sixteen running sums kept in locals: about a third faster than an array)
     let a0 = 0, a1 = 0, a2 = 0, a3 = 0, a4 = 0, a5 = 0, a6 = 0, a7 = 0, a8 = 0, a9 = 0, a10 = 0, a11 = 0, a12 = 0, a13 = 0, a14 = 0, a15 = 0;
@@ -205,11 +223,12 @@ export function think(w, input, hid, out, leak, wT) {
     const l = leak ? leak[h] : 0;
     hid[h] = l > 0 ? hid[h] * l + a * (1 - l) : a;
   }
+  if (extra) combine(extra, hid, leak);
   let k = N_IN * N_HID;
   for (let o = 0; o < N_OUT; o++) {
     let s = w[k++];
     for (let h = 0; h < N_HID; h++) s += hid[h] * w[k++];
-    out[o] = Math.tanh(s);
+    out[o] = Math.tanh(extra ? s + DELTA[o] : s);
   }
 }
 
