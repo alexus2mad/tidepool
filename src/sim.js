@@ -355,6 +355,10 @@ const GAUSS_TABLE = (() => {
 })();
 const WREF = 863; // weights counted for genetic distance as in the brain before it grew (so species split as before)
 const PLASTIC = Int32Array.from(LEARN_OUTS.flatMap((o) => Array.from({ length: N_HID + 1 }, (_, k) => outputBiasIndex(o) + k)));
+// Scratch space for one decision. The history itself is private to each
+// animal, in the tail of its eligibility trace.
+const CHANGE = new Float64Array(N_HID);
+const traceLength = opts => PLASTIC.length + (opts.centered ? N_HID : 0);
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 // round an object's numbers to 3 decimals (history entries are kept for the whole run)
@@ -2776,6 +2780,7 @@ export class World {
   // The lab and the ocean use the same decision, exploration and learning
   // code. Outcomes belong to the previous decision, never the next one.
   decide(c, every = 1) {
+    const start = !c.trace;
     if (this.opts.learning && c.genome.learn > 0.005) this.learn(c, every);
     c.hurt = Math.max(Math.min(1, c.pain / every / (0.04 * c.cap)), (c.hurt || 0) * Math.pow(0.92, every));
     c.intake += (c.gain / every - c.intake) * 0.02 * every; // what it eats, on average (energy per tick)
@@ -2785,15 +2790,26 @@ export class World {
     c.fresh = false;
     think(c.w, c.input, c.hid, c.out, c.genome.leak, c.wT, c.genome.extra);
     if (c.trace) {
-      // remember which decision connections were just active
-      // explore: wobble the turn and thrust, and remember which connections carried the wobble
-      const tr = c.trace, hid = c.hid, out = c.out;
+      // Only centre the credit assignment. Innate decisions still have
+      // access to tonic (persistent) signals and the full range of motion.
+      const tr = c.trace, out = c.out;
+      let hid = c.hid;
+      const centered = this.opts.centered;
+      if (centered) {
+        for (let h = 0; h < N_HID; h++) {
+          const k = PLASTIC.length + h;
+          const avg = start ? hid[h] : tr[k];
+          CHANGE[h] = hid[h] - avg;
+          tr[k] = avg + 0.01 * every * CHANGE[h];
+        }
+        hid = CHANGE;
+      }
       const sd = EXPLORE * (c.genome.explore ?? c.genome.learn), decay = Math.pow(TRACE_DECAY, every);
       let k = 0;
       for (const o of LEARN_OUTS) {
         const xi = GAUSS_TABLE[(this.rng() * 1024) | 0] * sd;
         out[o] = clamp(out[o] + xi, -1, 1);
-        tr[k] = tr[k] * decay + xi; // the bias
+        tr[k] = tr[k] * decay + (centered ? 0.1 * xi : xi);
         k++;
         for (let h = 0; h < N_HID; h++, k++) tr[k] = tr[k] * decay + xi * hid[h];
       }
@@ -2821,7 +2837,7 @@ export class World {
   learn(c, every = 1) {
     if (c.w === c.genome.w) {
       c.w = new Float32Array(c.genome.w);
-      c.trace = new Float32Array(PLASTIC.length);
+      c.trace = new Float32Array(traceLength(this.opts));
       return;
     }
     const rate = this.opts.credit ?? 1;
@@ -2833,6 +2849,29 @@ export class World {
     const w = c.w, innate = c.genome.w, tr = c.trace;
     const eta = LEARN_RATE * c.genome.learn * surprise * every * rate;
     const forget = FORGET * every;
+    // Bound drift per motor, including its bias. The unit floor lets a
+    // previously silent output still learn. Never change the germ line.
+    const cap = this.opts.learningCap;
+    if (cap) {
+      for (let k = 0; k < PLASTIC.length; k += N_HID + 1) {
+        const first = PLASTIC[k], end = first + N_HID + 1;
+        let shift = 0, norm = 0;
+        for (let i = first; i < end; i++) {
+          const g = innate[i];
+          let v = w[i] + eta * tr[k + i - first];
+          v += (g - v) * forget;
+          w[i] = v > 4 ? 4 : v < -4 ? -4 : v;
+          shift += (w[i] - g) ** 2;
+          norm += g * g;
+        }
+        const limit = cap * cap * Math.max(1, norm);
+        if (shift > limit) {
+          const scale = Math.sqrt(limit / shift);
+          for (let i = first; i < end; i++) w[i] = innate[i] + (w[i] - innate[i]) * scale;
+        }
+      }
+      return;
+    }
     for (let k = 0; k < PLASTIC.length; k++) {
       const i = PLASTIC[k];
       let v = w[i] + eta * tr[k];
@@ -2849,7 +2888,7 @@ export class World {
       d += Math.abs(c.w[i] - c.genome.w[i]);
       n += Math.abs(c.genome.w[i]);
     }
-    return n > 0 ? Math.min(1, d / n) : 0;
+    return Math.min(1, d / (n || 1));
   }
 
   // A new parasite infection. The strain often adapts to its new host (one
@@ -4954,7 +4993,7 @@ export class World {
       creatures: this.creatures.map((c) => ({
         g: encodeGenome(c.genome),
         // Preserve running neural state separately from inheritable DNA.
-        neural: c.genome.extra || this.opts.circuits || this.opts.exploration != null ?
+        neural: c.genome.extra || this.opts.circuits || this.opts.exploration != null || this.opts.centered ?
           [f32ToB64(c.hid), c.out[2], c.out[3], c.rAvg, c.gain, c.pain] : undefined,
         id: c.id, size: r4(c.size), x: r1(c.x), y: r1(c.y), angle: r4(c.angle), energy: r4(c.energy), age: c.age, lifespan: r1(c.lifespan), baseLife: r1(c.baseLife ?? c.lifespan), sick: c.sick, immune: c.immune,
         gen: c.gen, species: c.species, parentId: c.parentId, children: c.children, kills: c.kills, eaten: c.eaten,
@@ -5029,7 +5068,9 @@ export class World {
           cr.w = new Float32Array(cr.genome.w);
           PLASTIC.forEach((i, k) => (cr.w[i] = lw[k]));
           const tr = c.trace ? b64ToF32(c.trace) : null;
-          cr.trace = tr && tr.length === PLASTIC.length ? tr : new Float32Array(PLASTIC.length);
+          const n = traceLength(w.opts);
+          cr.trace = tr && tr.length === n ? tr : new Float32Array(n);
+          if (tr && tr.length === PLASTIC.length && n > tr.length) cr.trace.set(tr);
         }
       }
     }
