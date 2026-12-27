@@ -19,7 +19,8 @@ function duel(donor, seed, side, muted, loom) {
 
 function plate(figure, trial) {
   const paint = trialArt(figure.querySelector('canvas'), trial);
-  const school = figure.querySelector('b'), free = figure.querySelector('span');
+  const scores = figure.querySelector('.trial-score');
+  const school = scores.querySelector('b'), free = scores.querySelector('span');
   let lastSample = -1;
   return (zoom) => {
     paint(zoom);
