@@ -45,6 +45,16 @@ In the field guide, **Follow next school** waits for a travelling group of at le
 
 See [schooling, diversity and descendants](docs/selection.md) for the latest comparison, [schools in mature seas](docs/persistence.md), the [first open-ocean trials](docs/open-ocean.md) and [Nursery and estuary experiments](docs/schooling.md) for earlier experiments.
 
+## Can a brain learn from its species?
+
+Open the world menu and choose **Open Learning ocean**. A new sea starts with one cell. Descendants can evolve up to four extra neurons, lose them again, and vary how much they explore independently of how fast they learn. The usual Open ocean keeps its existing rules.
+
+In the same menu, **Open Species memory** starts a separate experiment. A hatchling can inherit a connection that reads a forecast based on recent meals in its species. The animal still has to evolve a use for that information. Each experiment resumes its own save. **Return to regular sea** takes you back.
+
+Open the field guide and choose **Test a family**. As eligible swimmers appear, try **Second layer**, **Lifetime learning** or **Species memory**. The last comparison starts with **Species only** against **Personal only**. Switch to **Species + self** for the original blend or **Silence forecast** to remove the signal in the second tank. The original sea pauses while you watch.
+
+In 80 independent seas, the species forecast showed no clear advantage over personal experience or a silent connection in the number of descendants. See [the experiments, controls and results](docs/learning.md) for the tests of learning, survival and reproduction.
+
 ## How it works
 
 **The ocean.** An enclosed sea, 4800 × 2700, worked out from the world's name and never saved, only rebuilt: a coast all around, islands with shallow aprons, an atoll, shoals, a deep basin and a trench, and fields of boulders. The shallows are sunlit and rich: seagrass meadows, and coral reefs in the warm south; kelp forests grow on the cooler, rocky middle depths; mud lines the deep. Rock and shore are solid, worked out as a distance field, so bodies slide along them, and the gaps between boulders are crevices so narrow that only small bodies fit: deep in one, a creature is nearly invisible, and a small body down in the seagrass is hard to see too. Currents are the curl of a slowly drifting stream function, damped to nothing at the shore, so they run along the coasts, speed up through straits and pile nothing up. Day turns to night: in the dark, eyes see strangers from only half as far (less in the deep), unless they glow, and a little less plankton grows. Vents line the trench; geysers sleep, rumble and burst, scalding what is at their core, throwing everything near them outward and leaving the water rich; and now and then a whale's carcass settles in deep water and leaks meat for scavengers for months, its bones staying long after.
@@ -99,7 +109,7 @@ See [schooling, diversity and descendants](docs/selection.md) for the latest com
 
 **Environment.** Rich places move, so staying put stops paying: vents wax and wane over long cycles and wander along the trench; blooms drift through open water (one of them a krill swarm: big, rich food that only large mouths eat well); upwellings well up at their own time of year; and geysers erupt, each on its own rhythm: what is at the centre dies, the water turns hot for a while, and nutrients pour out around it and slowly fade. Creatures can smell where food is richer, far beyond sight. Bodies push each other apart, the heavier giving way less. Temperature varies across the water (vents are hot, the deep is cold, the ocean's south is warmer than its north; seasons shift the shallows most). Toxic seeps drift, swell and fade, and some are permanent brine pools. Water outside a creature's comfort band, or toxic water, drains energy; the young of stressed parents mutate more; toxins build up in bodies and poison predators that eat them.
 
-**Learning.** A creature whose `learn` gene allows it wobbles its turning, swimming, sprinting and biting a little, and nudges the connections behind each wobble toward what worked: food is good; toxins, heat, cold, poisonous meals, parasites and a predator's near miss are bad. Nothing learned is inherited.
+**Learning.** A creature whose `learn` gene allows it wobbles its turning, swimming, sprinting and biting a little, and nudges the connections behind each wobble toward what worked: food is good; toxins, heat, cold, poisonous meals, parasites and a predator's near miss are bad. Changes to a swimmer’s own weights never enter inherited DNA. In the optional Species memory experiment, hatchlings can also receive a separate estimate from other members’ observations.
 
 **Speciation.** A clone line that drifts far from its species' founder starts a new species; a sexual species splits when it stops interbreeding. Every new species gets a colour and a generated binomial name (*Trydrax stellata*, *Geuxogia stellata*…).
 
@@ -202,6 +212,8 @@ src/
   sim.js      world, genomes, senses, physiology, sex, parasites, cooperation,
               environment, learning, speciation, scenarios, save/load (pure logic)
   brain.js    the recurrent neural network (+ migration of older brains)
+  circuits.js optional second layer, inheritance and DNA validation
+  experience.js food forecasts from recent observations within a species
   probe.js    brain probing: instincts from synthetic test situations
   names.js    pseudo-Latin species names
   terrain.js  the seascape from the seed: depth, habitats, distance field, crevices, currents
