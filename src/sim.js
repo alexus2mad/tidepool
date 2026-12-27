@@ -477,7 +477,7 @@ export function firstCellGenome(rng) {
 }
 
 export function cloneGenome(g) {
-  return { w: new Float32Array(g.w), size: g.size, sense: g.sense, diet: g.diet, osc: g.osc, sexual: g.sexual, imm: g.imm, tOpt: g.tOpt, tWidth: g.tWidth, tox: g.tox, learn: g.learn, poison: g.poison ?? 0, armour: g.armour ?? 0, grow: g.grow ?? 0.04, eyes: g.eyes ?? 0, mouth: g.mouth ?? 0.5, gift: g.gift ?? 0, leak: g.leak ? Float32Array.from(g.leak) : new Float32Array(N_HID) };
+  return { w: new Float32Array(g.w), size: g.size, sense: g.sense, diet: g.diet, osc: g.osc, sexual: g.sexual, imm: g.imm, tOpt: g.tOpt, tWidth: g.tWidth, tox: g.tox, learn: g.learn, explore: g.explore, poison: g.poison ?? 0, armour: g.armour ?? 0, grow: g.grow ?? 0.04, eyes: g.eyes ?? 0, mouth: g.mouth ?? 0.5, gift: g.gift ?? 0, leak: g.leak ? Float32Array.from(g.leak) : new Float32Array(N_HID) };
 }
 
 export function mutate(g, rng, rate, variation = {}) {
@@ -505,6 +505,12 @@ export function mutate(g, rng, rate, variation = {}) {
   c.tWidth = clamp(c.tWidth + gauss(rng) * 0.01 * step, 0.05, 0.5);
   if (rng() < 0.3 * rate) c.tox = clamp(c.tox + gauss(rng) * 0.04, 0, 1);
   if (rng() < 0.15 * rate) c.learn = clamp(c.learn + gauss(rng) * 0.06, 0, 1);
+  // Trying something new and changing a decision after the outcome
+  // are separate heritable traits. An older ocean consumes no extra draws.
+  if (variation.exploration != null) {
+    c.explore ??= variation.exploration;
+    if (rng() < 0.15 * rate) c.explore = clamp(c.explore + gauss(rng) * 0.06, 0, 1);
+  }
   if (rng() < 0.2 * rate) c.poison = clamp(c.poison + gauss(rng) * 0.05, 0, 1);
   if (rng() < 0.2 * rate) c.armour = clamp(c.armour + gauss(rng) * 0.05, 0, 1);
   if (rng() < 0.2 * rate) c.grow = clamp(c.grow + gauss(rng) * 0.02, 0, 0.3);
@@ -555,6 +561,7 @@ export function crossover(a, b, rng, mode = 'blocks') {
     tWidth: either(a.tWidth, b.tWidth),
     tox: either(a.tox, b.tox),
     learn: either(a.learn, b.learn),
+    explore: a.explore == null && b.explore == null ? undefined : either(a.explore ?? a.learn, b.explore ?? b.learn),
     poison: either(a.poison ?? 0, b.poison ?? 0),
     armour: either(a.armour ?? 0, b.armour ?? 0),
     grow: either(a.grow ?? 0.04, b.grow ?? 0.04),
@@ -599,11 +606,11 @@ export function geneticDistance(a, b) {
 export function encodeGenome(g) {
   // weights as 16-bit steps of 1/2048 (half the size of float32; older saves use w)
   const r4 = (v) => Math.round(v * 10000) / 10000;
-  return { q: quantToB64(g.w), size: r4(g.size), sense: r4(g.sense), diet: r4(g.diet), osc: r4(g.osc), s: r4(g.sexual), m: g.imm, tO: r4(g.tOpt), tW: r4(g.tWidth), tx: r4(g.tox), l: r4(g.learn), po: r4(g.poison ?? 0), ar: r4(g.armour ?? 0), gr: r4(g.grow ?? 0.04), ey: r4(g.eyes ?? 0), mo: r4(g.mouth ?? 0.5), ...(g.gift ? { gi: g.gift } : {}), ...(g.leak && g.leak.some((v) => v > 0) ? { lk: Array.from(g.leak, (v) => Math.round(v * 1000) / 1000) } : {}) };
+  return { q: quantToB64(g.w), size: r4(g.size), sense: r4(g.sense), diet: r4(g.diet), osc: r4(g.osc), s: r4(g.sexual), m: g.imm, tO: r4(g.tOpt), tW: r4(g.tWidth), tx: r4(g.tox), l: r4(g.learn), ex: g.explore == null ? undefined : r4(g.explore), po: r4(g.poison ?? 0), ar: r4(g.armour ?? 0), gr: r4(g.grow ?? 0.04), ey: r4(g.eyes ?? 0), mo: r4(g.mouth ?? 0.5), ...(g.gift ? { gi: g.gift } : {}), ...(g.leak && g.leak.some((v) => v > 0) ? { lk: Array.from(g.leak, (v) => Math.round(v * 1000) / 1000) } : {}) };
 }
 export function decodeGenome(o) {
   const w = migrateWeights(o.q ? b64ToQuant(o.q) : b64ToF32(o.w));
-  return { w, size: +o.size, sense: +o.sense, diet: +o.diet, osc: +o.osc, sexual: clamp(+(o.s ?? 0), 0, 1), imm: (o.m ?? 0) & 255, tOpt: clamp(+(o.tO ?? 0.5), 0, 1), tWidth: clamp(+(o.tW ?? 0.18), 0.05, 0.5), tox: clamp(+(o.tx ?? 0), 0, 1), learn: clamp(+(o.l ?? 0), 0, 1), poison: clamp(+(o.po ?? 0), 0, 1), armour: clamp(+(o.ar ?? 0), 0, 1), grow: clamp(+(o.gr ?? 0.04), 0, 0.3), eyes: clamp(+(o.ey ?? 0), 0, 1), mouth: clamp(+(o.mo ?? 0.5), 0, 1), gift: GIFTS[o.gi] ? +o.gi : 0, leak: Float32Array.from({ length: N_HID }, (_, h) => clamp(+((o.lk && o.lk[h]) ?? 0), 0, 0.95)) };
+  return { w, size: +o.size, sense: +o.sense, diet: +o.diet, osc: +o.osc, sexual: clamp(+(o.s ?? 0), 0, 1), imm: (o.m ?? 0) & 255, tOpt: clamp(+(o.tO ?? 0.5), 0, 1), tWidth: clamp(+(o.tW ?? 0.18), 0.05, 0.5), tox: clamp(+(o.tx ?? 0), 0, 1), learn: clamp(+(o.l ?? 0), 0, 1), explore: Number.isFinite(o.ex) ? clamp(o.ex, 0, 1) : undefined, poison: clamp(+(o.po ?? 0), 0, 1), armour: clamp(+(o.ar ?? 0), 0, 1), grow: clamp(+(o.gr ?? 0.04), 0, 0.3), eyes: clamp(+(o.ey ?? 0), 0, 1), mouth: clamp(+(o.mo ?? 0.5), 0, 1), gift: GIFTS[o.gi] ? +o.gi : 0, leak: Float32Array.from({ length: N_HID }, (_, h) => clamp(+((o.lk && o.lk[h]) ?? 0), 0, 0.95)) };
 }
 
 // Shareable DNA codes: a creature's genome plus its species' name and colour.
@@ -910,6 +917,7 @@ export class World {
     } else if (this.opts.origin === 'cell') {
       // Life begins once: a single cell by a vent. Everything descends from it.
       this.firstCell = firstCellGenome(this.rng);
+      if (this.opts.exploration != null) this.firstCell.explore = this.opts.exploration;
       if (this.opts.freeResponses) {
         // Remove even the founder's faint random reactions to other animals.
         for (let h = 0; h < N_HID; h++) this.firstCell.w.fill(0, h * N_IN + IN.peer, h * N_IN + IN.energy);
@@ -2759,6 +2767,12 @@ export class World {
       inp[44] = (adx * ch + ady * sh) / d;
     } else inp[43] = inp[44] = 0;
 
+    this.decide(c, every);
+  }
+
+  // The lab and the ocean use the same decision, exploration and learning
+  // code. Outcomes belong to the previous decision, never the next one.
+  decide(c, every = 1) {
     if (this.opts.learning && c.genome.learn > 0.005) this.learn(c, every);
     c.hurt = Math.max(Math.min(1, c.pain / every / (0.04 * c.cap)), (c.hurt || 0) * Math.pow(0.92, every));
     c.intake += (c.gain / every - c.intake) * 0.02 * every; // what it eats, on average (energy per tick)
@@ -2766,12 +2780,12 @@ export class World {
     c.gain = 0;
     c.pain = 0;
     c.fresh = false;
-    think(c.w, inp, c.hid, c.out, c.genome.leak, c.wT);
+    think(c.w, c.input, c.hid, c.out, c.genome.leak, c.wT);
     if (c.trace) {
       // remember which decision connections were just active
       // explore: wobble the turn and thrust, and remember which connections carried the wobble
       const tr = c.trace, hid = c.hid, out = c.out;
-      const sd = EXPLORE * c.genome.learn, decay = Math.pow(TRACE_DECAY, every);
+      const sd = EXPLORE * (c.genome.explore ?? c.genome.learn), decay = Math.pow(TRACE_DECAY, every);
       let k = 0;
       for (const o of LEARN_OUTS) {
         const xi = GAUSS_TABLE[(this.rng() * 1024) | 0] * sd;
@@ -2798,21 +2812,23 @@ export class World {
     c.attack = out[OUT.attack] > 0;
   }
 
-  // Reward-modulated Hebbian learning on the decision layer: what just
-  // happened (food minus pain) strengthens or weakens the connections that
-  // were recently active, and learned changes slowly fade back to instinct.
+  // Reward recent perturbations relative to the animal's own running
+  // average. A zero learning rate freezes the weights but keeps the
+  // exploratory actions and random stream for a matched control.
   learn(c, every = 1) {
     if (c.w === c.genome.w) {
       c.w = new Float32Array(c.genome.w);
       c.trace = new Float32Array(PLASTIC.length);
       return;
     }
+    const rate = this.opts.credit ?? 1;
+    if (!rate) return;
     const reward = clamp((c.gain - PAIN_WEIGHT * c.pain) / every / (0.03 * c.cap), -1, 1);
     // learn from surprises: outcomes better or worse than this creature usually gets
     const surprise = reward - c.rAvg;
     c.rAvg += (reward - c.rAvg) * 0.01 * every;
     const w = c.w, innate = c.genome.w, tr = c.trace;
-    const eta = LEARN_RATE * c.genome.learn * surprise * every;
+    const eta = LEARN_RATE * c.genome.learn * surprise * every * rate;
     const forget = FORGET * every;
     for (let k = 0; k < PLASTIC.length; k++) {
       const i = PLASTIC[k];
