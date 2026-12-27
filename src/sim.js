@@ -874,6 +874,8 @@ export class World {
     };
     this.creatureGrid = new Grid(this.W, this.H);
     this.foodGrid = new Grid(this.W, this.H);
+    this.thinkers = [];
+    this.inBush = [];
     this.vents = [];
     // environment maps: temperature and toxicity, with their gradients
     this.envCols = Math.ceil(this.W / ENV_CELL);
@@ -892,7 +894,7 @@ export class World {
     this.upwellings = []; // {x, y, r, peak}: rich water wells up once a year
     this.coverVersion = 0;
     this.leaves = []; // every bush leaf {x, y, r}: solid
-    this.leafCells = new Map();
+    this.leafCells = [];
     this.leafCache = new WeakMap(); // bush -> its leaves (worked out from the bush, not saved)
     this.pebbles = []; // loose stones {x, y, r, held}
     this.pebbleCells = new Map();
@@ -1035,9 +1037,9 @@ export class World {
     return (this.tick % this.opts.dayLength) / this.opts.dayLength;
   }
   // how well eyes see strangers here and now (1 in daylight near the surface)
-  sightAt(x, y) {
+  sightAt(x, y, depth = this.terrain.depthAt(x, y)) {
     const ns = this.opts.nightSight ?? 0.45;
-    return ns + (1 - ns) * this.light * (1 - 0.55 * this.terrain.depthAt(x, y));
+    return ns + (1 - ns) * this.light * (1 - 0.55 * depth);
   }
 
   // the current at (x, y), into cx, cy
@@ -1524,10 +1526,18 @@ export class World {
     const stealth = this.opts.stealth !== false, barrens = this.opts.barrens, F = this.fields;
     const nb = this.bushes.length;
     const load = this.bushLoad && this.bushLoad.length === nb ? this.bushLoad.fill(0) : (this.bushLoad = new Float32Array(nb));
+    // Only occupants need a second pass for crowding. Queue decisions in creature order.
+    const thinkers = this.thinkers, inBush = this.inBush;
+    let nThink = 0, nBush = 0;
     for (let i = 0; i < cs.length; i++) {
       const c = cs[i];
+      const due = c.fresh || (this.tick + c.id) % every === 0;
+      if (c.alive && !c.heldBy) {
+        if (due) thinkers[nThink++] = i;
+        else c.pushX = c.pushY = 0;
+      }
       // (looked up on the ticks it thinks: a body moves only a few px in between)
-      if (c.fresh || (this.tick + c.id) % every === 0 || c.bushIdx >= nb) {
+      if (due || c.bushIdx >= nb) {
         c.cover = this.coverAt(c.x, c.y);
         if (c.cover === 0) {
           // between the rocks, or (for a small body) down in the seagrass
@@ -1546,45 +1556,32 @@ export class World {
         c.cdy = this.coverDy;
         c.cd = this.coverD;
       }
-      if (c.bushIdx >= 0) load[c.bushIdx] += c.radius * c.radius;
-    }
-    for (let i = 0; i < cs.length; i++) {
-      const c = cs[i];
-      // how full its bush is (1 = full); an overfull bush gives its occupants away, and is uncomfortable
-      c.crowd = 0;
-      let bushHide = BUSH_HIDE;
       if (c.bushIdx >= 0) {
-        const b = this.bushes[c.bushIdx];
-        c.crowd = load[c.bushIdx] / (BUSH_ROOM * b.r * b.r);
-        bushHide = BUSH_HIDE + (1 - BUSH_HIDE) * clamp(c.crowd - 0.5, 0, 1);
-        if (c.crowd > 1) {
-          const hurt = (c.crowd - 1) * CROWD_COST * c.cap;
-          c.energy -= hurt;
-          c.pain += hurt;
-        }
+        load[c.bushIdx] += c.radius * c.radius;
+        inBush[nBush++] = i;
+      } else {
+        c.crowd = 0;
+        this.setVisibility(c, stealth, BUSH_HIDE);
       }
-      let vis = c.cover === 2 ? bushHide : c.cover === 1 ? 1 - (1 - KELP_HIDE) * c.stand : c.cover === 3 ? CREVICE_HIDE : c.cover === 4 ? 1 - (1 - SEAGRASS_HIDE) * c.stand : 1;
-      if (stealth) {
-        const sp = Math.sqrt(c.vx * c.vx + c.vy * c.vy) / (c.maxSpeed * 0.35);
-        vis *= STILL_HIDE + (1 - STILL_HIDE) * (sp > 1 ? 1 : sp);
+    }
+    for (let i = 0; i < nBush; i++) {
+      const c = cs[inBush[i]];
+      // how full its bush is (1 = full); an overfull bush gives its occupants away, and is uncomfortable
+      const b = this.bushes[c.bushIdx];
+      c.crowd = load[c.bushIdx] / (BUSH_ROOM * b.r * b.r);
+      const bushHide = BUSH_HIDE + (1 - BUSH_HIDE) * clamp(c.crowd - 0.5, 0, 1);
+      if (c.crowd > 1) {
+        const hurt = (c.crowd - 1) * CROWD_COST * c.cap;
+        c.energy -= hurt;
+        c.pain += hurt;
       }
-      if (c.genome.gift === GIFT.mask) {
-        // over a floor to copy, and all but still, it takes on its colours
-        const calm = c.vx * c.vx + c.vy * c.vy < c.maxSpeed * c.maxSpeed * 0.05 && T.habAt(c.x, c.y) !== HAB.DEEP;
-        c.fx.mask = clamp(c.fx.mask + (calm ? 0.04 : -0.06), 0, 1);
-        vis *= 1 - MASK_HIDE * c.fx.mask;
-      }
-      if (c.fx.ink > 0) vis *= INK_HIDE;
-      c.vis = vis;
-      c.vis2 = vis * vis;
+      this.setVisibility(c, stealth, bushHide);
     }
     if (this.scents.length) this.gridScents();
     // (half the creatures at a time; a body acts on its last decision in between)
-    for (let i = 0; i < cs.length; i++) {
-      const c = cs[i];
-      if (!c.alive || c.heldBy) continue;
-      if (c.fresh || (this.tick + c.id) % every === 0) this.senseAndThink(c, i, every);
-      else c.pushX = c.pushY = 0;
+    for (let j = 0; j < nThink; j++) {
+      const i = thinkers[j];
+      this.senseAndThink(cs[i], i, every);
     }
     if (this.experience && this.tick % WINDOW === 0) this.experience.sample(this);
     for (let i = 0; i < cs.length; i++) if (cs[i].alive && !cs[i].heldBy) this.act(cs[i], i);
@@ -1651,6 +1648,23 @@ export class World {
       this.recordHistory();
       this.detectCrash();
     }
+  }
+
+  setVisibility(c, stealth, bushHide) {
+    let vis = c.cover === 2 ? bushHide : c.cover === 1 ? 1 - (1 - KELP_HIDE) * c.stand : c.cover === 3 ? CREVICE_HIDE : c.cover === 4 ? 1 - (1 - SEAGRASS_HIDE) * c.stand : 1;
+    if (stealth) {
+      const sp = Math.sqrt(c.vx * c.vx + c.vy * c.vy) / (c.maxSpeed * 0.35);
+      vis *= STILL_HIDE + (1 - STILL_HIDE) * (sp > 1 ? 1 : sp);
+    }
+    if (c.genome.gift === GIFT.mask) {
+      // over a floor to copy, and all but still, it takes on its colours
+      const calm = c.vx * c.vx + c.vy * c.vy < c.maxSpeed * c.maxSpeed * 0.05 && this.terrain.habAt(c.x, c.y) !== HAB.DEEP;
+      c.fx.mask = clamp(c.fx.mask + (calm ? 0.04 : -0.06), 0, 1);
+      vis *= 1 - MASK_HIDE * c.fx.mask;
+    }
+    if (c.fx.ink > 0) vis *= INK_HIDE;
+    c.vis = vis;
+    c.vis2 = vis * vis;
   }
 
   // Two incoming plankton pulses per day. No changes to a swimmer's controls.
@@ -1841,7 +1855,7 @@ export class World {
   // every leaf, and a lookup grid for collisions (rebuilt when the bushes change)
   rebuildLeaves() {
     const cols = this.rockCols, rows = Math.ceil(this.H / CELL);
-    const cells = new Map();
+    const cells = new Array(cols * rows);
     const all = [];
     for (const b of this.bushes) for (const l of this.bushLeaves(b)) all.push(l);
     all.forEach((l, i) => {
@@ -1851,8 +1865,7 @@ export class World {
       for (let gy = y0; gy <= y1; gy++) {
         for (let gx = x0; gx <= x1; gx++) {
           const key = (((gy % rows) + rows) % rows) * cols + (((gx % cols) + cols) % cols);
-          let list = cells.get(key);
-          if (!list) cells.set(key, (list = []));
+          const list = cells[key] || (cells[key] = []);
           list.push(i);
         }
       }
@@ -1862,7 +1875,7 @@ export class World {
     this.leavesFor = this.coverVersion;
   }
   leavesNear(x, y) {
-    return this.leafCells.get(Math.floor(y / CELL) * this.rockCols + Math.floor(x / CELL));
+    return this.leafCells[Math.floor(y / CELL) * this.rockCols + Math.floor(x / CELL)];
   }
   insideLeaf(x, y, pad = 0) {
     const list = this.leavesNear(x, y);
@@ -2430,123 +2443,123 @@ export class World {
     const para = c.parasites;
     const collide = this.opts.collisions !== false;
     const keen = this.opts.eyesGene !== false ? (c.genome.eyes ?? 0) * EYES_GAIN : 0;
-    const dark = this.sightAt(x, y); // (1 in daylight)
+    const depth = this.terrain.depthAt(x, y);
+    const dark = this.sightAt(x, y, depth); // (1 in daylight)
     const echo = c.genome.gift === GIFT.echo ? ECHO : 0;
     let pushX = 0, pushY = 0;
     const cg = this.creatureGrid;
     {
       const start = cg.start, items = cg.items;
       for (let gy = gy0; gy <= gy1; gy++) {
-        for (let cell = gy * gCols + gx0, last = gy * gCols + gx1; cell <= last; cell++) {
-          for (let k = start[cell], e = start[cell + 1]; k < e; k++) {
-            const j = items[k];
-            if (j === idx) continue;
-            const o = cs[j];
-            if (!o.alive) continue;
-            const dx = o.x - x;
-            const dy = o.y - y;
-            const d2 = dx * dx + dy * dy;
-            if (d2 >= s2) continue;
-            const foreign = o.species !== mySp;
-            // a stranger hidden in kelp, or keeping still, is only seen from close by
-            let seen = true;
-            if (foreign) {
-              const ov = o.vis ?? 1;
-              let v = keen > 0 && ov < 1 ? ov + (1 - ov) * keen : ov;
-              // in the dark a stranger is seen from closer by, unless it glows (keen eyes help)
-              if (dark < 1) v *= dark + (1 - dark) * (o.glow > keen ? o.glow : keen);
-              if (v < echo) v = echo;
-              seen = d2 < s2 * v * v;
+        // Counting sort puts consecutive cells in one span, in the same visit order.
+        const row = gy * gCols;
+        for (let k = start[row + gx0], e = start[row + gx1 + 1]; k < e; k++) {
+          const j = items[k];
+          if (j === idx) continue;
+          const o = cs[j];
+          const dx = o.x - x;
+          const dy = o.y - y;
+          const d2 = dx * dx + dy * dy;
+          if (d2 >= s2 || !o.alive) continue;
+          const foreign = o.species !== mySp;
+          // a stranger hidden in kelp, or keeping still, is only seen from close by
+          let seen = true;
+          if (foreign) {
+            const ov = o.vis ?? 1;
+            let v = keen > 0 && ov < 1 ? ov + (1 - ov) * keen : ov;
+            // in the dark a stranger is seen from closer by, unless it glows (keen eyes help)
+            if (dark < 1) v *= dark + (1 - dark) * (o.glow > keen ? o.glow : keen);
+            if (v < echo) v = echo;
+            seen = d2 < s2 * v * v;
+          }
+          // bodies that overlap push apart; the lighter one gives way more
+          if (collide) {
+            const rr = c.radius + o.radius;
+            if (d2 < rr * rr && d2 > 1e-6) {
+              const d = Math.sqrt(d2);
+              const share = (o.size * o.size) / (c.size * c.size + o.size * o.size);
+              const push = ((rr - d) * 0.5 * share) / d;
+              pushX -= dx * push;
+              pushY -= dy * push;
             }
-            // bodies that overlap push apart; the lighter one gives way more
-            if (collide) {
-              const rr = c.radius + o.radius;
-              if (d2 < rr * rr && d2 > 1e-6) {
-                const d = Math.sqrt(d2);
-                const share = (o.size * o.size) / (c.size * c.size + o.size * o.size);
-                const push = ((rr - d) * 0.5 * share) / d;
-                pushX -= dx * push;
-                pushY -= dy * push;
+          }
+          // parasites pass between touching bodies (less readily to other species)
+          if (para > 0.2 && o.parasites < 0.02) {
+            const r = c.radius + o.radius + 4;
+            if (d2 < r * r) {
+              const risk = IMM_RISK[immMismatch(o.genome.imm, c.pStrain)] * (o.species === mySp ? 1 : 0.25);
+              if (this.rng() < this.opts.parasiteTransmit * para * risk * every) this.infect(o, c.pStrain);
+            }
+          }
+          // The two motion channels can include nearby lookalikes.
+          // Kin identity and mating still use the original signals.
+          if (rough && d2 < MAX_WAKE * MAX_WAKE) shelter += wakeCover(o, dx, dy, d2);
+          if (lateral && d2 < MOTION_R2 && (!foreign || (lateral > 1 && seen && o.size > mySize * 0.68 && o.size * 0.68 < mySize))) {
+            const weight = 1 - d2 / MOTION_R2;
+            vxSum += weight * o.vx;
+            vySum += weight * o.vy;
+            speedSum += weight * Math.sqrt(o.vx * o.vx + o.vy * o.vy);
+          }
+          if (seen && d2 < best) {
+            best = d2;
+            peer = o;
+            bdx = dx;
+            bdy = dy;
+          }
+          // disease spreads between touching members of the same species
+          if (spreading && !foreign && o.sick === 0 && o.immune <= 0) {
+            const r = c.radius + o.radius + 8;
+            if (d2 < r * r && this.rng() < this.opts.plagueTransmit * this.susceptibility(o) * every) o.sick = PLAGUE_DURATION;
+          }
+          if (!foreign) {
+            kinN++;
+            if (motion) {
+              // Near swimmers make stronger signals. Measure actual swimming
+              // in the water, so drift and a stationary body's pose are silent.
+              const weight = (1 - d2 / s2) ** 2;
+              kinWeight += weight;
+              kx += dx * weight;
+              ky += dy * weight;
+              if (!lateral) {
+                khx += o.vx * weight;
+                khy += o.vy * weight;
               }
+            } else {
+              kx += dx;
+              ky += dy;
+              khx += o.hx;
+              khy += o.hy;
             }
-            // parasites pass between touching bodies (less readily to other species)
-            if (para > 0.2 && o.parasites < 0.02) {
-              const r = c.radius + o.radius + 4;
-              if (d2 < r * r) {
-                const risk = IMM_RISK[immMismatch(o.genome.imm, c.pStrain)] * (o.species === mySp ? 1 : 0.25);
-                if (this.rng() < this.opts.parasiteTransmit * para * risk * every) this.infect(o, c.pStrain);
-              }
+            kglow += o.glow;
+            if (d2 < SCHOOL_R2) {
+              kinClose++;
+              // in the wake: ahead of me, heading roughly my way
+              const along = dx * ch + dy * sh;
+              if (!rough && along > 0 && along * along > d2 * 0.7 && o.hx * ch + o.hy * sh > 0.7) draft = 1;
             }
-            // The two motion channels can include nearby lookalikes.
-            // Kin identity and mating still use the original signals.
-            if (rough && d2 < MAX_WAKE * MAX_WAKE) shelter += wakeCover(o, dx, dy, d2);
-            if (lateral && d2 < MOTION_R2 && (!foreign || (lateral > 1 && seen && o.size > mySize * 0.68 && o.size * 0.68 < mySize))) {
-              const weight = 1 - d2 / MOTION_R2;
-              vxSum += weight * o.vx;
-              vySum += weight * o.vy;
-              speedSum += weight * Math.sqrt(o.vx * o.vx + o.vy * o.vy);
+            if (
+              seeking && d2 < mbest && o.mateOk && o.age > 150 && o.sick === 0 && o.size >= o.genome.size * 0.98 && o.energy > o.cap * mateEnergy &&
+              (mySex === 0 || o.sexSign !== mySex) && quickDistance(c.genome, o.genome) < compat
+            ) {
+              mbest = d2;
+              mate = o;
+              mdx = dx;
+              mdy = dy;
             }
-            if (seen && d2 < best) {
-              best = d2;
-              peer = o;
-              bdx = dx;
-              bdy = dy;
-            }
-            // disease spreads between touching members of the same species
-            if (spreading && !foreign && o.sick === 0 && o.immune <= 0) {
-              const r = c.radius + o.radius + 8;
-              if (d2 < r * r && this.rng() < this.opts.plagueTransmit * this.susceptibility(o) * every) o.sick = PLAGUE_DURATION;
-            }
-            if (!foreign) {
-              kinN++;
-              if (motion) {
-                // Near swimmers make stronger signals. Measure actual swimming
-                // in the water, so drift and a stationary body's pose are silent.
-                const weight = (1 - d2 / s2) ** 2;
-                kinWeight += weight;
-                kx += dx * weight;
-                ky += dy * weight;
-                if (!lateral) {
-                  khx += o.vx * weight;
-                  khy += o.vy * weight;
-                }
-              } else {
-                kx += dx;
-                ky += dy;
-                khx += o.hx;
-                khy += o.hy;
-              }
-              kglow += o.glow;
-              if (d2 < SCHOOL_R2) {
-                kinClose++;
-                // in the wake: ahead of me, heading roughly my way
-                const along = dx * ch + dy * sh;
-                if (!rough && along > 0 && along * along > d2 * 0.7 && o.hx * ch + o.hy * sh > 0.7) draft = 1;
-              }
-              if (
-                seeking && d2 < mbest && o.mateOk && o.age > 150 && o.sick === 0 && o.size >= o.genome.size * 0.98 && o.energy > o.cap * mateEnergy &&
-                (mySex === 0 || o.sexSign !== mySex) && quickDistance(c.genome, o.genome) < compat
-              ) {
-                mbest = d2;
-                mate = o;
-                mdx = dx;
-                mdy = dy;
-              }
-              continue;
-            }
-            if (!seen) continue;
-            if (d2 < pbest && o.look * 1.05 < mySize) {
-              pbest = d2;
-              prey = o;
-              qdx = dx;
-              qdy = dy;
-            }
-            if (d2 < tbest && o.genome.diet > 0.3 && (o.look > mySize * 1.05 || (this.opts.loom && o.look > mySize * 0.72 && dx * o.hx + dy * o.hy < 0))) {
-              tbest = d2;
-              threat = o;
-              tdx = dx;
-              tdy = dy;
-            }
+            continue;
+          }
+          if (!seen) continue;
+          if (d2 < pbest && o.look * 1.05 < mySize) {
+            pbest = d2;
+            prey = o;
+            qdx = dx;
+            qdy = dy;
+          }
+          if (d2 < tbest && o.genome.diet > 0.3 && (o.look > mySize * 1.05 || (this.opts.loom && o.look > mySize * 0.72 && dx * o.hx + dy * o.hy < 0))) {
+            tbest = d2;
+            threat = o;
+            tdx = dx;
+            tdy = dy;
           }
         }
       }
@@ -2643,11 +2656,12 @@ export class World {
     inp[33] = c.parasites;
     inp[34] = c.sexSign;
 
+    const sample = ((this.tick + c.id) & 3) === 0 || c.fresh;
     // the water: warmth relative to my comfort, toxicity, and which way each rises
     if (this.opts.environment) {
       // the maps change only every 30 ticks, so each creature re-reads them every
       // 4 ticks (staggered); its gradients still turn with it every tick
-      if (((this.tick + c.id) & 3) === 0 || c.fresh) {
+      if (sample) {
         this.envSample(x, y);
         c.temp = this.eT;
         c.toxHere = this.eX;
@@ -2706,13 +2720,13 @@ export class World {
     {
       const Tr = this.terrain;
       inp[66] = this.light * 2 - 1;
-      inp[67] = Tr.depthAt(x, y);
+      inp[67] = depth;
       this.currentAt(x, y);
       const fx = this.cx, fy = this.cy, fm = Math.sqrt(fx * fx + fy * fy);
       const fk = fm > 1e-6 ? Math.min(1, fm / 0.5) / fm : 0;
       inp[68] = (fy * ch - fx * sh) * fk;
       inp[69] = (fx * ch + fy * sh) * fk;
-      if (((this.tick + c.id) & 3) === 0 || c.fresh) {
+      if (sample) {
         c.upX = Tr.depthAt(x - 30, y) - Tr.depthAt(x + 30, y);
         c.upY = Tr.depthAt(x, y - 30) - Tr.depthAt(x, y + 30);
       }
@@ -2732,7 +2746,7 @@ export class World {
     } else inp[45] = inp[46] = inp[47] = 0;
     // the smell of food: where plankton is richer, far beyond sight
     if (this.opts.smell !== false) {
-      if (((this.tick + c.id) & 3) === 0 || c.fresh) {
+      if (sample) {
         this.smellSample(c);
         const g = c.smellG;
         g[0] = this.sS;
@@ -2753,8 +2767,8 @@ export class World {
     // from about 2.6% to 1%)
     let touch = false;
     if (peer) {
-      const tdx2 = peer.x - x, tdy2 = peer.y - y, tr = c.radius + peer.radius + 6;
-      touch = tdx2 * tdx2 + tdy2 * tdy2 < tr * tr;
+      const tr = c.radius + peer.radius + 6;
+      touch = best < tr * tr;
     }
     if (touch) {
       inp[56] = (peer.energy / peer.cap) * 2 - 1;
@@ -2764,7 +2778,7 @@ export class World {
     // the nearest loose pebble, and whether it is carrying one
     if (this.pebbles.length) {
       // look for the nearest loose pebble every fourth tick (staggered); follow it in between
-      if (((this.tick + c.id) & 3) === 0 || c.fresh) {
+      if (sample) {
         let pb = PEBBLE_SENSE * PEBBLE_SENSE;
         c.pebIdx = -1;
         for (const list of this.pebbleLists(x, y)) {
@@ -3113,7 +3127,8 @@ export class World {
       c.vy *= 0.5;
     }
     c.phase += 0.15 + c.thrust * 0.5;
-    if (c.vx * c.vx + c.vy * c.vy < c.maxSpeed * c.maxSpeed * 0.04) {
+    const speed2 = c.vx * c.vx + c.vy * c.vy;
+    if (speed2 < c.maxSpeed * c.maxSpeed * 0.04) {
       if (++c.still >= 90) c.lurkUntil = this.tick + 45;
     } else c.still = 0;
     if (c.nausea > 0) c.nausea--;
@@ -3126,8 +3141,9 @@ export class World {
     // a starving creature slows its metabolism (torpor)
     const torpid = this.opts.torpor !== false && c.energy < c.cap * TORPOR_LEVEL;
     let upkeep = c.basal * (torpid ? 1 - TORPOR_SAVING : 1);
+    const speed = Math.sqrt(speed2);
     if (c.gDiet > 0.3 && this.opts.restSaving > 0) {
-      const v = Math.sqrt(c.vx * c.vx + c.vy * c.vy) / (c.maxSpeed * 0.35);
+      const v = speed / (c.maxSpeed * 0.35);
       if (v < 1) upkeep *= 1 - this.opts.restSaving * c.gDiet * (1 - v);
     }
     c.energy -= upkeep + swim + Math.abs(c.turn) * 0.02 + c.glow * 0.006;
@@ -3165,7 +3181,8 @@ export class World {
     } else if (c.immune > 0) c.immune--;
 
     const diet = c.genome.diet;
-    this.eat(c);
+    const k = this.fields.index(c.x, c.y);
+    this.eat(c, k, speed);
 
     // what its body burned goes back to the water as nutrients
     if (c.gut > 0) {
@@ -3177,7 +3194,6 @@ export class World {
     }
     const burned = had + c.gain - c.energy - c.gut;
     if (burned > 0) {
-      const k = this.fields.index(c.x, c.y);
       if (this.fields.water[k]) {
         this.fields.N[k] += burned * 0.9;
         this.fields.gained += burned * 0.9;
@@ -4084,10 +4100,8 @@ export class World {
   // Feeding. Its mouth takes in what is in the water around it: plankton as it
   // swims through it, algae and detritus off the floor (best when it is not
   // rushing). Meat and krill are swallowed whole on touch.
-  eat(c) {
+  eat(c, k = this.fields.index(c.x, c.y), v = Math.sqrt(c.vx * c.vx + c.vy * c.vy)) {
     const F = this.fields;
-    const k = F.index(c.x, c.y);
-    const v = Math.sqrt(c.vx * c.vx + c.vy * c.vy);
     c.foodRate = 0;
     if (c.hunt) return; // (its jaws are busy)
     if (c.energy < c.cap && F.water[k]) {
@@ -4220,11 +4234,11 @@ export class World {
 
   // Growing up, and (for a well-fed adult) growing on: bigger bodies need more food.
   grow(c) {
+    if (c.energy < c.cap * 0.5) return;
     const adult = c.genome.size;
     const k = this.opts.growCost ?? GROW_COST;
     if (c.size < adult - 1e-6) {
       // the young grow on their surplus
-      if (c.energy < c.cap * 0.5) return;
       const ds = Math.min(adult - c.size, GROW_RATE * adult);
       const cost = ((c.size + ds) ** 2 - c.size ** 2) * k;
       if (c.energy - cost < c.cap * 0.4) return;
@@ -4232,7 +4246,7 @@ export class World {
       c.size = adult - c.size - ds < 1e-6 ? adult : c.size + ds;
     } else {
       // the grown keep putting a share of what they eat into their bodies
-      if (this.opts.keepGrowing === false || c.energy < c.cap * 0.5) return;
+      if (this.opts.keepGrowing === false) return;
       const max = adult * MAX_GROWTH;
       if (c.size >= max - 1e-6) return;
       const budget = Math.min((c.intake || 0) * (c.genome.grow ?? 0.04), c.energy - c.cap * 0.5);
@@ -4285,16 +4299,19 @@ export class World {
       list.push(i);
     });
     this.pebbleCells = cells;
+    this.pebbleHoods = new Array(cols * rows);
     this.pebbleCols = cols;
     this.pebbleRows = rows;
     this.pebblesDirty = false;
   }
-  // the lists of loose pebbles in the 3x3 cells around (x, y) (a reused array)
+  // Cache the ordered 3x3 lists until the grid is rebuilt. Positions stay live.
   pebbleLists(x, y) {
-    const out = this._pebbleLists || (this._pebbleLists = []);
-    out.length = 0;
     const cols = this.pebbleCols, rows = this.pebbleRows;
+    if (!cols || !rows) return [];
     const cx = Math.floor(x / PEBBLE_CELL), cy = Math.floor(y / PEBBLE_CELL);
+    const key = (((cy % rows) + rows) % rows) * cols + (((cx % cols) + cols) % cols);
+    if (this.pebbleHoods[key]) return this.pebbleHoods[key];
+    const out = this.pebbleHoods[key] = [];
     for (let oy = -1; oy <= 1; oy++) {
       const row = (((cy + oy) % rows) + rows) % rows;
       for (let ox = -1; ox <= 1; ox++) {
