@@ -11,7 +11,7 @@
 // a whole sea dead with 6,000 uneaten pellets in it).
 // Each tick updates a few rows, so every cell is brought up to date once in STRIDE ticks.
 import { HAB } from './terrain.js?v=202612262339';
-import { quantToB64, b64ToQuant } from './rng.js?v=202612262339';
+import { quantToB64, b64ToQuant, f32ToB64, b64ToF32 } from './rng.js?v=202612262339';
 
 export const F_CELL = 25; // px per cell
 export const STRIDE = 30; // ticks between updates of a cell
@@ -32,7 +32,7 @@ const BED = { [HAB.SEAGRASS]: 36, [HAB.REEF]: 34, [HAB.KELP]: 60, [HAB.ROCK]: 24
 const SAVE_SCALE = 1 / 8; // (16-bit steps of 1/256, up to 128)
 
 export class Fields {
-  constructor(terrain, flow, { empty = false } = {}) {
+  constructor(terrain, flow, { empty = false, suspension = 0 } = {}) {
     this.t = terrain;
     this.flow = flow;
     const C = (this.C = Math.ceil(terrain.W / F_CELL)), R = (this.R = Math.ceil(terrain.H / F_CELL));
@@ -41,6 +41,7 @@ export class Fields {
     this.A = new Float32Array(n);
     this.D = new Float32Array(n);
     this.N = new Float32Array(n);
+    this.silt = suspension > 0 ? new Float32Array(n) : null;
     this.water = new Uint8Array(n);
     this.light = new Float32Array(n); // how much sun reaches the cell
     this.bed = new Float32Array(n); // how much algae its floor can hold in that light
@@ -86,6 +87,7 @@ export class Fields {
     }
     this.capA.set(this.bed);
     this.feed.set(this.coast);
+    if (this.silt) for (let j = 0; j < R; j++) this.stir(j, 0);
   }
 
   // Where nutrients flow in now, and where vents keep bacterial mats alive.
@@ -121,7 +123,29 @@ export class Fields {
   // One tick's share of the work. sun: the season's and the hour's light (about 1);
   // fertility scales growth and what flows in.
   step(tick, sun, fertility, fronts = false) {
-    for (let j = tick % STRIDE; j < this.R; j += STRIDE) this.row(j, sun, fertility, fronts ? tick : -1);
+    for (let j = tick % STRIDE; j < this.R; j += STRIDE) {
+      this.row(j, sun, fertility, fronts ? tick : -1);
+      if (this.silt) this.stir(j, tick);
+    }
+  }
+
+  // A model of intermittent mixing on the shelf. Travelling bands of
+  // suspended material are displaced by the local current. This is a
+  // contrast mask, not a particle simulation or part of the food budget.
+  // It never obscures animals, changes their intake or consumes an RNG draw.
+  stir(j, tick) {
+    const { C, light, silt, flow } = this;
+    const { u, v, C: cols, cell = 40 } = flow;
+    const row = Math.min(flow.R - 1, Math.round((j + 0.5) * F_CELL / cell)) * cols;
+    const a = j * 0.29 + 1.1 * Math.sin(j * 0.13) - tick * 0.008;
+    const b = j * 0.42 + tick * 0.006;
+    for (let i = 0, k = j * C; i < C; i++, k++) {
+      if (light[k] < 0.18) continue; // deep water and land stay clear
+      const f = row + Math.min(cols - 1, Math.round((i + 0.5) * F_CELL / cell));
+      const strength = Math.sin(0.51 * i + a - u[f] * 1.8 - v[f]) +
+        0.5 * Math.sin(b - 0.22 * i - v[f] * 1.5);
+      silt[k] = Math.min(1, Math.max(0, (strength - 0.45) * 2));
+    }
   }
 
   // Experimental nursery inlet. Mix the suspended plankton still in the
@@ -286,11 +310,13 @@ export class Fields {
 
   serialize() {
     const o = { gained: Math.round(this.gained), lost: Math.round(this.lost) };
+    if (this.silt) o.silt = f32ToB64(this.silt);
     for (const L of ['P', 'A', 'D', 'N']) o[L] = quantToB64(this[L].map((x) => x * SAVE_SCALE));
     return o;
   }
   restore(o) {
     this.gained = o.gained;
+    if (this.silt && o.silt) this.silt.set(b64ToF32(o.silt));
     this.lost = o.lost;
     for (const L of ['P', 'A', 'D', 'N']) {
       const a = b64ToQuant(o[L]);

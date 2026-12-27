@@ -884,7 +884,7 @@ export class World {
     this.terrain = new Terrain(this.seed, this.W, this.H, this.opts);
     this.flow = new Flow(this.terrain, this.opts);
     this.flow.update(0);
-    this.fields = new Fields(this.terrain, this.flow, { empty });
+    this.fields = new Fields(this.terrain, this.flow, { empty, suspension: this.opts.suspension });
     this.light = this.daylight();
     if (empty) return;
     for (let i = 0; i < this.opts.vents; i++) {
@@ -2352,8 +2352,16 @@ export class World {
       const steep = g / (here + 0.02 * c.size); // how much richer one cell further on, relative to here
       // Chemical contrast sensitivity matures over the first breeding cycle.
       // A shallow gradient is a weak signal, especially just after hatching.
-      const threshold = this.opts.freeResponses && c.gen > 0
+      let threshold = this.opts.freeResponses && c.gen > 0
         ? Math.max(this.opts.contrast ?? 0.15, c.age < 150 ? 0.15 + 1.35 * (1 - c.age / 150) : 0.15) : 0.15;
+      // Mixing weakens the local bearing alone. Do not tell the brain
+      // which other cues to use, or even when the water has clouded.
+      const silt = this.fields.silt;
+      if (silt) {
+        const near = silt[a] + (silt[a + 1] - silt[a]) * tx;
+        const far = silt[a + C] + (silt[a + C + 1] - silt[a + C]) * tx;
+        threshold *= 1 + this.opts.suspension * (near + (far - near) * ty);
+      }
       const pull = g > 1e-9 ? (steep > threshold ? 1 : steep / threshold) / g : 0;
       inp[0] = (gy * ch - gx * sh) * pull;
       inp[1] = (gx * ch + gy * sh) * pull;
