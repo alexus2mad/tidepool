@@ -97,12 +97,43 @@ export function crossValidate(rows, signal, ridge = 0.001) {
   return err.map((s, j) => base[j] > 0 ? 1 - s / base[j] : null);
 }
 
+// Same slots can mean different things to different species. Fit only
+// to an animal's own past and predict the last third of its windows.
+// Both training and testing require it to survive the observation span.
+export function withinAnimal(rows, ridge = 0.1) {
+  const animals = new Map();
+  for (const row of rows) {
+    if (!animals.has(row.id)) animals.set(row.id, []);
+    animals.get(row.id).push(row);
+  }
+  let n = 0;
+  const base = [0, 0, 0];
+  const scores = { prior: [0, 0, 0], input: [0, 0, 0], hidden: [0, 0, 0] };
+  for (const series of animals.values()) {
+    if (series.length < 15) continue;
+    n++;
+    const split = Math.floor(series.length * 2 / 3);
+    const train = series.slice(0, split), test = series.slice(split);
+    for (let j = 0; j < 3; j++) {
+      const average = train.reduce((s, row) => s + row.y[j], 0) / train.length;
+      for (const row of test) base[j] += (average - row.y[j]) ** 2;
+    }
+    for (const [signal, err] of Object.entries(scores)) {
+      const predict = fit(train, signal, ridge);
+      for (const row of test) for (let j = 0; j < 3; j++) err[j] += (predict(row, j) - row.y[j]) ** 2;
+    }
+  }
+  for (const [key, err] of Object.entries(scores))
+    scores[key] = err.map((s, j) => base[j] > 0 ? 1 - s / base[j] : null);
+  return { n, ...scores };
+}
+
 export function forecast(save, ticks = 600) {
   if (24 % save.opts.thinkEvery !== 0 || ticks < 48) throw new Error('Need complete 24-tick windows');
   const rows = windows(World.deserialize(save), ticks);
   const donors = new Set(rows.map(r => r.id)).size;
   return { seed: save.seed, start: save.tick, ticks, donors, samples: rows.length,
-    targets: ['food 1–24', 'food 13–24', 'reward 1–24'],
+    targets: ['food 1–24', 'food 13–24', 'reward 1–24'], within: withinAnimal(rows),
     prior: crossValidate(rows, 'prior'), input: crossValidate(rows, 'input'), hidden: crossValidate(rows, 'hidden') };
 }
 

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { crossValidate, windows } from '../tools/forecast.mjs';
+import { crossValidate, withinAnimal, windows } from '../tools/forecast.mjs';
 import { World, OCEAN } from '../src/sim.js';
 
 const rows = Array.from({ length: 160 }, (_, i) => ({
@@ -11,6 +11,13 @@ const rows = Array.from({ length: 160 }, (_, i) => ({
 for (const x of crossValidate(rows, 'useful')) assert.ok(x > 0.999);
 assert.deepEqual(crossValidate(rows, 'null'), [0, 0, 0]);
 assert.deepEqual(crossValidate([], 'null'), [null, null, null]);
+const individuals = rows.map(row => ({ ...row, id: row.fold, prior: row.null,
+  input: row.useful, hidden: [row.useful[0] * (row.fold % 2 ? -1 : 1)] }));
+const scores = withinAnimal(individuals, 0.00001);
+assert.equal(scores.n, 4);
+assert.ok(scores.hidden.every(s => s > 0.99));
+assert.deepEqual(scores.prior, [0, 0, 0]);
+assert.ok(crossValidate(individuals, 'hidden').every(s => s < 0));
 
 // Future payments are observed after the feature vector. Consecutive
 // records use disjoint intervals even when sampled at a common boundary.
