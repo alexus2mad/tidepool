@@ -40,13 +40,20 @@ const scores = c => probe(c.genome);
 function diversity(creatures) {
   const counts = new Map(), guilds = [0, 0, 0, 0, 0];
   let sizes = 0, learners = 0, carriers = 0, neurons = 0, slow = 0, students = 0;
+  let attuned = 0, young = 0, youngTaught = 0;
   for (const c of creatures) {
     const { mouth, diet } = c.genome;
     counts.set(c.species, (counts.get(c.species) || 0) + 1);
     guilds[diet > 0.5 ? 4 : diet > 0.3 ? 3 : mouth < 1 / 3 ? 0 : mouth < 2 / 3 ? 1 : 2]++;
     sizes += c.size;
     if (c.trace) learners++;
+    // A heritable weight alone doesn't guarantee a usable species history.
+    if (c.genome.attune) attuned++;
     if (c.shared) students++;
+    if (c.age < 150) {
+      young++;
+      if (c.shared) youngTaught++;
+    }
     if (c.genome.extra) {
       carriers++;
       neurons += c.genome.extra.length;
@@ -55,7 +62,7 @@ function diversity(creatures) {
   }
   let squared = 0;
   for (const n of counts.values()) squared += n * n;
-  return { guilds, learners, carriers, neurons, slow, students,
+  return { guilds, learners, carriers, neurons, slow, attuned, students, young, youngTaught,
     effective: squared ? creatures.length ** 2 / squared : 0,
     meanSize: sizes / (creatures.length || 1) };
 }
