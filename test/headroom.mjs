@@ -1,0 +1,23 @@
+import assert from 'node:assert/strict';
+import { World, OCEAN } from '../src/sim.js';
+import { fork } from '../tools/headroom.mjs';
+
+const w = new World(25, { ...OCEAN, learning: false });
+const c = w.creatures[0];
+c.gen = 2;
+c.age = 160;
+const s = JSON.stringify(w.serialize());
+const t = World.deserialize(JSON.parse(s));
+const ids = new Set([c.id]);
+const before = t.creatures[0].eaten;
+const [x] = fork(s, ids, 'turn', 1);
+const [y] = fork(s, ids, 'thrust', 1);
+for (let i = 0; i < 24; i++) t.step();
+assert.equal(x.food, t.creatures[0].eaten - before);
+for (let i = 0; i < 24; i++) t.step();
+assert.equal(x.second, t.creatures[0].eaten - before - x.food);
+assert.deepEqual(x, y);
+assert.deepEqual(fork(s, new Set(), 'turn', 1.5), []);
+assert.deepEqual(fork(s, ids, 'forced', -1), fork(s, ids, 'forced', -1));
+assert.notDeepEqual(fork(s, ids, 'forced', -1), fork(s, ids, 'forced', 1));
+console.log('Headroom passed. Frozen starts, ordinary actions, empty cohorts, controlled turns and consecutive windows.');
